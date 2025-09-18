@@ -1,0 +1,63 @@
+{% extends 'base.html' %}
+{% block title %}Форма регистрации WB API токена{% endblock %}
+{% block content %}
+
+<div class="vh-100 d-flex justify-content-center align-items-center m-0">
+    <div class="text-center w-100" style="max-width: 500px;">
+        <h1>Форма регистрации WB API токена</h1>
+        
+        {% if error %}
+        <div class="alert alert-danger">{{ error }}</div>
+        {% endif %}
+        
+        <form method="post">
+            {% csrf_token %}
+            
+            <div class="mb-3">
+                <label for="{{ form.token_name.id_for_label }}" class="form-label">{{ form.token_name.label }}</label>
+                {{ form.token_name }}
+                {% if form.token_name.help_text %}
+                <div class="form-text">{{ form.token_name.help_text }}</div>
+                {% endif %}
+            </div>
+            
+            <div class="mb-3">
+                <label for="{{ form.api_token_wb.id_for_label }}" class="form-label">{{ form.api_token_wb.label }}</label>
+                {{ form.api_token_wb }}
+            </div>
+            
+            <button type="submit" class="btn btn-primary">Зарегистрировать токен</button>
+        </form>
+        
+        {% if request.user.wb_tokens.exists %}
+        <div class="mt-4">
+            <h4>Ваши текущие токены:</h4>
+            <ul class="list-group">
+                {% for token in request.user.wb_tokens.all %}
+                <li class="list-group-item">
+                    {{ token.token_name }} {% if token.is_default %}(по умолчанию){% endif %}
+                    <br><small>Добавлен: {{ token.created_at|date:"d.m.Y H:i" }}</small>
+                </li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+{% endblock %}
+
+
+{% comment %} {% extends 'base.html' %}
+{% block title %}Форма регистрации WB API токена{% endblock %}
+{% block content %}
+
+    <div class="vh-100 d-flex justify-content-center align-items-center m-0">
+        <div class="text-center w-100">
+            <h1>Форма регистрации WB API токена</h1>
+
+            {% include 'form.html' with button='Зарегистрировать' %}
+        </div>
+    </div>
+
+{% endblock %} {% endcomment %}

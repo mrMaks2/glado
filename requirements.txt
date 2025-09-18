@@ -1,0 +1,10 @@
+celery
+Django
+requests
+python-dotenv
+redis
+django-redis
+django-celery-beat
+django-encrypted-model-fields
+psycopg2-binary
+pandas
