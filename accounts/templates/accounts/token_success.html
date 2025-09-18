@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+{% block title %}Токен успешно добавлен{% endblock %}
+{% block content %}
+
+<div class="vh-100 d-flex justify-content-center align-items-center m-0">
+    <div class="col-auto text-center">
+        <h1>Токен успешно добавлен!</h1>
+        <p>Ваш WB API токен был успешно проверен и сохранен.</p>
+        <p>Теперь вы можете отслеживать свои товары.</p>
+        {% comment %} <a href="{% url 'dashboard' %}" class="btn btn-primary">Перейти к dashboard</a> {% endcomment %}
+    </div>
+</div>
+
+{% endblock %}
