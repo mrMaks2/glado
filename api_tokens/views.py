@@ -4,6 +4,7 @@ from api_tokens.forms import UserWbAPITokenForm
 from api_tokens.models import UserWBToken
 import requests
 import logging
+from accounts.models import User
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('api_tokens.views')

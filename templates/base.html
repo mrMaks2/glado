@@ -1,5 +1,6 @@
 {% load static %}
 {% url 'statistics_app:statistics_list' as statistics_list_url %}
+{% url 'api_tokens:api_token_register' as api_token_register_url %}
 
 
 <!doctype html>
@@ -51,9 +52,9 @@
             <li class="nav-item mx-1 {% if request.path == statistics_list_url %} active {% endif %}">
               <a class="nav-link" href="{% url 'statistics_app:statistics_list' %}" id="brand">Статистика</a>
             </li>
-            {% comment %} <li class="nav-item mx-1 {% if request.path == reviews_check_url %} active {% endif %}">
-              <a class="nav-link" href="{% url 'reviews:check' %}" id="brand">Проверка отзыва</a>
-            </li> {% endcomment %}
+            <li class="nav-item mx-1 {% if request.path == api_token_register_url %} active {% endif %}">
+              <a class="nav-link" href="{% url 'api_tokens:api_token_register' %}" id="brand">Добавить API токен</a>
+            </li>
             {% comment %} <li class="nav-item dropdown {% if request.path == campaign_analysis_url or request.path == keywords_analysis_url %} active {% endif %}">
               <a class="nav-link dropdown-toggle" href="#" id="brand" role="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
                 Статистика
