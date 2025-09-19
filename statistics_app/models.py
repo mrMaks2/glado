@@ -1,7 +1,11 @@
 from django.db import models
+from accounts.models import User
+from api_tokens.models import UserWBToken
 
 class Statics(models.Model):
-    cab_name = models.IntegerField(null=True, blank=True, verbose_name="Имя кабинета")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='advertising_stats', verbose_name='Пользователь')
+    token = models.ForeignKey(UserWBToken, on_delete=models.CASCADE, related_name='stats', verbose_name='Токен')
+    token_name = models.IntegerField(null=True, blank=True, verbose_name="Имя кабинета")
     img_url = models.URLField(null=True, blank=True, verbose_name='Ссылка на изображение')
     date = models.DateField(verbose_name='Дата')
     article_number_WB = models.CharField(max_length=100, verbose_name='Артикул товара WB')
@@ -18,8 +22,6 @@ class Statics(models.Model):
     basket_PK = models.IntegerField(null=True, blank=True, verbose_name="Корзина из РК")
     orders_num_PK = models.IntegerField(null=True, blank=True, verbose_name="Количество заказов с РК")
     orders_sum_PK = models.IntegerField(null=True, blank=True, verbose_name="Сумма заказов с РК")
-
-
     avg_spp = models.FloatField(null=True, blank=True, verbose_name='Среднее значение СПП')
     views_AYK = models.IntegerField(null=True, blank=True, verbose_name="АУК показы")
     clicks_AYK = models.IntegerField(null=True, blank=True, verbose_name="АУК клики")
@@ -33,6 +35,13 @@ class Statics(models.Model):
     cost_APK = models.IntegerField(null=True, blank=True, verbose_name="АРК затраты")
 
     class Meta:
+        unique_together = ['user', 'token', 'date', 'article_number_WB']
+        indexes = [
+            models.Index(fields=['user', 'token', 'date', 'article_number_WB']),
+            models.Index(fields=['date', 'article_number_WB']),
+            models.Index(fields=['user', 'date']),
+            models.Index(fields=['article_number_WB']),
+        ]
         verbose_name = "Статистика"
         verbose_name_plural = "Статистики"
 

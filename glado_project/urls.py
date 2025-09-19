@@ -22,4 +22,5 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('', home, name='home'),
     path('accounts/', include(('accounts.urls', 'accounts'))),
+    path('api_tokens/', include(('api_tokens.urls', 'api_tokens'))),
 ]

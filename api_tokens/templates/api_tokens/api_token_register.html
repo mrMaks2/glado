@@ -34,9 +34,18 @@
             <h4>Ваши текущие токены:</h4>
             <ul class="list-group">
                 {% for token in request.user.wb_tokens.all %}
-                <li class="list-group-item">
-                    {{ token.token_name }} {% if token.is_default %}(по умолчанию){% endif %}
-                    <br><small>Добавлен: {{ token.created_at|date:"d.m.Y H:i" }}</small>
+                <li class="list-group-item d-flex justify-content-between align-items-center">
+                    <div>
+                        <strong>{{ token.token_name }}</strong>
+                        <br><small>Добавлен: {{ token.created_at|date:"d.m.Y H:i" }}</small>
+                    </div>
+                    <form method="post" action="{% url 'api_tokens:delete_token' token.id %}" class="d-inline">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-sm btn-danger" 
+                                onclick="return confirm('Вы уверены, что хотите удалить токен {{ token.token_name }}?')">
+                            Удалить
+                        </button>
+                    </form>
                 </li>
                 {% endfor %}
             </ul>
