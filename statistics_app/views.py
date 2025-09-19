@@ -1,3 +1,249 @@
-from django.shortcuts import render
+from django.shortcuts import render, redirect
+from .forms import StatisticsForm
+from .models import Statics
+from django.db.models import Sum, Avg, Q
+from collections import defaultdict
+import logging
+from datetime import datetime, timedelta
 
-# Create your views here.
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger('statistics_app.views')
+
+def statistics_list_view(request):
+
+    if not request.user.is_authenticated:
+        return redirect('accounts:login')
+    
+    context = {}
+    form = StatisticsForm(request.POST or None)
+    context['form'] = form
+
+    if request.method == 'POST' and form.is_valid():
+
+        article_number = form.changed_data.get('article').strip()
+        date_start = form.cleaned_data.get('date_start')
+        date_end = form.cleaned_data.get('date_end')
+        date_start_2 = form.cleaned_data.get('date_start_2')
+        date_end_2 = form.cleaned_data.get('date_end_2')
+
+        date_start_str = date_start.strftime('%Y-%m-%d')
+        date_end_str = date_end.strftime('%Y-%m-%d')
+        date_start_str_2 = date_start_2.strftime('%Y-%m-%d')
+        date_end_str_2 = date_end_2.strftime('%Y-%m-%d')
+
+        data_range_1 = Statics.objects.filter(user=request.user, article_number_WB=article_number, date__range=(date_start_str, date_end_str))
+        if not data_range_1.exists():
+            context['error'] = f'Данные для артикула {article_number} за указанный период не найден'
+
+        product_name = data_range_1.first().product_name
+        context['product_name'] = product_name
+        context['article_number'] = article_number
+        context['total_interval'] = f"{date_start_str} - {date_end_str}"
+
+        stats_data = prepare_statistics_data(data_range_1, date_start, date_end)
+        context['stats_data'] = stats_data
+
+        if date_start_str_2 and date_end_str_2:
+            data_range_2 = Statics.objects.filter(user=request.user, article_number_WB=article_number, date__range=(date_start_str_2, date_end_str_2))
+            if data_range_2.exists():
+                stats_data_2 = prepare_statistics_data(data_range_2, date_start_2, date_end_2)
+                context['stats_data_2'] = stats_data_2
+                context['comparison_interval'] = f"{date_start_2.strftime('%d.%m.%Y')} - {date_end_2.strftime('%d.%m.%Y')}"
+    
+    return render(request, 'statistics_app/statistics_list.html', context)
+
+def prepare_statistics_data(queryset, date_start, date_end):
+    """Подготовка данных статистики для отображения"""
+    stats_data = {
+        'dates': [],
+        'daily_stats': defaultdict(dict),
+        'dates_data': {},
+        'totals': {
+            'all': defaultdict(float),
+            'search': defaultdict(float),
+            'rack': defaultdict(float)
+        }
+    }
+    
+    # Собираем все даты в диапазоне
+    current_date = date_start
+    while current_date <= date_end:
+        date_str = current_date.strftime('%Y-%m-%d')
+        stats_data['dates'].append(date_str)
+        stats_data['dates_data'][date_str] = {
+            'day_name': get_russian_day_name(current_date)
+        }
+        current_date += timedelta(days=1)
+    
+    # Агрегируем данные по дням
+    for stat in queryset:
+        date_str = stat.date.strftime('%Y-%m-%d')
+        
+        # Данные для всех типов (общие)
+        stats_data['daily_stats'][date_str]['all'] = calculate_detailed_metrics(stat, 'all')
+        
+        # Данные для поиска (АУК)
+        stats_data['daily_stats'][date_str]['search'] = calculate_detailed_metrics(stat, 'search')
+        
+        # Данные для размещения (АРК)
+        stats_data['daily_stats'][date_str]['rack'] = calculate_detailed_metrics(stat, 'rack')
+        
+        # Суммируем итоговые значения
+        for metric_type in ['all', 'search', 'rack']:
+            metrics = calculate_detailed_metrics(stat, metric_type)
+            for key, value in metrics.items():
+                if isinstance(value, (int, float)):
+                    stats_data['totals'][metric_type][key] += value
+    
+    # Рассчитываем средние значения для итогов
+    for metric_type in ['all', 'search', 'rack']:
+        total = stats_data['totals'][metric_type]
+        days_count = len([d for d in stats_data['dates'] if d in stats_data['daily_stats']]) or 1
+        
+        # Средняя цена заказа
+        if total['orders_count'] > 0:
+            total['avg_order_price'] = round(total['orders_sum'] / total['orders_count'], 2)
+        
+        # CTR = клики / показы * 100
+        if total['views'] > 0:
+            total['ctr'] = round((total['clicks'] / total['views']) * 100, 2)
+        
+        # CR1 = корзины / клики * 100
+        if total['clicks'] > 0:
+            total['cr1'] = round((total['basket'] / total['clicks']) * 100, 2)
+        
+        # CR2 = заказы / корзины * 100
+        if total['basket'] > 0:
+            total['cr2'] = round((total['orders_count'] / total['basket']) * 100, 2)
+        
+        # CV = заказы / показы * 100
+        if total['views'] > 0:
+            total['cv'] = round((total['orders_count'] / total['views']) * 100, 2)
+        
+        # CPC = затраты / клики
+        if total['clicks'] > 0:
+            total['cpc'] = round(total['ad_cost'] / total['clicks'], 2)
+        
+        # CPO = затраты / заказы
+        if total['orders_count'] > 0:
+            total['cpo'] = round(total['ad_cost'] / total['orders_count'], 2)
+        
+        # CPM = затраты / показы * 1000
+        if total['views'] > 0:
+            total['cpm'] = round((total['ad_cost'] / total['views']) * 1000, 2)
+        
+        # ДРР от общих заказов = затраты / сумма заказов * 100
+        if total['orders_sum'] > 0:
+            total['drr_orders'] = round((total['ad_cost'] / total['orders_sum']) * 100, 2)
+        
+        # ДРР от заказов по РК = затраты / сумма заказов РК * 100
+        if total['ad_orders_sum'] > 0:
+            total['drr_ad_orders'] = round((total['ad_cost'] / total['ad_orders_sum']) * 100, 2)
+        
+        # ДРР от выкупов = затраты / сумма выкупов * 100
+        if total['buyouts_sum'] > 0:
+            total['drr_buyouts'] = round((total['ad_cost'] / total['buyouts_sum']) * 100, 2)
+    
+    return stats_data
+
+def calculate_detailed_metrics(stat, metric_type):
+    """Расчет всех метрик для конкретного типа данных"""
+    metrics = {}
+    
+    if metric_type == 'all':
+        # Общие метрики
+        metrics['article'] = stat.article_number_WB
+        metrics['product_name'] = stat.product_name
+        metrics['orders_count'] = stat.total_num_orders or 0
+        metrics['orders_sum'] = stat.total_sum_orders or 0
+        metrics['avg_order_price'] = round(metrics['orders_sum'] / metrics['orders_count'], 2) if metrics['orders_count'] > 0 else 0
+        metrics['buyouts_count'] = stat.buyouts_num or 0
+        metrics['buyouts_sum'] = stat.buyouts_sum or 0
+        metrics['views'] = stat.total_views or 0
+        metrics['clicks'] = stat.total_clicks or 0
+        metrics['basket'] = stat.total_basket or 0
+        metrics['ad_cost'] = stat.adv_expenses or 0
+        
+        # Рекламные метрики
+        metrics['ad_views'] = stat.views_PK or 0
+        metrics['ad_clicks'] = stat.clicks_PK or 0
+        metrics['ad_basket'] = stat.basket_PK or 0
+        metrics['ad_orders_count'] = stat.orders_num_PK or 0
+        metrics['ad_orders_sum'] = stat.orders_sum_PK or 0
+        
+        # Органические метрики (рассчитываются)
+        metrics['organic_views'] = max(0, metrics['views'] - metrics['ad_views'])
+        metrics['organic_clicks'] = max(0, metrics['clicks'] - metrics['ad_clicks'])
+        metrics['organic_basket'] = max(0, metrics['basket'] - metrics['ad_basket'])
+        metrics['organic_orders_count'] = max(0, metrics['orders_count'] - metrics['ad_orders_count'])
+        
+    elif metric_type == 'search':
+        # Метрики для поиска (АУК)
+        metrics['views'] = stat.views_AYK or 0
+        metrics['clicks'] = stat.clicks_AYK or 0
+        metrics['basket'] = stat.basket_AYK or 0
+        metrics['orders_count'] = stat.orders_AYK or 0
+        metrics['ad_cost'] = stat.cost_AYK or 0
+        metrics['ad_views'] = metrics['views']
+        metrics['ad_clicks'] = metrics['clicks']
+        metrics['ad_basket'] = metrics['basket']
+        metrics['ad_orders_count'] = metrics['orders_count']
+        
+    elif metric_type == 'rack':
+        # Метрики для размещения (АРК)
+        metrics['views'] = stat.views_APK or 0
+        metrics['clicks'] = stat.clicks_APK or 0
+        metrics['basket'] = stat.basket_APK or 0
+        metrics['orders_count'] = stat.orders_APK or 0
+        metrics['ad_cost'] = stat.cost_APK or 0
+        metrics['ad_views'] = metrics['views']
+        metrics['ad_clicks'] = metrics['clicks']
+        metrics['ad_basket'] = metrics['basket']
+        metrics['ad_orders_count'] = metrics['orders_count']
+    
+    # Расчет производных метрик для всех типов
+    # CTR
+    metrics['ctr'] = round((metrics['clicks'] / metrics['views']) * 100, 2) if metrics['views'] > 0 else 0
+    metrics['ad_ctr'] = round((metrics['ad_clicks'] / metrics['ad_views']) * 100, 2) if metrics['ad_views'] > 0 else 0
+    metrics['organic_ctr'] = round((metrics['organic_clicks'] / metrics['organic_views']) * 100, 2) if metrics.get('organic_views', 0) > 0 else 0
+    
+    # CR1
+    metrics['cr1'] = round((metrics['basket'] / metrics['clicks']) * 100, 2) if metrics['clicks'] > 0 else 0
+    metrics['ad_cr1'] = round((metrics['ad_basket'] / metrics['ad_clicks']) * 100, 2) if metrics['ad_clicks'] > 0 else 0
+    metrics['organic_cr1'] = round((metrics['organic_basket'] / metrics['organic_clicks']) * 100, 2) if metrics.get('organic_clicks', 0) > 0 else 0
+    
+    # CR2
+    metrics['cr2'] = round((metrics['orders_count'] / metrics['basket']) * 100, 2) if metrics['basket'] > 0 else 0
+    metrics['ad_cr2'] = round((metrics['ad_orders_count'] / metrics['ad_basket']) * 100, 2) if metrics['ad_basket'] > 0 else 0
+    metrics['organic_cr2'] = round((metrics['organic_orders_count'] / metrics['organic_basket']) * 100, 2) if metrics.get('organic_basket', 0) > 0 else 0
+    
+    # CV
+    metrics['cv'] = round((metrics['orders_count'] / metrics['views']) * 100, 2) if metrics['views'] > 0 else 0
+    metrics['ad_cv'] = round((metrics['ad_orders_count'] / metrics['ad_views']) * 100, 2) if metrics['ad_views'] > 0 else 0
+    metrics['organic_cv'] = round((metrics['organic_orders_count'] / metrics['organic_views']) * 100, 2) if metrics.get('organic_views', 0) > 0 else 0
+    
+    # CPC, CPO, CPM
+    metrics['cpc'] = round(metrics['ad_cost'] / metrics['ad_clicks'], 2) if metrics['ad_clicks'] > 0 else 0
+    metrics['cpo'] = round(metrics['ad_cost'] / metrics['ad_orders_count'], 2) if metrics['ad_orders_count'] > 0 else 0
+    metrics['cpm'] = round((metrics['ad_cost'] / metrics['ad_views']) * 1000, 2) if metrics['ad_views'] > 0 else 0
+    
+    # ДРР метрики
+    metrics['drr_orders'] = round((metrics['ad_cost'] / metrics['orders_sum']) * 100, 2) if metrics.get('orders_sum', 0) > 0 else 0
+    metrics['drr_ad_orders'] = round((metrics['ad_cost'] / metrics['ad_orders_sum']) * 100, 2) if metrics.get('ad_orders_sum', 0) > 0 else 0
+    metrics['drr_buyouts'] = round((metrics['ad_cost'] / metrics['buyouts_sum']) * 100, 2) if metrics.get('buyouts_sum', 0) > 0 else 0
+    
+    return metrics
+
+def get_russian_day_name(date_obj):
+    """Получение русского названия дня недели"""
+    days = {
+        'Monday': 'Понедельник',
+        'Tuesday': 'Вторник',
+        'Wednesday': 'Среда',
+        'Thursday': 'Четверг',
+        'Friday': 'Пятница',
+        'Saturday': 'Суббота',
+        'Sunday': 'Воскресенье'
+    }
+    english_day = date_obj.strftime('%A')
+    return days.get(english_day, english_day)

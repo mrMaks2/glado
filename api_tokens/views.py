@@ -8,7 +8,7 @@ import logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('api_tokens.views')
 
-url_for_art_list = 'https://content-api.wildberries.ru/content/v2/get/cards/list' # GET
+url_for_art_list = 'https://content-api.wildberries.ru/content/v2/get/cards/list' # POST
 
 # Create your views here.
 def api_token_wb_register(request):
@@ -46,7 +46,7 @@ def api_token_wb_register(request):
             }
 
             try:
-                response = requests.get(url_for_art_list, headers=headers, json=params)
+                response = requests.post(url_for_art_list, headers=headers, json=params)
                 if response.status_code != 200:
                     return render(request, 'api_tokens/api_token_register.html', {
                         'form': form,
@@ -75,7 +75,7 @@ def api_token_wb_register(request):
                         }
                     }
 
-                    response = requests.get(url_for_art_list, headers=headers, json=params)
+                    response = requests.post(url_for_art_list, headers=headers, json=params)
                     if response.status_code != 200:
                         return render(request, 'api_tokens/api_token_register.html', {
                             'form': form,

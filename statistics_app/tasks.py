@@ -569,8 +569,13 @@ def save_user_stats_to_db(campaign_stats, search_campaign, rack_campaign, report
                 Statics.objects.bulk_create(
                     objects_to_create,
                     update_conflicts=True,
-                    update_fields=['adv_expenses', 'clicks_PK', 'views_PK', ...], # все обновляемые поля
-                    unique_fields=['user', 'token', 'date', 'article_number_WB']
+                    update_fields=['adv_expenses', 'clicks_PK', 'views_PK', 'total_num_orders', 'total_sum_orders', 
+                                'total_basket', 'basket_PK', 'orders_num_PK', 'orders_sum_PK', 'avg_spp',
+                                'views_AYK', 'clicks_AYK', 'basket_AYK', 'orders_AYK', 'cost_AYK',
+                                'views_APK', 'clicks_APK', 'basket_APK', 'orders_APK', 'cost_APK',
+                                'openCardCount', 'addToCartCount', 'ordersCount', 'ordersSumRub',
+                                'buyoutsCount', 'buyoutsSumRub', 'img_url', 'article_number_seller'],
+                    unique_fields=['user_id', 'token_id', 'date', 'article_number_WB']
                 )
         
         logger.info(f"Успешно сохранена статистика для пользователя {user_id}")
