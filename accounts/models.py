@@ -8,6 +8,23 @@ class User(AbstractUser):
     subscription_plan = models.CharField(max_length=20, choices=SUB_PLANS, default='free', verbose_name='Тариф подписки')
     is_active = models.BooleanField(default=True, verbose_name='Активность пользователя')
 
+    groups = models.ManyToManyField(
+        'auth.Group',
+        verbose_name='groups',
+        blank=True,
+        help_text='The groups this user belongs to.',
+        related_name='accounts_user_set',  # Уникальный related_name
+        related_query_name='user',
+    )
+    user_permissions = models.ManyToManyField(
+        'auth.Permission',
+        verbose_name='user permissions',
+        blank=True,
+        help_text='Specific permissions for this user.',
+        related_name='accounts_user_set',  # Уникальный related_name
+        related_query_name='user',
+    )
+
 
 class TrackedItem(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='tracked_items')

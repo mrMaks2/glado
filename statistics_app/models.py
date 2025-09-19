@@ -33,6 +33,10 @@ class Statics(models.Model):
     basket_APK = models.IntegerField(null=True, blank=True, verbose_name="АРК корзина")
     orders_APK = models.IntegerField(null=True, blank=True, verbose_name="АРК заказы")
     cost_APK = models.IntegerField(null=True, blank=True, verbose_name="АРК затраты")
+    buyouts_num = models.IntegerField(null=True, blank=True, verbose_name="Количество выкупов")
+    buyouts_sum = models.IntegerField(null=True, blank=True, verbose_name="Сумма выкупов")
+    openCardCount = models.IntegerField(null=True, blank=True, verbose_name="Открытия карточки")
+    addToCartCount = models.IntegerField(null=True, blank=True, verbose_name="Добавления в корзину")
 
     class Meta:
         unique_together = ['user', 'token', 'date', 'article_number_WB']

@@ -199,3 +199,17 @@ body {
     color: #000000 !important;
     transform: translateY(-2px);
 }
+
+.dt-buttons {
+    margin-bottom: 10px;
+}
+.dataTables_wrapper {
+    padding: 10px;
+}
+table.dataTable thead th {
+    position: relative;
+    cursor: pointer;
+}
+table.dataTable thead th:hover {
+    background-color: #f8f9fa;
+}
