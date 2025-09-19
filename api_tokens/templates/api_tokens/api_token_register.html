@@ -4,7 +4,7 @@
 
 <div class="vh-100 d-flex justify-content-center align-items-center m-0">
     <div class="text-center w-100" style="max-width: 500px;">
-        <h1>Форма регистрации WB API токена</h1>
+        <h3>Форма регистрации WB API токена</h3>
         
         {% if error %}
         <div class="alert alert-danger">{{ error }}</div>
@@ -14,7 +14,7 @@
             {% csrf_token %}
             
             <div class="mb-3">
-                <label for="{{ form.token_name.id_for_label }}" class="form-label">{{ form.token_name.label }}</label>
+                <h6><label for="{{ form.token_name.id_for_label }}" class="form-label">{{ form.token_name.label }}</label></h6>
                 {{ form.token_name }}
                 {% if form.token_name.help_text %}
                 <div class="form-text">{{ form.token_name.help_text }}</div>
@@ -22,7 +22,7 @@
             </div>
             
             <div class="mb-3">
-                <label for="{{ form.api_token_wb.id_for_label }}" class="form-label">{{ form.api_token_wb.label }}</label>
+                <h6><label for="{{ form.api_token_wb.id_for_label }}" class="form-label">{{ form.api_token_wb.label }}</label></h6>
                 {{ form.api_token_wb }}
             </div>
             
