@@ -32,7 +32,7 @@ class StatisticsForm(forms.Form):
         input_formats=['%Y-%m-%d'],
         widget=forms.DateInput(attrs={
             'class': 'form-control datetimepicker-input',
-            'data-target': '#datetimepicker3',
+            'data-target': '#datetimepicker5',
             'placeholder': 'Введите дату начала фильтрации (Формат YYYY-MM-DD)'
         })
     )
@@ -42,7 +42,7 @@ class StatisticsForm(forms.Form):
         input_formats=['%Y-%m-%d'],
         widget=forms.DateInput(attrs={
             'class': 'form-control datetimepicker-input',
-            'data-target': '#datetimepicker4',
+            'data-target': '#datetimepicker6',
             'placeholder': 'Введите дату конца фильтрации (Формат YYYY-MM-DD)'
         })
     )

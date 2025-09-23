@@ -140,37 +140,47 @@ STATICFILES_DIRS = [
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 from celery.schedules import crontab
-# import reviews.tasks
 
-# CELERY_BEAT_SCHEDULE = {
-#     'process_all_users_advertising_stats-every-5-minutes': {
-#         'task': 'statistics_app.tasks.process_all_users_advertising_stats',
-#         'schedule': crontab(minute='*/5'),
-#     },
-#     'deleter_statics-every-15-minutes': {
-#         'task': 'statistics_app.tasks.deleter_statics',
-#         'schedule': crontab(minute='*/15'),
-#     },
-# }
+CELERY_BEAT_SCHEDULE = {
+    'process_all_users_advertising_stats-every-60-minutes': {
+        'task': 'statistics_app.tasks.process_all_users_advertising_stats',
+        'schedule': crontab(minute='*/60'),
+    },
+    # 'deleter_statics-every-15-minutes': {
+    #     'task': 'statistics_app.tasks.deleter_statics',
+    #     'schedule': crontab(minute='*/15'),
+    # },
+}
 
-CELERY_BROKER_URL = 'redis://redis:6379/0'
-CELERY_RESULT_BACKEND = 'redis://redis:6379/0'
-CELERY_ACCEPT_CONTENT = ['application/json']
-CELERY_TASK_SERIALIZER = 'json'
-CELERY_RESULT_SERIALIZER = 'json'
-CELERY_TIMEZONE = 'UTC'
+REDIS_HOST = os.getenv('REDIS_HOST', 'redis')
+REDIS_PORT = os.getenv('REDIS_PORT', 6379)
+REDIS_DB = os.getenv('REDIS_DB', 0)
+
+# Убедитесь, что URL правильно сформирован
+REDIS_URL = f'redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}'
 
 CACHES = {
     'default': {
         'BACKEND': 'django_redis.cache.RedisCache',
-        'LOCATION': 'redis://redis:6379/1',
+        'LOCATION': REDIS_URL,
         'OPTIONS': {
             'CLIENT_CLASS': 'django_redis.client.DefaultClient',
             'COMPRESSOR': 'django_redis.compressors.zlib.ZlibCompressor',
             'IGNORE_EXCEPTIONS': True,
-            'CONNECTION_POOL_KWARGS': {'max_connections': 100}
+            'CONNECTION_POOL_KWARGS': {'max_connections': 100},
+            'SOCKET_CONNECT_TIMEOUT': 5,
+            'SOCKET_TIMEOUT': 5,
         }
     }
+}
+
+# Добавьте настройки для подключения
+REDIS_CONNECTION_CONFIG = {
+    'host': REDIS_HOST,
+    'port': REDIS_PORT,
+    'db': REDIS_DB,
+    'socket_connect_timeout': 5,
+    'retry_on_timeout': True,
 }
 
 FIELD_ENCRYPTION_KEY = os.getenv('FIELD_ENCRYPTION_KEY')

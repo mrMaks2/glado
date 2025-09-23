@@ -40,15 +40,15 @@
                 <div class="col-md-12 my-2">
                     <h6>Выберите диапозон дат для сравнения статистик (Опционально)</h6>
                     <div class="form-group">
-                        <div class="input-group date my-1" id="datetimepicker3" data-target-input="nearest">
+                        <div class="input-group date my-1" id="datetimepicker5" data-target-input="nearest">
                             {{ form.date_start_2 }}
-                            <div class="input-group-append" data-target="#datetimepicker3" data-toggle="datetimepicker">
+                            <div class="input-group-append" data-target="#datetimepicker5" data-toggle="datetimepicker">
                                 <div class="input-group-text"><i class="fa fa-calendar"></i></div>
                             </div>
                         </div>
-                        <div class="input-group date my-1" id="datetimepicker4" data-target-input="nearest">
+                        <div class="input-group date my-1" id="datetimepicker6" data-target-input="nearest">
                             {{ form.date_end_2 }}
-                            <div class="input-group-append" data-target="#datetimepicker4" data-toggle="datetimepicker">
+                            <div class="input-group-append" data-target="#datetimepicker6" data-toggle="datetimepicker">
                                 <div class="input-group-text"><i class="fa fa-calendar"></i></div>
                             </div>
                         </div>
@@ -64,115 +64,19 @@
     </div>
 
     {% if total_interval %}
-<!-- Таблица выходит за пределы контейнера -->
-<div style="width: 100vw; margin-left: calc(-50vw + 50%);">
-    <div class="table-responsive" style="font-size: 11px;">
-        <div style="text-align: center; padding: 10px 0;">
-            <h4>Статистика рекламы для {{product_name}} за период: {{ total_interval }}</h4>
-        </div>
-         <!-- Кнопки управления таблицей -->
-        <div class="text-center mb-3">
-            <button class="btn btn-sm btn-outline-primary" onclick="resetTableColumns()">
-                <i class="fa fa-refresh"></i> Сбросить настройки
-            </button>
-        </div>
+        <div style="width: 100vw; margin-left: calc(-50vw + 50%);">
+            <div class="table-responsive">
+                <div style="text-align: center; padding: 10px 0;">
+                    <h4>Статистика рекламы для {{product_name}} за период: {{ total_interval }}</h4>
+                </div>
+                <!-- Кнопки управления таблицей -->
+                <div class="text-center mb-3">
+                    <button class="btn btn-sm btn-outline-primary" onclick="resetTableColumns()">
+                        <i class="fa fa-refresh"></i> Сбросить настройки
+                    </button>
+                </div>
 
-        <table id="statsTable" class="table table-hover table-striped" style="width: 90%; margin: 0 auto; table-layout: auto;">
-            <thead class="my-custom-header">
-                <tr>
-                    <th data-priority="1">Дата</th>
-                    <th>Артикул WB</th>
-                    <th>Название товара</th>
-                    <th>Заказы, шт</th>
-                    <th>Заказы, руб</th>
-                    <th>Средняя цена заказа</th>
-                    <th>Выкупы, шт</th>
-                    <th>Выкупы, руб</th>
-                    <th>Показы</th>
-                    <th>Клики</th>
-                    <th>CTR</th>
-                    <th>Корзины</th>
-                    <th>CR1</th>
-                    <th>CR2</th>
-                    <th>CV</th>
-                    <th>Затраты на рекламу</th>
-                    <th>Показы по РК</th>
-                    <th>Клики по РК</th>
-                    <th>CTR РК</th>
-                    <th>Корзина по РК</th>
-                    <th>CR1 по РК</th>
-                    <th>Заказы по РК</th>
-                    <th>CR2 по РК</th>
-                    <th>CV по РК</th>
-                    <th>CPO по РК</th>
-                    <th>CPM по РК</th>
-                    <th>ДРР от общих заказов</th>
-                    <th>ДРР от заказов по РК</th>
-                    <th>ДРР от выкупов</th>
-                    <th>Показы органика</th>
-                    <th>Клики органика</th>
-                    <th>CTR органика</th>
-                    <th>Корзина органика</th>
-                    <th>CR1 органика</th>
-                    <th>Заказы органика</th>
-                    <th>CR2 органика</th>
-                    <th>CV органика</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for date in stats_data.dates %}
-                {% with day_stats=stats_data.daily_stats|get_item:date %}
-                {% with day_name=stats_data.dates_data|get_item:date|get_item:'day_name' %}
-                {% if day_stats.all %}
-                <tr>
-                    <td style="font-weight: bold;">{{ date|format_date_string }}<br><small>{{ day_name }}</small></td>
-                    <td>{{ day_stats.all.article }}</td>
-                    <td>{{ day_stats.all.product_name }}</td>
-                    <td>{{ day_stats.all.orders_count|default:0 }}</td>
-                    <td>{{ day_stats.all.orders_sum|default:0 }}</td>
-                    <td>{{ day_stats.all.avg_order_price|default:0 }} ₽</td>
-                    <td>{{ day_stats.all.buyouts_count|default:0 }}</td>
-                    <td>{{ day_stats.all.buyouts_sum|default:0 }}</td>
-                    <td>{{ day_stats.all.views|default:0 }}</td>
-                    <td>{{ day_stats.all.clicks|default:0 }}</td>
-                    <td>{{ day_stats.all.ctr|default:0 }} %</td>
-                    <td>{{ day_stats.all.basket|default:0 }}</td>
-                    <td>{{ day_stats.all.cr1|default:0 }} %</td>
-                    <td>{{ day_stats.all.cr2|default:0 }} %</td>
-                    <td>{{ day_stats.all.cv|default:0 }} %</td>
-                    <td>{{ day_stats.all.ad_cost|default:0 }} ₽</td>
-                    <td>{{ day_stats.all.ad_views|default:0 }}</td>
-                    <td>{{ day_stats.all.ad_clicks|default:0 }}</td>
-                    <td>{{ day_stats.all.ad_ctr|default:0 }} %</td>
-                    <td>{{ day_stats.all.ad_basket|default:0 }}</td>
-                    <td>{{ day_stats.all.ad_cr1|default:0 }} %</td>
-                    <td>{{ day_stats.all.ad_orders_count|default:0 }}</td>
-                    <td>{{ day_stats.all.ad_cr2|default:0 }} %</td>
-                    <td>{{ day_stats.all.ad_cv|default:0 }} %</td>
-                    <td>{{ day_stats.all.cpo|default:0 }} ₽</td>
-                    <td>{{ day_stats.all.cpm|default:0 }} ₽</td>
-                    <td>{{ day_stats.all.drr_orders|default:0 }} %</td>
-                    <td>{{ day_stats.all.drr_ad_orders|default:0 }} %</td>
-                    <td>{{ day_stats.all.drr_buyouts|default:0 }} %</td>
-                    <td>{{ day_stats.all.organic_views|default:0 }}</td>
-                    <td>{{ day_stats.all.organic_clicks|default:0 }}</td>
-                    <td>{{ day_stats.all.organic_ctr|default:0 }} %</td>
-                    <td>{{ day_stats.all.organic_basket|default:0 }}</td>
-                    <td>{{ day_stats.all.organic_cr1|default:0 }} %</td>
-                    <td>{{ day_stats.all.organic_orders_count|default:0 }}</td>
-                    <td>{{ day_stats.all.organic_cr2|default:0 }} %</td>
-                    <td>{{ day_stats.all.organic_cv|default:0 }} %</td>
-                </tr>
-                {% endif %}
-                {% endwith %}
-                {% endwith %}
-                {% endfor %}
-            </tbody>
-        </table>
-        {% if stats_data_2 %}
-            <div style="margin-top: 50px;">
-                <h4 class="text-center">Сравнительная статистика</h4>
-                <table id="statsTable2" class="table table-hover table-striped" style="width: 90%; margin: 0 auto;">
+                <table id="statsTable" class="table table-striped">
                     <thead class="my-custom-header">
                         <tr>
                             <th data-priority="1">Дата</th>
@@ -215,9 +119,9 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for date in stats_data_2.dates %}
-                        {% with day_stats=stats_data_2.daily_stats|get_item:date %}
-                        {% with day_name=stats_data_2.dates_data|get_item:date|get_item:'day_name' %}
+                        {% for date in stats_data.dates %}
+                        {% with day_stats=stats_data.daily_stats|get_item:date %}
+                        {% with day_name=stats_data.dates_data|get_item:date|get_item:'day_name' %}
                         {% if day_stats.all %}
                         <tr>
                             <td style="font-weight: bold;">{{ date|format_date_string }}<br><small>{{ day_name }}</small></td>
@@ -264,116 +168,210 @@
                         {% endfor %}
                     </tbody>
                 </table>
-            </div>
-        {% endif %}
-    </div>
-</div>
-<script>
-$(document).ready(function() {
-    // Инициализация DataTables для основной таблицы
-    var table = $('#statsTable').DataTable({
-        dom: 'Bfrtip',
-        buttons: [
-            {
-                extend: 'colvis',
-                text: 'Видимость столбцов',
-                columns: ':not(:first)'
-            },
-            {
-                extend: 'collection',
-                text: 'Экспорт',
+                {% if stats_data_2 %}
+                    <div style="margin-top: 50px;">
+                        <h4 class="text-center">Сравнительная статистика за {{ comparison_interval }}</h4>
+                        <table id="statsTable2" class="table table-hover table-striped">
+                            <thead class="my-custom-header">
+                                <tr>
+                                    <th data-priority="1">Дата</th>
+                                    <th>Артикул WB</th>
+                                    <th>Название товара</th>
+                                    <th>Заказы, шт</th>
+                                    <th>Заказы, руб</th>
+                                    <th>Средняя цена заказа</th>
+                                    <th>Выкупы, шт</th>
+                                    <th>Выкупы, руб</th>
+                                    <th>Показы</th>
+                                    <th>Клики</th>
+                                    <th>CTR</th>
+                                    <th>Корзины</th>
+                                    <th>CR1</th>
+                                    <th>CR2</th>
+                                    <th>CV</th>
+                                    <th>Затраты на рекламу</th>
+                                    <th>Показы по РК</th>
+                                    <th>Клики по РК</th>
+                                    <th>CTR РК</th>
+                                    <th>Корзина по РК</th>
+                                    <th>CR1 по РК</th>
+                                    <th>Заказы по РК</th>
+                                    <th>CR2 по РК</th>
+                                    <th>CV по РК</th>
+                                    <th>CPO по РК</th>
+                                    <th>CPM по РК</th>
+                                    <th>ДРР от общих заказов</th>
+                                    <th>ДРР от заказов по РК</th>
+                                    <th>ДРР от выкупов</th>
+                                    <th>Показы органика</th>
+                                    <th>Клики органика</th>
+                                    <th>CTR органика</th>
+                                    <th>Корзина органика</th>
+                                    <th>CR1 органика</th>
+                                    <th>Заказы органика</th>
+                                    <th>CR2 органика</th>
+                                    <th>CV органика</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for date in stats_data_2.dates %}
+                                {% with day_stats=stats_data_2.daily_stats|get_item:date %}
+                                {% with day_name=stats_data_2.dates_data|get_item:date|get_item:'day_name' %}
+                                {% if day_stats.all %}
+                                <tr>
+                                    <td style="font-weight: bold;">{{ date|format_date_string }}<br><small>{{ day_name }}</small></td>
+                                    <td>{{ day_stats.all.article }}</td>
+                                    <td>{{ day_stats.all.product_name }}</td>
+                                    <td>{{ day_stats.all.orders_count|default:0 }}</td>
+                                    <td>{{ day_stats.all.orders_sum|default:0 }}</td>
+                                    <td>{{ day_stats.all.avg_order_price|default:0 }} ₽</td>
+                                    <td>{{ day_stats.all.buyouts_count|default:0 }}</td>
+                                    <td>{{ day_stats.all.buyouts_sum|default:0 }}</td>
+                                    <td>{{ day_stats.all.views|default:0 }}</td>
+                                    <td>{{ day_stats.all.clicks|default:0 }}</td>
+                                    <td>{{ day_stats.all.ctr|default:0 }} %</td>
+                                    <td>{{ day_stats.all.basket|default:0 }}</td>
+                                    <td>{{ day_stats.all.cr1|default:0 }} %</td>
+                                    <td>{{ day_stats.all.cr2|default:0 }} %</td>
+                                    <td>{{ day_stats.all.cv|default:0 }} %</td>
+                                    <td>{{ day_stats.all.ad_cost|default:0 }} ₽</td>
+                                    <td>{{ day_stats.all.ad_views|default:0 }}</td>
+                                    <td>{{ day_stats.all.ad_clicks|default:0 }}</td>
+                                    <td>{{ day_stats.all.ad_ctr|default:0 }} %</td>
+                                    <td>{{ day_stats.all.ad_basket|default:0 }}</td>
+                                    <td>{{ day_stats.all.ad_cr1|default:0 }} %</td>
+                                    <td>{{ day_stats.all.ad_orders_count|default:0 }}</td>
+                                    <td>{{ day_stats.all.ad_cr2|default:0 }} %</td>
+                                    <td>{{ day_stats.all.ad_cv|default:0 }} %</td>
+                                    <td>{{ day_stats.all.cpo|default:0 }} ₽</td>
+                                    <td>{{ day_stats.all.cpm|default:0 }} ₽</td>
+                                    <td>{{ day_stats.all.drr_orders|default:0 }} %</td>
+                                    <td>{{ day_stats.all.drr_ad_orders|default:0 }} %</td>
+                                    <td>{{ day_stats.all.drr_buyouts|default:0 }} %</td>
+                                    <td>{{ day_stats.all.organic_views|default:0 }}</td>
+                                    <td>{{ day_stats.all.organic_clicks|default:0 }}</td>
+                                    <td>{{ day_stats.all.organic_ctr|default:0 }} %</td>
+                                    <td>{{ day_stats.all.organic_basket|default:0 }}</td>
+                                    <td>{{ day_stats.all.organic_cr1|default:0 }} %</td>
+                                    <td>{{ day_stats.all.organic_orders_count|default:0 }}</td>
+                                    <td>{{ day_stats.all.organic_cr2|default:0 }} %</td>
+                                    <td>{{ day_stats.all.organic_cv|default:0 }} %</td>
+                                </tr>
+                                {% endif %}
+                                {% endwith %}
+                                {% endwith %}
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            {% endif %}
+        </div>
+        <script>
+        $(document).ready(function() {
+            // Инициализация DataTables для основной таблицы
+            var table = $('#statsTable').DataTable({
+                dom: 'Bfrtip',
                 buttons: [
-                    'copy',
-                    'excel',
-                    'csv',
-                    'pdf',
-                    'print'
-                ]
-            }
-        ],
-        colReorder: true,
-        responsive: true,
-        pageLength: 50,
-        lengthMenu: [[10, 25, 50, 100, -1], [10, 25, 50, 100, "Все"]],
-        language: {
-            url: '//cdn.datatables.net/plug-ins/1.13.1/i18n/ru.json'
-        },
-        scrollX: true,
-        scrollY: '70vh',
-        scrollCollapse: true,
-        fixedColumns: {
-            left: 1
-        }
-    });
-
-    // Сохранение состояния таблицы
-    table.on('column-reorder', function(e, settings, details) {
-        localStorage.setItem('statsTableColumnOrder', JSON.stringify(table.colReorder.order()));
-    });
-
-    // Восстановление состояния при загрузке
-    var savedOrder = localStorage.getItem('statsTableColumnOrder');
-    if (savedOrder) {
-        table.colReorder.order(JSON.parse(savedOrder));
-    }
-
-    // Для второй таблицы, если есть
-    {% if stats_data_2 %}
-        var table2 = $('#statsTable2').DataTable({
-            dom: 'Bfrtip',
-            buttons: [
-                {
-                    extend: 'colvis',
-                    text: 'Видимость столбцов',
-                    columns: ':not(:first)'
+                    {
+                        extend: 'colvis',
+                        text: 'Видимость столбцов',
+                        columns: ':not(:first)'
+                    },
+                    {
+                        extend: 'collection',
+                        text: 'Экспорт',
+                        buttons: [
+                            'copy',
+                            'excel',
+                            'csv',
+                            'print'
+                        ]
+                    }
+                ],
+                colReorder: true,
+                responsive: true,
+                pageLength: 50,
+                lengthMenu: [[10, 25, 50, 100, -1], [10, 25, 50, 100, "Все"]],
+                language: {
+                    url: '//cdn.datatables.net/plug-ins/1.13.1/i18n/ru.json'
                 },
-                {
-                    extend: 'collection',
-                    text: 'Экспорт',
-                    buttons: [
-                        'copy',
-                        'excel',
-                        'csv',
-                        'pdf',
-                        'print'
-                    ]
+                scrollX: true,
+                scrollY: '70vh',
+                scrollCollapse: true,
+                fixedColumns: {
+                    left: 1
                 }
-            ],
-            colReorder: true,
-            responsive: true,
-            pageLength: 50,
-            lengthMenu: [[10, 25, 50, 100, -1], [10, 25, 50, 100, "Все"]],
-            language: {
-                url: '//cdn.datatables.net/plug-ins/1.13.1/i18n/ru.json'
-            },
-            scrollX: true,
-            scrollY: '70vh',
-            scrollCollapse: true,
-            fixedColumns: {
-                left: 1
+            });
+
+            // Сохранение состояния таблицы
+            table.on('column-reorder', function(e, settings, details) {
+                localStorage.setItem('statsTableColumnOrder', JSON.stringify(table.colReorder.order()));
+            });
+
+            // Восстановление состояния при загрузке
+            var savedOrder = localStorage.getItem('statsTableColumnOrder');
+            if (savedOrder) {
+                table.colReorder.order(JSON.parse(savedOrder));
             }
+
+            // Для второй таблицы, если есть
+            {% if stats_data_2 %}
+                var table2 = $('#statsTable2').DataTable({
+                    dom: 'Bfrtip',
+                    buttons: [
+                        {
+                            extend: 'colvis',
+                            text: 'Видимость столбцов',
+                            columns: ':not(:first)'
+                        },
+                        {
+                            extend: 'collection',
+                            text: 'Экспорт',
+                            buttons: [
+                                'copy',
+                                'excel',
+                                'csv',
+                                'print'
+                            ]
+                        }
+                    ],
+                    colReorder: true,
+                    responsive: true,
+                    pageLength: 50,
+                    lengthMenu: [[10, 25, 50, 100, -1], [10, 25, 50, 100, "Все"]],
+                    language: {
+                        url: '//cdn.datatables.net/plug-ins/1.13.1/i18n/ru.json'
+                    },
+                    scrollX: true,
+                    scrollY: '70vh',
+                    scrollCollapse: true,
+                    fixedColumns: {
+                        left: 1
+                    }
+                });
+
+                // Сохранение состояния для второй таблицы
+                table2.on('column-reorder', function(e, settings, details) {
+                    localStorage.setItem('statsTable2ColumnOrder', JSON.stringify(table2.colReorder.order()));
+                });
+
+                // Восстановление состояния для второй таблицы
+                var savedOrder2 = localStorage.getItem('statsTable2ColumnOrder');
+                if (savedOrder2) {
+                    table2.colReorder.order(JSON.parse(savedOrder2));
+                }
+            {% endif %}
         });
 
-        // Сохранение состояния для второй таблицы
-        table2.on('column-reorder', function(e, settings, details) {
-            localStorage.setItem('statsTable2ColumnOrder', JSON.stringify(table2.colReorder.order()));
-        });
-
-        // Восстановление состояния для второй таблицы
-        var savedOrder2 = localStorage.getItem('statsTable2ColumnOrder');
-        if (savedOrder2) {
-            table2.colReorder.order(JSON.parse(savedOrder2));
+        // Функция сброса настроек
+        function resetTableColumns() {
+            localStorage.removeItem('statsTableColumnOrder');
+            localStorage.removeItem('statsTable2ColumnOrder');
+            location.reload();
         }
+        </script>
     {% endif %}
-});
-
-// Функция сброса настроек
-function resetTableColumns() {
-    localStorage.removeItem('statsTableColumnOrder');
-    location.reload();
-}
-</script>
-{% endif %}
 
 {% else %}
     <div class="row container-fluid vh-100 d-flex justify-content-center align-items-center">

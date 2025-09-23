@@ -17,13 +17,15 @@ services:
       db:
         condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
     command: python manage.py runserver 0.0.0.0:8000
     volumes:
       - .:/app
       - ./static:/app/static
     environment:
       - DJANGO_SETTINGS_MODULE=glado_project.settings
+    links:
+      - redis:redis
     # deploy:
     #   resources:
     #     limits:
@@ -34,8 +36,12 @@ services:
     container_name: worker
     build: .
     depends_on:
-      - redis
-      - web
+      redis:
+        condition: service_healthy
+      web:
+        condition: service_started
+    links:
+      - redis:redis
     command: celery -A glado_project.celery worker -l info # --concurrency=12 --max-tasks-per-child=50
     # deploy:
     #   resources:
@@ -47,8 +53,12 @@ services:
     container_name: beat
     build: .
     depends_on:
-      - redis
-      - worker
+      redis:
+        condition: service_healthy
+      worker:
+        condition: service_started
+    links:
+      - redis:redis
     command: celery -A glado_project.celery beat -l info
 
   redis:
@@ -58,6 +68,12 @@ services:
       - "6379:6379"
     volumes:  
     - ./redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     # deploy:
     #   resources:
     #     limits:

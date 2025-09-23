@@ -35,7 +35,7 @@ def statistics_list_view(request):
         product_name = data_range_1.first().product_name
         context['product_name'] = product_name
         context['article_number'] = article_number
-        context['total_interval'] = f"{date_start_str} - {date_end_str}"
+        context['total_interval'] = f"{date_start.strftime('%d.%m.%Y')} - {date_end.strftime('%d.%m.%Y')}"
 
         stats_data = prepare_statistics_data(data_range_1, date_start, date_end)
         context['stats_data'] = stats_data
