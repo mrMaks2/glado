@@ -5,7 +5,7 @@ from api_tokens.models import UserWBToken
 class Statics(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='advertising_stats', verbose_name='Пользователь')
     token = models.ForeignKey(UserWBToken, on_delete=models.CASCADE, related_name='stats', verbose_name='Токен')
-    token_name = models.IntegerField(null=True, blank=True, verbose_name="Имя кабинета")
+    token_name = models.CharField(max_length=100, null=True, blank=True, verbose_name="Имя кабинета")
     img_url = models.URLField(null=True, blank=True, verbose_name='Ссылка на изображение')
     date = models.DateField(verbose_name='Дата')
     article_number_WB = models.CharField(max_length=100, verbose_name='Артикул товара WB')
@@ -45,6 +45,7 @@ class Statics(models.Model):
             models.Index(fields=['date', 'article_number_WB']),
             models.Index(fields=['user', 'date']),
             models.Index(fields=['article_number_WB']),
+            models.Index(fields=['date', 'article_number_WB', 'user']),
         ]
         verbose_name = "Статистика"
         verbose_name_plural = "Статистики"

@@ -1,5 +1,3 @@
-#      Start-Service Docker      'Запуск Docker-а на Windows Server 2019 через PowerShell'
-
 version: "3.9"
 
 services:
@@ -26,6 +24,11 @@ services:
       - ./static:/app/static
     environment:
       - DJANGO_SETTINGS_MODULE=glado_project.settings
+    # deploy:
+    #   resources:
+    #     limits:
+    #       cpus: '1.0'
+    #       memory: 2G
 
   worker:
     container_name: worker
@@ -33,7 +36,12 @@ services:
     depends_on:
       - redis
       - web
-    command: celery -A glado_project.celery worker -l info
+    command: celery -A glado_project.celery worker -l info # --concurrency=12 --max-tasks-per-child=50
+    # deploy:
+    #   resources:
+    #     limits:
+    #       cpus: '4.0'
+    #       memory: 6G
 
   beat:
     container_name: beat
@@ -41,7 +49,7 @@ services:
     depends_on:
       - redis
       - worker
-    command: celery -A glado_project.celery beat -l info # --scheduler django_celery_beat.schedulers:DatabaseScheduler
+    command: celery -A glado_project.celery beat -l info
 
   redis:
     container_name: redis
@@ -50,6 +58,11 @@ services:
       - "6379:6379"
     volumes:  
     - ./redis-data:/data
+    # deploy:
+    #   resources:
+    #     limits:
+    #       cpus: '0.5'
+    #       memory: 2G
 
   db:
     container_name: postgres
@@ -70,6 +83,12 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    # command: postgres -c shared_buffers=2GB -c effective_cache_size=4GB -c maintenance_work_mem=512MB
+    # deploy:
+    #   resources:
+    #     limits:
+    #       cpus: '2.5'
+    #       memory: 6G
 
 
 volumes:

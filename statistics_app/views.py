@@ -1,10 +1,9 @@
 from django.shortcuts import render, redirect
 from .forms import StatisticsForm
 from .models import Statics
-from django.db.models import Sum, Avg, Q
 from collections import defaultdict
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.views')
@@ -20,7 +19,7 @@ def statistics_list_view(request):
 
     if request.method == 'POST' and form.is_valid():
 
-        article_number = form.changed_data.get('article').strip()
+        article_number = form.cleaned_data.get('article').strip()
         date_start = form.cleaned_data.get('date_start')
         date_end = form.cleaned_data.get('date_end')
         date_start_2 = form.cleaned_data.get('date_start_2')
@@ -28,8 +27,6 @@ def statistics_list_view(request):
 
         date_start_str = date_start.strftime('%Y-%m-%d')
         date_end_str = date_end.strftime('%Y-%m-%d')
-        date_start_str_2 = date_start_2.strftime('%Y-%m-%d')
-        date_end_str_2 = date_end_2.strftime('%Y-%m-%d')
 
         data_range_1 = Statics.objects.filter(user=request.user, article_number_WB=article_number, date__range=(date_start_str, date_end_str))
         if not data_range_1.exists():
@@ -43,7 +40,9 @@ def statistics_list_view(request):
         stats_data = prepare_statistics_data(data_range_1, date_start, date_end)
         context['stats_data'] = stats_data
 
-        if date_start_str_2 and date_end_str_2:
+        if date_start_2 and date_end_2:  # Проверяем объекты дат, а не строки
+            date_start_str_2 = date_start_2.strftime('%Y-%m-%d')
+            date_end_str_2 = date_end_2.strftime('%Y-%m-%d')
             data_range_2 = Statics.objects.filter(user=request.user, article_number_WB=article_number, date__range=(date_start_str_2, date_end_str_2))
             if data_range_2.exists():
                 stats_data_2 = prepare_statistics_data(data_range_2, date_start_2, date_end_2)

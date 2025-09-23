@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Список отзывов{% endblock %}
+{% block title %}Статистика{% endblock %}
 {% block content %}
 {% if user.is_authenticated %}
     {% load custom_filters %}
@@ -20,15 +20,15 @@
                 <div class="col-md-12 my-2">
                     <h6>Выберите диапозон дат для статистики</h6>
                     <div class="form-group">
-                        <div class="input-group date my-1" id="datetimepicker1" data-target-input="nearest">
+                        <div class="input-group date my-1" id="datetimepicker3" data-target-input="nearest">
                             {{ form.date_start }}
-                            <div class="input-group-append" data-target="#datetimepicker1" data-toggle="datetimepicker">
+                            <div class="input-group-append" data-target="#datetimepicker3" data-toggle="datetimepicker">
                                 <div class="input-group-text"><i class="fa fa-calendar"></i></div>
                             </div>
                         </div>
-                        <div class="input-group date my-1" id="datetimepicker2" data-target-input="nearest">
+                        <div class="input-group date my-1" id="datetimepicker4" data-target-input="nearest">
                             {{ form.date_end }}
-                            <div class="input-group-append" data-target="#datetimepicker2" data-toggle="datetimepicker">
+                            <div class="input-group-append" data-target="#datetimepicker4" data-toggle="datetimepicker">
                                 <div class="input-group-text"><i class="fa fa-calendar"></i></div>
                             </div>
                         </div>
@@ -41,13 +41,13 @@
                     <h6>Выберите диапозон дат для сравнения статистик (Опционально)</h6>
                     <div class="form-group">
                         <div class="input-group date my-1" id="datetimepicker3" data-target-input="nearest">
-                            {{ form.date_start }}
+                            {{ form.date_start_2 }}
                             <div class="input-group-append" data-target="#datetimepicker3" data-toggle="datetimepicker">
                                 <div class="input-group-text"><i class="fa fa-calendar"></i></div>
                             </div>
                         </div>
                         <div class="input-group date my-1" id="datetimepicker4" data-target-input="nearest">
-                            {{ form.date_end }}
+                            {{ form.date_end_2 }}
                             <div class="input-group-append" data-target="#datetimepicker4" data-toggle="datetimepicker">
                                 <div class="input-group-text"><i class="fa fa-calendar"></i></div>
                             </div>
@@ -354,17 +354,16 @@ $(document).ready(function() {
             }
         });
 
-        // Сохранение состояния таблицы
-        table.on('column-reorder', function(e, settings, details) {
-            localStorage.setItem('statsTableColumnOrder', JSON.stringify(table.colReorder.order()));
+        // Сохранение состояния для второй таблицы
+        table2.on('column-reorder', function(e, settings, details) {
+            localStorage.setItem('statsTable2ColumnOrder', JSON.stringify(table2.colReorder.order()));
         });
 
-        // Восстановление состояния при загрузке
-        var savedOrder = localStorage.getItem('statsTableColumnOrder');
-        if (savedOrder) {
-            table.colReorder.order(JSON.parse(savedOrder));
+        // Восстановление состояния для второй таблицы
+        var savedOrder2 = localStorage.getItem('statsTable2ColumnOrder');
+        if (savedOrder2) {
+            table2.colReorder.order(JSON.parse(savedOrder2));
         }
-        });
     {% endif %}
 });
 
