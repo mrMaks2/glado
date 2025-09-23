@@ -336,27 +336,40 @@ async def create_and_get_report_async(date_start, date_end, headers, session):
             }
         }
         
+        logger.info(f"Создание отчета с параметрами: {date_start} - {date_end}")
+        
         # Создание отчета
         create_response = await make_async_request(
             session, url_create_report, headers, params_for_create_report, 'POST'
         )
         
         if not create_response:
-            logger.warning("Ошибка создания отчета")
+            logger.warning("Ошибка создания отчета - пустой ответ")
             return None
         
-        # Ждем генерацию отчета
-        await asyncio.sleep(5)
+        # Проверяем успешность создания отчета
+        if isinstance(create_response, dict) and create_response.get('error'):
+            logger.warning(f"Ошибка API при создании отчета: {create_response.get('error')}")
+            return None
+        
+        logger.info(f"Отчет создан успешно, ID: {uuid_string}")
+        
+        # Ждем генерацию отчета (увеличиваем время ожидания)
+        await asyncio.sleep(10)
         
         # Получение отчета (бинарные данные)
         url_get_report = f'https://seller-analytics-api.wildberries.ru/api/v2/nm-report/downloads/file/{uuid_string}'
+        logger.info(f"Запрос отчета по URL: {url_get_report}")
+        
         response_content = await make_async_request(
             session, url_get_report, headers, None, 'GET', expect_json=False
         )
         
         if response_content:
+            logger.info(f"Получен отчет, размер: {len(response_content)} байт")
             return await process_zip_report_async(response_content, session)
         else:
+            logger.warning("Не удалось получить содержимое отчета")
             return None
             
     except Exception as e:
@@ -461,7 +474,8 @@ async def get_product_cart_list_async(headers, session):
             vendor_code = resp.get('vendorCode', '')
             photos = resp.get('photos', [])
             photo_url = photos[0].get('big', '') if photos else ''
-            results[nm_id] = [vendor_code, photo_url]
+            product_name = resp.get('subjectName', '')
+            results[nm_id] = [vendor_code, photo_url, product_name]
 
         # Обрабатываем остальные страницы если нужно
         while total > 99:
@@ -494,7 +508,8 @@ async def get_product_cart_list_async(headers, session):
                 vendor_code = resp.get('vendorCode', '')
                 photos = resp.get('photos', [])
                 photo_url = photos[0].get('big', '') if photos else ''
-                results[nm_id] = [vendor_code, photo_url]
+                product_name = resp.get('subjectName', '')
+                results[nm_id] = [vendor_code, photo_url, product_name]
 
         return results
 
@@ -585,11 +600,6 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
     """
     try:
         logger.info(f"Начало сохранения данных для пользователя {user_id}")
-        logger.info(f"campaign_stats: {len(campaign_stats) if campaign_stats else 0} записей")
-        logger.info(f"search_campaign: {len(search_campaign) if search_campaign else 0} записей")
-        logger.info(f"rack_campaign: {len(rack_campaign) if rack_campaign else 0} записей")
-        logger.info(f"report_data: {len(report_data) if report_data and isinstance(report_data, list) else 0} записей")
-        logger.info(f"product_cart_list: {len(product_cart_list) if product_cart_list else 0} записей")
         
         # 1. Создаем асинхронную обертку для сохранения в БД
         @sync_to_async
@@ -726,6 +736,7 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                             
                         article_number_seller = product_data[0] if len(product_data) > 0 else ''
                         img_url = product_data[1] if len(product_data) > 1 else ''
+                        product_name = product_data[2] if len(product_data) > 2 else ''
                         
                         # Создаем объект Statics
                         obj = Statics(
@@ -734,15 +745,24 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                             token_name=token_name,
                             img_url=img_url,
                             date=date_obj,
-                            article_number_WB=str(article_number),  # Всегда строка
+                            article_number_WB=str(article_number),
                             article_number_seller=article_number_seller,
-                            product_name='',
+                            product_name=product_name,
                             
-                            # Основная статистика
-                            total_views=article_stats.get('views_PK', 0),
-                            total_clicks=article_stats.get('clicks_PK', 0),
-                            total_basket=article_stats.get('basket_PK', 0),
-                            adv_expenses=article_stats.get('adv_expenses', 0),
+                            # Общие показатели (ВСЕ данные по товару из отчета)
+                            total_views=article_stats.get('openCardCount', 0),      # Показы всего = открытия карточки
+                            total_clicks=0,                                         # Клики всего (не из отчета)
+                            total_basket=article_stats.get('total_basket', 0),      # Корзина всего = добавления в корзину
+                            total_num_orders=article_stats.get('total_num_orders', 0),  # Общее количество заказов
+                            total_sum_orders=article_stats.get('total_sum_orders', 0),  # Общая сумма заказов
+                            
+                            # Рекламные показатели (только из рекламных кампаний)
+                            adv_expenses=article_stats.get('adv_expenses', 0),      # Расходы на рекламу
+                            views_PK=article_stats.get('views_PK', 0),              # Показы из рекламы
+                            clicks_PK=article_stats.get('clicks_PK', 0),            # Клики из рекламы
+                            basket_PK=article_stats.get('basket_PK', 0),            # Корзина из рекламы
+                            orders_num_PK=article_stats.get('orders_num_PK', 0),    # Заказы из рекламы
+                            orders_sum_PK=article_stats.get('orders_sum_PK', 0),    # Сумма заказов из рекламы
                             
                             # Поисковые кампании (AYK)
                             views_AYK=article_stats.get('views_AYK', 0),
@@ -758,21 +778,12 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                             orders_APK=article_stats.get('orders_APK', 0),
                             cost_APK=article_stats.get('cost_APK', 0),
                             
-                            # Общая статистика PK
-                            views_PK=article_stats.get('views_PK', 0),
-                            clicks_PK=article_stats.get('clicks_PK', 0),
-                            basket_PK=article_stats.get('basket_PK', 0),
-                            orders_num_PK=article_stats.get('orders_num_PK', 0),
-                            orders_sum_PK=article_stats.get('orders_sum_PK', 0),
-                            
-                            # Дополнительные метрики - ВАЖНО: теперь заполняются правильно
-                            avg_spp=article_stats.get('avg_spp', 0),
-                            buyouts_num=article_stats.get('buyouts_num', 0),  # Из отчета
-                            buyouts_sum=article_stats.get('buyouts_sum', 0),  # Из отчета
-                            openCardCount=article_stats.get('openCardCount', 0),
-                            addToCartCount=article_stats.get('addToCartCount', 0),
-                            total_num_orders=article_stats.get('total_num_orders', 0),
-                            total_sum_orders=article_stats.get('total_sum_orders', 0),
+                            # Дополнительные метрики из отчета
+                            avg_spp=article_stats.get('avg_spp', 0),                # Среднее значение СПП
+                            buyouts_num=article_stats.get('buyouts_num', 0),        # Количество выкупов
+                            buyouts_sum=article_stats.get('buyouts_sum', 0),        # Сумма выкупов
+                            openCardCount=article_stats.get('openCardCount', 0),    # Открытия карточки
+                            addToCartCount=article_stats.get('addToCartCount', 0),  # Добавления в корзину
                         )
                         
                         objects_to_create.append(obj)
@@ -834,67 +845,97 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
     """
     Извлекает статистику для конкретного артикула и даты
     """
+    # Инициализируем статистику
     stats = {
-        'views': 0, 'clicks': 0, 'sum': 0, 'orders': 0, 'sum_price': 0,
-        'atbs': 0, 'canceled': 0, 'views_AYK': 0, 'clicks_AYK': 0,
-        'sum_AYK': 0, 'orders_AYK': 0, 'views_APK': 0, 'clicks_APK': 0,
-        'sum_APK': 0, 'orders_APK': 0, 'atbs_AYK': 0, 'atbs_APK': 0,
-        'openCardCount': 0, 'addToCartCount': 0, 'ordersCount': 0,
-        'ordersSumRub': 0, 'buyoutsCount': 0, 'buyoutsSumRub': 0
+        # Общие показатели (из отчета) - ВСЕ данные по товару
+        'openCardCount': 0,        # Показы всего (открытия карточки)
+        'addToCartCount': 0,       # Добавления в корзину всего
+        'ordersCount': 0,          # Общее количество заказов
+        'ordersSumRub': 0,         # Общая сумма заказов
+        'buyoutsCount': 0,         # Количество выкупов
+        'buyoutsSumRub': 0,        # Сумма выкупов
+        
+        # Рекламные показатели (только из кампаний)
+        'views_total': 0,          # Показы из рекламы
+        'clicks_total': 0,         # Клики из рекламы
+        'atbs_total': 0,           # Добавления в корзину из рекламы
+        'orders_total': 0,         # Заказы из рекламы
+        'sum_total': 0,            # Сумма заказов из рекламы
+        
+        # Поисковые кампании (AYK)
+        'views_AYK': 0,
+        'clicks_AYK': 0,
+        'atbs_AYK': 0,
+        'orders_AYK': 0,
+        'sum_AYK': 0,
+        
+        # Кампании на полке (APK)
+        'views_APK': 0,
+        'clicks_APK': 0,
+        'atbs_APK': 0,
+        'orders_APK': 0,
+        'sum_APK': 0,
     }
     
-    # Обрабатываем campaign_stats
-    for campaign_stat in campaign_stats:
-        advert_id = campaign_stat.get('advertId')
-        if not advert_id:
-            continue
-            
-        # Определяем тип кампании
-        campaign_type = None
-        if advert_id in search_campaign_dict:
-            campaign_type = 'search'
-        elif advert_id in rack_campaign_dict:
-            campaign_type = 'rack'
-        else:
-            continue
-            
-        # Обрабатываем дни статистики
-        for day in campaign_stat.get('days', []):
-            day_date = day.get('date', '')
-            if not day_date:
+    # 1. Обрабатываем данные из рекламных кампаний (только рекламные метрики)
+    if campaign_stats:
+        for campaign_stat in campaign_stats:
+            advert_id = campaign_stat.get('advertId')
+            if not advert_id:
                 continue
                 
-            # Преобразуем дату в строку
-            if isinstance(day_date, str):
-                day_date_str = day_date.split('T')[0] if 'T' in day_date else day_date
+            # Определяем тип кампании
+            campaign_type = None
+            if advert_id in search_campaign_dict:
+                campaign_type = 'search'
+            elif advert_id in rack_campaign_dict:
+                campaign_type = 'rack'
             else:
                 continue
                 
-            if day_date_str != date_str:
-                continue
+            # Обрабатываем дни статистики
+            for day in campaign_stat.get('days', []):
+                day_date = day.get('date', '')
+                if not day_date:
+                    continue
+                    
+                # Преобразуем дату в строку
+                if isinstance(day_date, str):
+                    day_date_str = day_date.split('T')[0] if 'T' in day_date else day_date
+                else:
+                    continue
+                    
+                if day_date_str != date_str:
+                    continue
+                    
+                # Суммируем статистику по типам кампаний
+                views = day.get('views', 0)
+                clicks = day.get('clicks', 0)
+                atbs = day.get('atbs', 0)
+                orders = day.get('orders', 0)
+                sum_val = day.get('sum', 0)
                 
-            # Суммируем статистику по типам кампаний
-            if campaign_type == 'search':
-                stats['views_AYK'] += day.get('views', 0)
-                stats['clicks_AYK'] += day.get('clicks', 0)
-                stats['atbs_AYK'] += day.get('atbs', 0)
-                stats['sum_AYK'] += day.get('sum', 0)
-                stats['orders_AYK'] += day.get('orders', 0)
-            elif campaign_type == 'rack':
-                stats['views_APK'] += day.get('views', 0)
-                stats['clicks_APK'] += day.get('clicks', 0)
-                stats['atbs_APK'] += day.get('atbs', 0)
-                stats['sum_APK'] += day.get('sum', 0)
-                stats['orders_APK'] += day.get('orders', 0)
+                if campaign_type == 'search':
+                    stats['views_AYK'] += views
+                    stats['clicks_AYK'] += clicks
+                    stats['atbs_AYK'] += atbs
+                    stats['orders_AYK'] += orders
+                    stats['sum_AYK'] += sum_val
+                elif campaign_type == 'rack':
+                    stats['views_APK'] += views
+                    stats['clicks_APK'] += clicks
+                    stats['atbs_APK'] += atbs
+                    stats['orders_APK'] += orders
+                    stats['sum_APK'] += sum_val
+        
+        # Общая рекламная статистика (только из кампаний)
+        stats['views_total'] = stats['views_AYK'] + stats['views_APK']
+        stats['clicks_total'] = stats['clicks_AYK'] + stats['clicks_APK']
+        stats['atbs_total'] = stats['atbs_AYK'] + stats['atbs_APK']
+        stats['orders_total'] = stats['orders_AYK'] + stats['orders_APK']
+        stats['sum_total'] = stats['sum_AYK'] + stats['sum_APK']
     
-    # Общая статистика из кампаний
-    stats['views'] = stats['views_AYK'] + stats['views_APK']
-    stats['clicks'] = stats['clicks_AYK'] + stats['clicks_APK']
-    stats['sum'] = stats['sum_AYK'] + stats['sum_APK']
-    stats['orders'] = stats['orders_AYK'] + stats['orders_APK']
-    stats['atbs'] = stats['atbs_AYK'] + stats['atbs_APK']
-    
-    # Обрабатываем report_data - ВАЖНО: исправляем получение данных из отчета
+    # 2. Обрабатываем report_data (общие показатели по товару)
     if report_data and isinstance(report_data, list):
         for report_item in report_data:
             # Преобразуем nmID к строке для сравнения
@@ -905,52 +946,63 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
             dt_value = report_item.get('dt')
             report_date_str = None
             
+            # Обрабатываем разные форматы даты
             if isinstance(dt_value, str):
                 report_date_str = dt_value.split('T')[0] if 'T' in dt_value else dt_value
             elif hasattr(dt_value, 'strftime'):
                 report_date_str = dt_value.strftime('%Y-%m-%d')
             elif dt_value is None:
                 continue
+            else:
+                # Пробуем преобразовать другие форматы
+                try:
+                    report_date_str = str(dt_value).split('T')[0] if 'T' in str(dt_value) else str(dt_value)
+                except:
+                    continue
                 
             if report_date_str != date_str:
                 continue
                 
-            # Суммируем значения (а не перезаписываем)
-            stats['openCardCount'] += report_item.get('openCardCount', 0) or 0
-            stats['addToCartCount'] += report_item.get('addToCartCount', 0) or 0
-            stats['ordersCount'] += report_item.get('ordersCount', 0) or 0
-            stats['ordersSumRub'] += report_item.get('ordersSumRub', 0) or 0
-            stats['buyoutsCount'] += report_item.get('buyoutsCount', 0) or 0
-            stats['buyoutsSumRub'] += report_item.get('buyoutsSumRub', 0) or 0
+            # Суммируем общие показатели (не рекламные)
+            stats['openCardCount'] += int(report_item.get('openCardCount', 0) or 0)
+            stats['addToCartCount'] += int(report_item.get('addToCartCount', 0) or 0)
+            stats['ordersCount'] += int(report_item.get('ordersCount', 0) or 0)
+            stats['ordersSumRub'] += float(report_item.get('ordersSumRub', 0) or 0)
+            stats['buyoutsCount'] += int(report_item.get('buyoutsCount', 0) or 0)
+            stats['buyoutsSumRub'] += float(report_item.get('buyoutsSumRub', 0) or 0)
     
     # Если нет данных, возвращаем None
     if all(value == 0 for value in stats.values()):
         logger.info(f"Нет данных для артикула {article_number} на дату {date_str}")
         return None
     
+    # Возвращаем разделенные данные
     return {
-        'adv_expenses': int(stats['sum']),
-        'clicks_PK': int(stats['clicks']),
-        'views_PK': int(stats['views']),
+        # Общие показатели (из отчета) - ВСЕ данные по товару
         'total_num_orders': int(stats['ordersCount']),
         'total_sum_orders': int(stats['ordersSumRub']),
         'total_basket': int(stats['addToCartCount']),
-        'basket_PK': int(stats['atbs']),
-        'orders_num_PK': int(stats['orders']),
-        'orders_sum_PK': int(stats['sum']),
-        'buyouts_num': int(stats['buyoutsCount']),  # Теперь должно заполняться
-        'buyouts_sum': int(stats['buyoutsSumRub']),  # Теперь должно заполняться
+        'buyouts_num': int(stats['buyoutsCount']),
+        'buyouts_sum': int(stats['buyoutsSumRub']),
         'openCardCount': int(stats['openCardCount']),
         'addToCartCount': int(stats['addToCartCount']),
         
-        # Данные для поисковых кампаний
+        # Рекламные показатели (только из кампаний) - только рекламные данные
+        'adv_expenses': int(stats['sum_total']),      # Расходы на рекламу
+        'views_PK': int(stats['views_total']),        # Показы из рекламы
+        'clicks_PK': int(stats['clicks_total']),      # Клики из рекламы
+        'basket_PK': int(stats['atbs_total']),        # Добавления в корзину из рекламы
+        'orders_num_PK': int(stats['orders_total']),  # Заказы из рекламы
+        'orders_sum_PK': int(stats['sum_total']),     # Сумма заказов из рекламы
+        
+        # Данные для поисковых кампаний (AYK)
         'views_AYK': int(stats['views_AYK']),
         'clicks_AYK': int(stats['clicks_AYK']),
         'basket_AYK': int(stats['atbs_AYK']),
         'orders_AYK': int(stats['orders_AYK']),
         'cost_AYK': int(stats['sum_AYK']),
         
-        # Данные для кампаний на полке
+        # Данные для кампаний на полке (APK)
         'views_APK': int(stats['views_APK']),
         'clicks_APK': int(stats['clicks_APK']),
         'basket_APK': int(stats['atbs_APK']),
@@ -958,7 +1010,7 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
         'cost_APK': int(stats['sum_APK']),
     }
 
-@shared_task
+# @shared_task
 def deleter_statics():
     cutoff_date = datetime.date.today() - datetime.timedelta(days=365)
     Statics.objects.filter(date__lt=cutoff_date).delete()

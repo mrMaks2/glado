@@ -172,6 +172,22 @@
             sideBySide: true
         });
 
+        $('#datetimepicker5').datetimepicker({
+            format: 'YYYY-MM-DD',
+            locale: 'ru',
+            useCurrent: false,
+            stepping: 5,
+            sideBySide: true
+        });
+        
+        $('#datetimepicker6').datetimepicker({
+            format: 'YYYY-MM-DD',
+            locale: 'ru',
+            useCurrent: false,
+            stepping: 5,
+            sideBySide: true
+        });
+
         $("#datetimepicker1").on("change.datetimepicker", function (e) {
             $('#datetimepicker2').datetimepicker('minDate', e.date);
         });
@@ -184,6 +200,13 @@
         });
         $("#datetimepicker4").on("change.datetimepicker", function (e) {
             $('#datetimepicker3').datetimepicker('maxDate', e.date);
+        });
+
+        $("#datetimepicker5").on("change.datetimepicker", function (e) {
+            $('#datetimepicker6').datetimepicker('minDate', e.date);
+        });
+        $("#datetimepicker6").on("change.datetimepicker", function (e) {
+            $('#datetimepicker5').datetimepicker('maxDate', e.date);
         });
 
         $('.js-example-basic-single').select2();

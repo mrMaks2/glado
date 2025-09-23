@@ -58,6 +58,14 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
     margin: 0 auto;
 }
 
+/* Выравнивание содержимого таблицы по центру */
+.table th,
+.table td {
+    text-align: center !important;
+    vertical-align: middle !important;
+    padding: 8px 4px;
+}
+
 /* Стили для заголовка таблицы */
 /* .my-custom-header th {
     background-color: #e3f2fd;
@@ -85,7 +93,7 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
 }
 
 .navbar-brand-img {
-    height: 40px;
+    height: 60px;
     width: auto;
     max-height: 100%;
     transition: transform 0.3s ease;
@@ -115,6 +123,20 @@ body {
     
     .navbar-collapse {
         padding: 1rem 0;
+    }
+
+    .table {
+        width: 100%;
+        font-size: 10px;
+    }
+    
+    .table th,
+    .table td {
+        padding: 6px 3px;
+    }
+
+    .navbar-brand-img {
+        height: 35px;
     }
 }
 
@@ -203,13 +225,74 @@ body {
 .dt-buttons {
     margin-bottom: 10px;
 }
+
 .dataTables_wrapper {
     padding: 10px;
 }
+
 table.dataTable thead th {
     position: relative;
     cursor: pointer;
+    text-align: center !important;
+    vertical-align: middle !important;
 }
+
 table.dataTable thead th:hover {
     background-color: #f8f9fa;
+}
+
+.dataTable td {
+    text-align: center !important;
+    vertical-align: middle !important;
+}
+
+table.dataTable tbody td {
+    vertical-align: middle !important;
+    text-align: center !important;
+}
+
+/* Стили для кнопок DataTables */
+.dt-buttons .btn {
+    background-color: #83bfff !important;
+    border-color: #83bfff !important;
+    color: white !important;
+    margin-right: 5px;
+    margin-bottom: 5px;
+}
+
+.dt-buttons .btn:hover {
+    background-color: #5a87b6 !important;
+    border-color: #5a87b6 !important;
+    color: white !important;
+}
+
+/* Стили для выпадающего меню кнопок */
+.dt-button-collection {
+    background-color: white !important;
+    border: 1px solid #dee2e6 !important;
+    border-radius: 0.25rem !important;
+}
+
+.dt-button-collection .dt-button {
+    color: #212529 !important;
+    background-color: transparent !important;
+    border: none !important;
+    text-align: left !important;
+    padding: 0.5rem 1rem !important;
+}
+
+.dt-button-collection .dt-button:hover {
+    background-color: #f8f9fa !important;
+    color: #16181b !important;
+}
+
+/* Стили для активной кнопки */
+.dt-buttons .btn.active {
+    background-color: #0056b3 !important;
+    border-color: #004085 !important;
+    box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25) !important;
+}
+
+.dt-button-collection .dt-button:hover {
+    background-color: #f8f9fa !important;
 }

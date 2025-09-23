@@ -5,6 +5,9 @@ from api_tokens.models import UserWBToken
 import requests
 import logging
 from statistics_app.tasks import process_all_users_advertising_stats
+import redis
+from django.conf import settings
+import time
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('api_tokens.views')
@@ -13,6 +16,7 @@ url_for_art_list = 'https://content-api.wildberries.ru/content/v2/get/cards/list
 
 # Create your views here.
 def api_token_wb_register(request):
+
     # Проверка аутентификации пользователя
     if not request.user.is_authenticated:
         return redirect('accounts:login')  # Перенаправление на страницу входа
@@ -20,6 +24,14 @@ def api_token_wb_register(request):
     if request.method == 'POST':
         form = UserWbAPITokenForm(request.POST)
         if form.is_valid():
+
+            if not check_redis_connection():
+                logger.error("Нет подключения к Redis")
+                return render(request, 'api_tokens/api_token_register.html', {
+                    'form': form,
+                    'error': 'Временная ошибка сервиса. Попробуйте позже.'
+                })
+            
             api_token_wb = form.cleaned_data.get('api_token_wb')
             token_name = form.cleaned_data.get('token_name') or 'Основной токен'
 
@@ -99,7 +111,17 @@ def api_token_wb_register(request):
                     articul_numbers=results
                 )
 
-                process_all_users_advertising_stats.delay(interval=30, token_id=new_token.id)
+                time.sleep(2)
+                
+                try:
+                    process_all_users_advertising_stats.delay(interval=30, token_id=new_token.id)
+                    logger.info(f"Задача успешно отправлена в Celery для токена {new_token.id}")
+                except Exception as e:
+                    logger.error(f"Ошибка при отправке задачи в Celery: {e}")
+                    return render(request, 'api_tokens/api_token_register.html', {
+                        'form': form,
+                        'error': f'Ошибка при запуске обработки данных: {e}'
+                    })
                 
                 return redirect('api_tokens:token_success')  # Перенаправление на страницу успеха
 
@@ -140,3 +162,12 @@ def delete_token(request, token_id):
         return redirect('api_tokens:api_token_register')
     
     return render(request, 'api_tokens/confirm_delete.html', {'token': token})
+
+def check_redis_connection():
+    """Проверка подключения к Redis"""
+    try:
+        r = redis.Redis(**settings.REDIS_CONNECTION_CONFIG)
+        r.ping()
+        return True
+    except redis.ConnectionError:
+        return False
