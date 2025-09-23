@@ -4,7 +4,7 @@ from api_tokens.forms import UserWbAPITokenForm
 from api_tokens.models import UserWBToken
 import requests
 import logging
-from accounts.models import User
+from statistics_app.tasks import process_all_users_advertising_stats
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('api_tokens.views')
@@ -92,12 +92,14 @@ def api_token_wb_register(request):
                         results.append(resp.get('nmID', 0))
 
                 # Создаем или обновляем токен пользователя
-                UserWBToken.objects.create(
+                new_token = UserWBToken.objects.create(
                     user=request.user,
                     wb_api_token=api_token_wb,
                     token_name=token_name,
                     articul_numbers=results
                 )
+
+                process_all_users_advertising_stats.delay(interval=30, token_id=new_token.id)
                 
                 return redirect('api_tokens:token_success')  # Перенаправление на страницу успеха
 

@@ -142,12 +142,16 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 from celery.schedules import crontab
 # import reviews.tasks
 
-CELERY_BEAT_SCHEDULE = {
-    # 'fetch-reviews-every-20-minutes': {
-    #     'task': 'reviews.tasks.fetch_reviews',
-    #     'schedule': crontab(minute='*/20'),
-    # },
-}
+# CELERY_BEAT_SCHEDULE = {
+#     'process_all_users_advertising_stats-every-5-minutes': {
+#         'task': 'statistics_app.tasks.process_all_users_advertising_stats',
+#         'schedule': crontab(minute='*/5'),
+#     },
+#     'deleter_statics-every-15-minutes': {
+#         'task': 'statistics_app.tasks.deleter_statics',
+#         'schedule': crontab(minute='*/15'),
+#     },
+# }
 
 CELERY_BROKER_URL = 'redis://redis:6379/0'
 CELERY_RESULT_BACKEND = 'redis://redis:6379/0'
