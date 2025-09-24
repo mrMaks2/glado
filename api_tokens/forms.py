@@ -1,4 +1,6 @@
 from django import forms
+from django.core.exceptions import ValidationError
+from api_tokens.models import UserWBToken
 
 
 class UserWbAPITokenForm(forms.Form):
@@ -15,3 +17,19 @@ class UserWbAPITokenForm(forms.Form):
                                     'class': 'form-control',
                                     'placeholder': 'Название для идентификации токена'
     }))
+
+    def clean(self):
+        cleaned_data = super().clean()
+        
+        # Проверка максимального количества токенов
+        user_tokens_count = UserWBToken.objects.filter(user=self._get_user()).count()
+        if user_tokens_count >= 5:
+            raise ValidationError('Максимальное количество токенов для одного пользователя - 5. Удалите один из существующих токенов перед добавлением нового.')
+        
+        return cleaned_data
+
+    def _get_user(self):
+        # Получаем пользователя из request (будет передан в представлении)
+        if hasattr(self, 'user'):
+            return self.user
+        return None
