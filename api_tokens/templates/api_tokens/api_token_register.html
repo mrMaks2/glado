@@ -1,3 +1,4 @@
+<!-- api_token_register.html -->
 {% extends 'base.html' %}
 {% block title %}Форма регистрации WB API токена{% endblock %}
 {% block content %}
@@ -6,10 +7,22 @@
     <div class="text-center w-100" style="max-width: 500px;">
         <h3>Форма регистрации WB API токена</h3>
         
+        {% if messages %}
+            {% for message in messages %}
+                <div class="alert alert-{{ message.tags }}">{{ message }}</div>
+            {% endfor %}
+        {% endif %}
+        
         {% if error %}
         <div class="alert alert-danger">{{ error }}</div>
         {% endif %}
         
+        {% if max_tokens_reached %}
+        <div class="alert alert-warning">
+            <h5>Достигнут лимит токенов</h5>
+            <p>У вас уже есть 5 токенов. Для добавления нового необходимо удалить один из существующих.</p>
+        </div>
+        {% else %}
         <form method="post">
             {% csrf_token %}
             
@@ -28,10 +41,11 @@
             
             <button type="submit" class="btn btn-primary">Зарегистрировать токен</button>
         </form>
+        {% endif %}
         
         {% if request.user.wb_tokens.exists %}
         <div class="mt-4">
-            <h4>Ваши текущие токены:</h4>
+            <h4>Ваши текущие токены ({{ request.user.wb_tokens.count }}/5):</h4>
             <ul class="list-group">
                 {% for token in request.user.wb_tokens.all %}
                 <li class="list-group-item d-flex justify-content-between align-items-center">
@@ -55,18 +69,3 @@
 </div>
 
 {% endblock %}
-
-
-{% comment %} {% extends 'base.html' %}
-{% block title %}Форма регистрации WB API токена{% endblock %}
-{% block content %}
-
-    <div class="vh-100 d-flex justify-content-center align-items-center m-0">
-        <div class="text-center w-100">
-            <h1>Форма регистрации WB API токена</h1>
-
-            {% include 'form.html' with button='Зарегистрировать' %}
-        </div>
-    </div>
-
-{% endblock %} {% endcomment %}

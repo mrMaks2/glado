@@ -22,8 +22,17 @@ def api_token_wb_register(request):
     if not request.user.is_authenticated:
         return redirect('accounts:login')  # Перенаправление на страницу входа
     
+    user_tokens_count = UserWBToken.objects.filter(user=request.user).count()
+    if user_tokens_count >= 5:
+        messages.error(request, 'Максимальное количество токенов для одного пользователя - 5. Удалите один из существующих токенов перед добавлением нового.')
+        return render(request, 'api_tokens/api_token_register.html', {
+            'form': UserWbAPITokenForm(),
+            'max_tokens_reached': True  # Флаг для шаблона
+        })
+    
     if request.method == 'POST':
         form = UserWbAPITokenForm(request.POST)
+        form.user = request.user
         if form.is_valid():
 
             if not check_redis_connection():
