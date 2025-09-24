@@ -8,6 +8,7 @@ from statistics_app.tasks import process_all_users_advertising_stats
 import redis
 from django.conf import settings
 import time
+from django.core.exceptions import ValidationError
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('api_tokens.views')
@@ -130,6 +131,12 @@ def api_token_wb_register(request):
                 return render(request, 'api_tokens/api_token_register.html', {
                     'form': form,
                     'error': f'Ошибка соединения с WB API: {e}'
+                })
+            
+            except ValidationError as e:
+                return render(request, 'api_tokens/api_token_register.html', {
+                    'form': form,
+                    'error': e.message
                 })
                 
             except Exception as e:

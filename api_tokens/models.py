@@ -1,4 +1,5 @@
 from django.db import models
+from django.core.exceptions import ValidationError
 from encrypted_model_fields.fields import EncryptedCharField
 from accounts.models import User
 
@@ -21,6 +22,22 @@ class UserWBToken(models.Model):
             models.Index(fields=['user', 'is_active']),
             models.Index(fields=['created_at']),
         ]
+
+    def clean(self):
+        # Проверяем количество токенов пользователя
+        if self.user_id:  # Убедимся, что пользователь установлен
+            existing_tokens_count = UserWBToken.objects.filter(user=self.user).count()
+            if self.pk is None:  # Новая запись
+                if existing_tokens_count >= 5:
+                    raise ValidationError('Максимальное количество токенов для одного пользователя - 5')
+            else:  # Обновление существующей записи
+                if existing_tokens_count > 5:
+                    raise ValidationError('Максимальное количество токенов для одного пользователя - 5')
+
+    def save(self, *args, **kwargs):
+        # Вызываем clean для валидации
+        self.clean()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.token_name} ({self.user.username})"
