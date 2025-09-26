@@ -2,7 +2,7 @@ from django.contrib.auth.models import User as AuthUser
 from django.db import models
 
 class UserProfile(models.Model):
-    SUB_PLANS = (('free', 'Бесплатный'), ('beginner', 'Начинающий'), ('advanced', 'Продвинутый'))
+    SUB_PLANS = (('free', 'Бесплатный'), ('beginner', 'Начинающий'), ('advanced', 'Продвинутый'), ('expired', 'Истекший'))
 
     user = models.OneToOneField(AuthUser, on_delete=models.CASCADE, related_name='profile')
     subscription_plan = models.CharField(max_length=20, choices=SUB_PLANS, default='free', verbose_name='Тариф подписки')
