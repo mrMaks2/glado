@@ -53,7 +53,7 @@
               <a class="nav-link" href="{% url 'statistics_app:statistics_list' %}" id="brand">Статистика</a>
             </li>
             <li class="nav-item mx-1 {% if request.path == api_token_register_url %} active {% endif %}">
-              <a class="nav-link" href="{% url 'api_tokens:api_token_register' %}" id="brand">Добавить API токен</a>
+              <a class="nav-link" href="{% url 'api_tokens:api_token_register' %}" id="brand">API токены</a>
             </li>
             {% comment %} <li class="nav-item dropdown {% if request.path == campaign_analysis_url or request.path == keywords_analysis_url %} active {% endif %}">
               <a class="nav-link dropdown-toggle" href="#" id="brand" role="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
