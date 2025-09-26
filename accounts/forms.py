@@ -1,7 +1,6 @@
 from django import forms
 from django.contrib.auth import get_user_model, authenticate
 from django.contrib.auth.hashers import check_password
-from django.core.exceptions import ValidationError
 
 User = get_user_model()
 
@@ -54,6 +53,15 @@ class UserRegistrationForm(forms.ModelForm):
                                    'placeholder': 'Повторно введите пароль'
     }))
 
+    user_agreement = forms.BooleanField(
+        label='Принять пользовательское соглашение',
+        required=True,
+        error_messages={'required': 'Вы должны принять пользовательское соглашение'},
+        widget=forms.CheckboxInput(attrs={
+            'class': 'form-check-input',
+        })
+    )
+
     class Meta:
         model = User
         fields = ('username',)
@@ -69,4 +77,7 @@ class UserRegistrationForm(forms.ModelForm):
         user.set_password(self.cleaned_data["password"])
         if commit:
             user.save()
+            # Сохраняем принятие соглашения в профиле пользователя
+            user.profile.user_agreement = self.cleaned_data["user_agreement"]
+            user.profile.save()
         return user

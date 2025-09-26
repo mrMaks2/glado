@@ -5,9 +5,96 @@
     <div class="vh-100 d-flex justify-content-center align-items-center m-0">
         <div class="text-center w-100">
             <h1>Форма регистрации</h1>
-
-            {% include 'form.html' with button='Зарегистрироваться' %}
+            <div class="col-md-4 mx-auto">
+                <form method="post" id="registration-form">
+                    {% csrf_token %}
+                    
+                    <!-- Поля формы кроме user_agreement -->
+                    {% for field in form %}
+                        {% if field.name != 'user_agreement' %}
+                        <div class="form-group mb-3">
+                            {{ field.label_tag }}
+                            {{ field }}
+                            {% if field.errors %}
+                                <div class="alert alert-danger mt-1">
+                                    {{ field.errors }}
+                                </div>
+                            {% endif %}
+                        </div>
+                        {% endif %}
+                    {% endfor %}
+                    
+                    <!-- Отдельная верстка для чекбокса соглашения -->
+                    <div class="form-group mb-3">
+                        <div class="form-check">
+                            {{ form.user_agreement }}
+                            <label class="form-check-label" for="{{ form.user_agreement.id_for_label }}">
+                                Я принимаю 
+                                <a href="#" class="ms-1" onclick="openAgreementModal()">Пользовательское соглашение</a>
+                            </label>
+                            {% if form.user_agreement.errors %}
+                                <div class="alert alert-danger mt-1">
+                                    {{ form.user_agreement.errors }}
+                                </div>
+                            {% endif %}
+                        </div>
+                    </div>
+                    
+                    <!-- Кнопка регистрации -->
+                    <button type="submit" class="btn btn-primary" id="register-btn" disabled>
+                        Зарегистрироваться
+                    </button>
+                </form>
+            </div>
         </div>
     </div>
 
+    <!-- Модальное окно с пользовательским соглашением -->
+    <div class="modal fade" id="agreementModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Пользовательское соглашение</h5>
+                    <button type="button" class="btn-close" onclick="closeAgreementModal()" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <h6>Условия использования</h6>
+                    <p>Текст вашего пользовательского соглашения...</p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-primary" onclick="closeAgreementModal()">Понятно</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let agreementModal = null;
+        
+        function openAgreementModal() {
+            if (!agreementModal) {
+                agreementModal = new bootstrap.Modal(document.getElementById('agreementModal'));
+            }
+            agreementModal.show();
+        }
+        
+        function closeAgreementModal() {
+            if (agreementModal) {
+                agreementModal.hide();
+            }
+        }
+        
+        document.addEventListener('DOMContentLoaded', function() {
+            const agreementCheckbox = document.getElementById('{{ form.user_agreement.id_for_label }}');
+            const registerButton = document.getElementById('register-btn');
+            
+            if (agreementCheckbox && registerButton) {
+                agreementCheckbox.addEventListener('change', function() {
+                    registerButton.disabled = !this.checked;
+                });
+                registerButton.disabled = !agreementCheckbox.checked;
+            }
+        });
+    </script>
+    
 {% endblock %}

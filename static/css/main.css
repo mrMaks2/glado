@@ -53,9 +53,10 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
     font-size: 11px;
     line-height: 1.1;
-    width: 60%;
-    min-width: auto;
+    width: 100% !important;
+    min-width: 1200px;
     margin: 0 auto;
+    /* table-layout: fixed; Добавлено для фиксированной ширины */
 }
 
 /* Выравнивание содержимого таблицы по центру */
@@ -157,6 +158,10 @@ body {
     text-overflow: ellipsis;
 }
 
+.my-custom-header {
+    margin: 0 auto
+}
+
 /* Увеличиваем z-index для навбара, чтобы он был выше заголовка таблицы */
 .navbar {
     z-index: 1010;
@@ -174,10 +179,10 @@ body {
 }
 
 .table-responsive {
-    width: 100vw;
-    margin-left: calc(-50vw + 50%);
-    margin-right: calc(-50vw + 50%);
-    overflow-x: auto;
+    width: 100%;
+    margin: 0 auto;
+    overflow-x: auto !important; /* Принудительно включаем прокрутку */
+    -webkit-overflow-scrolling: touch;
 }
 
 .table th, .table td {
@@ -227,7 +232,9 @@ body {
 }
 
 .dataTables_wrapper {
-    padding: 10px;
+    width: 100% !important;
+    margin: 0 auto;
+    display: block; /* Измените с flex на block */
 }
 
 table.dataTable thead th {
@@ -295,4 +302,33 @@ table.dataTable tbody td {
 
 .dt-button-collection .dt-button:hover {
     background-color: #f8f9fa !important;
+}
+
+/* Обеспечиваем одинаковую ширину для заголовка и тела */
+.dataTables_scrollHeadInner,
+.dataTables_scrollBody table {
+    width: 100% !important;
+    min-width: 1200px !important; /* Соответствует min-width таблицы */
+}
+
+/* Фиксируем ширину колонок */
+table.dataTable {
+    /* width: 100% !important; */
+    margin: 0 auto !important;
+}
+
+.dataTables_scroll {
+    width: 100% !important;
+    position: relative;
+}
+
+.dataTables_scrollHead {
+    width: 100% !important;
+    overflow: hidden !important;
+}
+
+.dataTables_scrollBody {
+    width: 100% !important;
+    overflow-x: auto !important;
+    overflow-y: auto !important;
 }
