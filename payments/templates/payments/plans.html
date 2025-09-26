@@ -1,0 +1,48 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="container mt-4">
+    <h2>Выберите подписку</h2>
+    <div class="row">
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header">
+                    <h3>Начинающий</h3>
+                </div>
+                <div class="card-body">
+                    <h4>299 руб/месяц</h4>
+                    <ul>
+                        <li>Доступ к базовым функциям</li>
+                        <li>Техническая поддержка</li>
+                    </ul>
+                    <form method="post" action="{% url 'payments:create_payment' %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="plan_type" value="beginner">
+                        <button type="submit" class="btn btn-primary">Выбрать</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header">
+                    <h3>Продвинутый</h3>
+                </div>
+                <div class="card-body">
+                    <h4>799 руб/месяц</h4>
+                    <ul>
+                        <li>Все функции начинающего тарифа</li>
+                        <li>Расширенная аналитика</li>
+                        <li>Приоритетная поддержка</li>
+                    </ul>
+                    <form method="post" action="{% url 'payments:create_payment' %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="plan_type" value="advanced">
+                        <button type="submit" class="btn btn-primary">Выбрать</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

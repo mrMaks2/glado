@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     'api_tokens',
     'statistics_app',
     'encrypted_model_fields',
+    'payments',
 ]
 
 MIDDLEWARE = [
@@ -150,6 +151,14 @@ CELERY_BEAT_SCHEDULE = {
     #     'task': 'statistics_app.tasks.deleter_statics',
     #     'schedule': crontab(minute='*/15'),
     # },
+    # 'check_expired_subscriptions-every-day': {
+    #     'task': 'payments.tasks.check_expired_subscriptions',
+    #     'schedule': crontab(hour=0, minute=0),  # Каждый день в полночь
+    # },
+    # 'deactivate_expired_users-every-day': {
+    #     'task': 'payments.tasks.deactivate_expired_users',
+    #     'schedule': crontab(hour=1, minute=0),  # Каждый день в 1:00
+    # },
 }
 
 REDIS_HOST = os.getenv('REDIS_HOST', 'redis')
@@ -184,3 +193,15 @@ REDIS_CONNECTION_CONFIG = {
 }
 
 FIELD_ENCRYPTION_KEY = os.getenv('FIELD_ENCRYPTION_KEY')
+
+YOOKASSA_SHOP_ID = os.getenv('YOOKASSA_SHOP_ID')
+YOOKASSA_SECRET_KEY = os.getenv('YOOKASSA_SECRET_KEY')
+
+# URL для перенаправления после оплаты
+YOOKASSA_RETURN_URL = 'http://localhost:8000/payment/return/'
+
+# Цены подписок (в рублях)
+SUBSCRIPTION_PRICES = {
+    'beginner': 299.00,
+    'advanced': 799.00,
+}
