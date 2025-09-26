@@ -41,7 +41,7 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
         logger.error(f"Async request error to {url}: {e}")
         return None
 
-@shared_task
+# @shared_task
 def process_all_users_advertising_stats(interval=1, token_id=None):
     """
     Основная задача для обработки статистики рекламы всех пользователей
@@ -74,7 +74,7 @@ def process_all_users_advertising_stats(interval=1, token_id=None):
     except Exception as e:
         logger.error(f"Ошибка в process_all_users_advertising_stats: {e}")
 
-@shared_task
+# @shared_task
 def process_single_user_token(token_id, interval):
     """
     Обрабатывает статистику для одного токена пользователя
