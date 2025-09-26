@@ -167,9 +167,11 @@
                             <!-- Заказы -->
                             <td>{{ day_stats.all.orders_count|default:0 }}</td>
                             {% if stats_data_2 %}
+                                <!-- Находим соответствующую дату для сравнения -->
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.orders_count|default:0 }}</td>
@@ -185,13 +187,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.orders_sum|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.orders_sum|default:0 }}</td>
@@ -207,13 +211,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.avg_order_price|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.avg_order_price|default:0 }}</td>
@@ -229,14 +235,16 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <!-- Выкупы -->
                             <td>{{ day_stats.all.buyouts_count|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.buyouts_count|default:0 }}</td>
@@ -252,13 +260,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.buyouts_sum|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.buyouts_sum|default:0 }}</td>
@@ -274,14 +284,16 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <!-- Показы и клики -->
                             <td>{{ day_stats.all.views|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.views|default:0 }}</td>
@@ -297,13 +309,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.clicks|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.clicks|default:0 }}</td>
@@ -319,14 +333,16 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <!-- CTR -->
                             <td>{{ day_stats.all.ctr|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.ctr|default:0 }}</td>
@@ -342,14 +358,16 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <!-- Корзины и CR -->
                             <td>{{ day_stats.all.basket|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.basket|default:0 }}</td>
@@ -365,13 +383,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.cr1|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.cr1|default:0 }}</td>
@@ -387,13 +407,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.cr2|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.cr2|default:0 }}</td>
@@ -409,13 +431,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.cv|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.cv|default:0 }}</td>
@@ -431,14 +455,16 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <!-- Затраты на рекламу -->
                             <td>{{ day_stats.all.ad_cost|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.ad_cost|default:0 }}</td>
@@ -454,14 +480,16 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <!-- CPO и CPM -->
                             <td>{{ day_stats.all.cpo|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.cpo|default:0 }}</td>
@@ -477,13 +505,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.cpm|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.cpm|default:0 }}</td>
@@ -499,14 +529,16 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <!-- ДРР -->
                             <td>{{ day_stats.all.drr_orders|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.drr_orders|default:0 }}</td>
@@ -522,13 +554,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.drr_ad_orders|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.drr_ad_orders|default:0 }}</td>
@@ -544,13 +578,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.drr_buyouts|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.drr_buyouts|default:0 }}</td>
@@ -566,6 +602,7 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                         </tr>
                         
@@ -579,9 +616,10 @@
                             <!-- Заказы -->
                             <td>{{ day_stats.all.ad_orders_count|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.ad_orders_count|default:0 }}</td>
@@ -597,10 +635,9 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
-                            <td>-</td>
-                            {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
                             <td>-</td>
                             {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
                             <td>-</td>
@@ -613,9 +650,10 @@
                             <!-- Показы и клики -->
                             <td>{{ day_stats.all.ad_views|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.ad_views|default:0 }}</td>
@@ -631,13 +669,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.ad_clicks|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.ad_clicks|default:0 }}</td>
@@ -653,14 +693,16 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <!-- CTR -->
                             <td>{{ day_stats.all.ad_ctr|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.ad_ctr|default:0 }}</td>
@@ -676,14 +718,16 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <!-- Корзины и CR -->
                             <td>{{ day_stats.all.ad_basket|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.ad_basket|default:0 }}</td>
@@ -699,13 +743,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.ad_cr1|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.ad_cr1|default:0 }}</td>
@@ -721,13 +767,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.ad_cr2|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.ad_cr2|default:0 }}</td>
@@ -743,13 +791,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.ad_cv|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.ad_cv|default:0 }}</td>
@@ -765,106 +815,28 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <!-- Затраты на рекламу -->
-                            <td>{{ day_stats.all.ad_cost|default:0 }}</td>
-                            {% if stats_data_2 %}
-                                {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
-                                            {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
-                                                {% if comparison_stats.all %}
-                                                    <td>{{ comparison_stats.all.ad_cost|default:0 }}</td>
-                                                    <td>{{ day_stats.all.ad_cost|calculate_percentage_change:comparison_stats.all.ad_cost }}</td>
-                                                {% else %}
-                                                    <td>0</td>
-                                                    <td>0%</td>
-                                                {% endif %}
-                                            {% endwith %}
-                                        {% endwith %}
-                                    {% else %}
-                                        <td>0</td>
-                                        <td>0%</td>
-                                    {% endif %}
-                                {% endwith %}
-                            {% endif %}
+                            <td>-</td>
+                            {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
                             
                             <!-- CPO и CPM -->
-                            <td>{{ day_stats.all.cpo|default:0 }}</td>
-                            {% if stats_data_2 %}
-                                {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
-                                            {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
-                                                {% if comparison_stats.all %}
-                                                    <td>{{ comparison_stats.all.cpo|default:0 }}</td>
-                                                    <td>{{ day_stats.all.cpo|calculate_percentage_change:comparison_stats.all.cpo }}</td>
-                                                {% else %}
-                                                    <td>0</td>
-                                                    <td>0%</td>
-                                                {% endif %}
-                                            {% endwith %}
-                                        {% endwith %}
-                                    {% else %}
-                                        <td>0</td>
-                                        <td>0%</td>
-                                    {% endif %}
-                                {% endwith %}
-                            {% endif %}
-                            
-                            <td>{{ day_stats.all.cpm|default:0 }}</td>
-                            {% if stats_data_2 %}
-                                {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
-                                            {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
-                                                {% if comparison_stats.all %}
-                                                    <td>{{ comparison_stats.all.cpm|default:0 }}</td>
-                                                    <td>{{ day_stats.all.cpm|calculate_percentage_change:comparison_stats.all.cpm }}</td>
-                                                {% else %}
-                                                    <td>0</td>
-                                                    <td>0%</td>
-                                                {% endif %}
-                                            {% endwith %}
-                                        {% endwith %}
-                                    {% else %}
-                                        <td>0</td>
-                                        <td>0%</td>
-                                    {% endif %}
-                                {% endwith %}
-                            {% endif %}
+                            <td>-</td>
+                            {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
+                            <td>-</td>
+                            {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
                             
                             <!-- ДРР -->
                             <td>-</td>
                             {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
-                            
-                            <td>{{ day_stats.all.drr_ad_orders|default:0 }} %</td>
-                            {% if stats_data_2 %}
-                                {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
-                                            {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
-                                                {% if comparison_stats.all %}
-                                                    <td>{{ comparison_stats.all.drr_ad_orders|default:0 }} %</td>
-                                                    <td>{{ day_stats.all.drr_ad_orders|calculate_percentage_change:comparison_stats.all.drr_ad_orders }}</td>
-                                                {% else %}
-                                                    <td>0%</td>
-                                                    <td>0%</td>
-                                                {% endif %}
-                                            {% endwith %}
-                                        {% endwith %}
-                                    {% else %}
-                                        <td>0</td>
-                                        <td>0%</td>
-                                    {% endif %}
-                                {% endwith %}
-                            {% endif %}
-                            
+                            <td>-</td>
+                            {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
                             <td>-</td>
                             {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
                         </tr>
-                        
+
                         <!-- Подстрока: Органика (изначально скрыта) -->
                         <tr class="child-row hidden" data-parent="main-{{ forloop.counter }}">
                             <td></td>
@@ -875,9 +847,10 @@
                             <!-- Заказы -->
                             <td>{{ day_stats.all.organic_orders_count|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.organic_orders_count|default:0 }}</td>
@@ -892,6 +865,7 @@
                                         <td>0</td>
                                         <td>0%</td>
                                     {% endif %}
+                                {% endwith %}
                                 {% endwith %}
                             {% endif %}
                             
@@ -909,9 +883,10 @@
                             <!-- Показы и клики -->
                             <td>{{ day_stats.all.organic_views|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.organic_views|default:0 }}</td>
@@ -927,13 +902,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.organic_clicks|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.organic_clicks|default:0 }}</td>
@@ -949,14 +926,16 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <!-- CTR -->
                             <td>{{ day_stats.all.organic_ctr|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.organic_ctr|default:0 }}</td>
@@ -972,14 +951,16 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <!-- Корзины и CR -->
                             <td>{{ day_stats.all.organic_basket|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.organic_basket|default:0 }}</td>
@@ -995,13 +976,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.organic_cr1|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.organic_cr1|default:0 }}</td>
@@ -1010,20 +993,22 @@
                                                     <td>0</td>
                                                     <td>0%</td>
                                                 {% endif %}
+                                            {% endwith %}
                                         {% endwith %}
-                                    {% endwith %}
-                                {% else %}
-                                    <td>0</td>
-                                    <td>0%</td>
-                                {% endif %}
-                            {% endwith %}
-                        {% endif %}
+                                    {% else %}
+                                        <td>0</td>
+                                        <td>0%</td>
+                                    {% endif %}
+                                {% endwith %}
+                                {% endwith %}
+                            {% endif %}
                             
                             <td>{{ day_stats.all.organic_cr2|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.organic_cr2|default:0 }}</td>
@@ -1039,13 +1024,15 @@
                                         <td>0%</td>
                                     {% endif %}
                                 {% endwith %}
+                                {% endwith %}
                             {% endif %}
                             
                             <td>{{ day_stats.all.organic_cv|default:0 }}</td>
                             {% if stats_data_2 %}
+                                {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
-                                    {% if comparison_dates|length >= forloop.counter %}
-                                        {% with comparison_date=comparison_dates|index:forloop.counter0 %}
+                                    {% if comparison_dates|length > comparison_index %}
+                                        {% with comparison_date=comparison_dates|index:comparison_index %}
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.organic_cv|default:0 }}</td>
@@ -1060,6 +1047,7 @@
                                         <td>0</td>
                                         <td>0%</td>
                                     {% endif %}
+                                {% endwith %}
                                 {% endwith %}
                             {% endif %}
                             

@@ -142,10 +142,10 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 from celery.schedules import crontab
 
 CELERY_BEAT_SCHEDULE = {
-    # 'process_all_users_advertising_stats-every-1440-minutes': {
-    #     'task': 'statistics_app.tasks.process_all_users_advertising_stats',
-    #     'schedule': crontab(minute='*/1440'),
-    # },
+    'process_all_users_advertising_stats-every-1440-minutes': {
+        'task': 'statistics_app.tasks.process_all_users_advertising_stats',
+        'schedule': crontab(minute='*/1440'),
+    },
     # 'deleter_statics-every-15-minutes': {
     #     'task': 'statistics_app.tasks.deleter_statics',
     #     'schedule': crontab(minute='*/15'),
