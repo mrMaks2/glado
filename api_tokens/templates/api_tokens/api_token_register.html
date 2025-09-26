@@ -51,7 +51,7 @@
                 <li class="list-group-item d-flex justify-content-between align-items-center">
                     <div>
                         <strong>{{ token.token_name }}</strong>
-                        <br><small>Добавлен: {{ token.created_at|date:"d.m.Y H:i" }}</small>
+                        <br><small>Добавлен: {{ token.created_at|date:"d.m.Y" }}</small>
                     </div>
                     <form method="post" action="{% url 'api_tokens:delete_token' token.id %}" class="d-inline">
                         {% csrf_token %}
