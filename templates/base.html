@@ -6,19 +6,12 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <!-- Bootstrap pagination -->
+    <!-- Bootstrap -->
     <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css">
 
     <!-- Required meta tags -->
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-
-    <!-- Bootstrap CSS -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.4.1/dist/css/bootstrap.min.css" integrity="sha384-Vkoo8x4CGsO3+Hhxv8T/Q5PaXtkKtu6ug5TOeNV6gBiFeWPGFN9MuhOf23Q9Ifjh" crossorigin="anonymous">
-    <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
-
-    <!-- Bootstrap 4 -->
-    <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.2.1/css/bootstrap.min.css" integrity="sha384-GJzZqFGwb1QTTN6wy59ffF1BuGJpLSa9DkKMp0DgiMDm4iYMj70gZWKYbI706tWS" crossorigin="anonymous">
 
     <!-- Font Awesome -->
     <link href="https://stackpath.bootstrapcdn.com/font-awesome/4.7.0/css/font-awesome.min.css" rel="stylesheet" integrity="sha384-wvfXpqpZZVQGK6TAh5PVlGOfQNHSoD2xbE+QkPxCAFlNEevoEH3Sl0sibVcOQVnN" crossorigin="anonymous">
@@ -139,55 +132,70 @@
 
     <script>
     $(document).ready(function() {
-
-        $('#datetimepicker1').datetimepicker({
+        // Общие настройки для всех datetimepicker
+        var datetimepickerOptions = {
             format: 'DD/MM/YYYY HH:mm',
             locale: 'ru',
             useCurrent: false,
             stepping: 5,
-            sideBySide: true
-        });
-        
-        $('#datetimepicker2').datetimepicker({
-            format: 'DD/MM/YYYY HH:mm',
-            locale: 'ru',
-            useCurrent: false,
-            stepping: 5,
-            sideBySide: true
-        });
+            sideBySide: true,
+            widgets: {
+                toolbar: {
+                    pickers: {
+                        today: true,
+                        clear: true,
+                        close: true
+                    }
+                }
+            },
+            icons: {
+                time: 'fa fa-clock',
+                date: 'fa fa-calendar',
+                up: 'fa fa-chevron-up',
+                down: 'fa fa-chevron-down',
+                previous: 'fa fa-chevron-left',
+                next: 'fa fa-chevron-right',
+                today: 'fa fa-crosshairs',
+                clear: 'fa fa-trash',
+                close: 'fa fa-times'
+            }
+        };
 
-        $('#datetimepicker3').datetimepicker({
+        var datepickerOptions = {
             format: 'YYYY-MM-DD',
             locale: 'ru',
             useCurrent: false,
-            stepping: 5,
-            sideBySide: true
-        });
-        
-        $('#datetimepicker4').datetimepicker({
-            format: 'YYYY-MM-DD',
-            locale: 'ru',
-            useCurrent: false,
-            stepping: 5,
-            sideBySide: true
-        });
+            widgets: {
+                toolbar: {
+                    pickers: {
+                        today: true,
+                        clear: true,
+                        close: true
+                    }
+                }
+            },
+            icons: {
+                time: 'fa fa-clock',
+                date: 'fa fa-calendar',
+                up: 'fa fa-chevron-up',
+                down: 'fa fa-chevron-down',
+                previous: 'fa fa-chevron-left',
+                next: 'fa fa-chevron-right',
+                today: 'fa fa-crosshairs',
+                clear: 'fa fa-trash',
+                close: 'fa fa-times'
+            }
+        };
 
-        $('#datetimepicker5').datetimepicker({
-            format: 'YYYY-MM-DD',
-            locale: 'ru',
-            useCurrent: false,
-            stepping: 5,
-            sideBySide: true
-        });
-        
-        $('#datetimepicker6').datetimepicker({
-            format: 'YYYY-MM-DD',
-            locale: 'ru',
-            useCurrent: false,
-            stepping: 5,
-            sideBySide: true
-        });
+        // Инициализация datetimepicker'ов
+        $('#datetimepicker1').datetimepicker(datetimepickerOptions);
+        $('#datetimepicker2').datetimepicker(datetimepickerOptions);
+        $('#datetimepicker3').datetimepicker(datepickerOptions);
+        $('#datetimepicker4').datetimepicker(datepickerOptions);
+        $('#datetimepicker5').datetimepicker(datepickerOptions);
+        $('#datetimepicker6').datetimepicker(datepickerOptions);
 
+        // Логика ограничения дат
         $("#datetimepicker1").on("change.datetimepicker", function (e) {
             $('#datetimepicker2').datetimepicker('minDate', e.date);
         });
@@ -209,8 +217,14 @@
             $('#datetimepicker5').datetimepicker('maxDate', e.date);
         });
 
+        // Инициализация Select2
         $('.js-example-basic-single').select2();
         $('.js-example-basic-multiple').select2();
+        
+        // Дополнительные стили для корректного отображения
+        $('.datetimepicker-input').on('focus', function() {
+            var picker = $(this).closest('.input-group').datetimepicker('show');
+        });
     });
     </script>
   </body>

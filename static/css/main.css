@@ -54,7 +54,6 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
     font-size: 11px;
     line-height: 1.1;
     width: 100% !important;
-    min-width: 1200px;
     margin: 0 auto;
     /* table-layout: fixed; Добавлено для фиксированной ширины */
 }
