@@ -600,10 +600,6 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
     """
     try:
         logger.info(f"Начало сохранения данных для пользователя {user_id} с {date_start_str} по {date_end_str}")
-        logger.info(f"Количество campaign_stats: {len(campaign_stats) if campaign_stats else 0}")
-        logger.info(f"Количество search_campaign: {len(search_campaign) if search_campaign else 0}")
-        logger.info(f"Количество rack_campaign: {len(rack_campaign) if rack_campaign else 0}")
-        logger.info(f"Количество report_data: {len(report_data) if report_data else 0}")
         
         # Проверяем структуру данных
         if campaign_stats and len(campaign_stats) > 0:
@@ -670,19 +666,19 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
             all_articles = set()
             
             # Из product_cart_list
-            if product_cart_list:
-                all_articles.update([str(nm_id) for nm_id in product_cart_list.keys()])
-                logger.info(f"Артикулы из product_cart_list: {len(all_articles)}")
+            # if product_cart_list:
+            #     all_articles.update([str(nm_id) for nm_id in product_cart_list.keys()])
+            #     logger.info(f"Артикулы из product_cart_list: {len(all_articles)}")
             
             # Из report_data
-            if report_data and isinstance(report_data, list):
-                report_articles = set()
-                for report_item in report_data:
-                    nm_id = str(report_item.get('nmID', ''))
-                    if nm_id and nm_id != 'nan':
-                        report_articles.add(nm_id)
-                all_articles.update(report_articles)
-                logger.info(f"Артикулы из report_data: {len(report_articles)}")
+            # if report_data and isinstance(report_data, list):
+            #     report_articles = set()
+            #     for report_item in report_data:
+            #         nm_id = str(report_item.get('nmID', ''))
+            #         if nm_id and nm_id != 'nan':
+            #             report_articles.add(nm_id)
+            #     all_articles.update(report_articles)
+            #     logger.info(f"Артикулы из report_data: {len(report_articles)}")
             
             # Из campaign_stats
             if campaign_stats:

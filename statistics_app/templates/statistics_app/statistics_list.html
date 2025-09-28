@@ -839,16 +839,16 @@
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.ad_cost|default:0 }}</td>
-                                                    <td class="change-cell">{{ day_stats.all.ad_cost|calculate_percentage_change:comparison_stats.all.ad_cost }}</td>
+                                                    <td class="change-cell drr-cell">{{ day_stats.all.ad_cost|calculate_percentage_change:comparison_stats.all.ad_cost }}</td>
                                                 {% else %}
                                                     <td>0</td>
-                                                    <td class="change-cell">0%</td>
+                                                    <td class="change-cell drr-cell">0%</td>
                                                 {% endif %}
                                             {% endwith %}
                                         {% endwith %}
                                     {% else %}
                                         <td>0</td>
-                                        <td class="change-cell">0%</td>
+                                        <td class="change-cell drr-cell">0%</td>
                                     {% endif %}
                                 {% endwith %}
                                 {% endwith %}
@@ -864,16 +864,16 @@
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.cpc|default:0 }}</td>
-                                                    <td class="change-cell">{{ day_stats.all.cpc|calculate_percentage_change:comparison_stats.all.cpc }}</td>
+                                                    <td class="change-cell drr-cell">{{ day_stats.all.cpc|calculate_percentage_change:comparison_stats.all.cpc }}</td>
                                                 {% else %}
                                                     <td>0</td>
-                                                    <td class="change-cell">0%</td>
+                                                    <td class="change-cell drr-cell">0%</td>
                                                 {% endif %}
                                             {% endwith %}
                                         {% endwith %}
                                     {% else %}
                                         <td>0</td>
-                                        <td class="change-cell">0%</td>
+                                        <td class="change-cell drr-cell">0%</td>
                                     {% endif %}
                                 {% endwith %}
                                 {% endwith %}
@@ -888,16 +888,16 @@
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.cpo|default:0 }}</td>
-                                                    <td class="change-cell">{{ day_stats.all.cpo|calculate_percentage_change:comparison_stats.all.cpo }}</td>
+                                                    <td class="change-cell drr-cell">{{ day_stats.all.cpo|calculate_percentage_change:comparison_stats.all.cpo }}</td>
                                                 {% else %}
                                                     <td>0</td>
-                                                    <td class="change-cell">0%</td>
+                                                    <td class="change-cell drr-cell">0%</td>
                                                 {% endif %}
                                             {% endwith %}
                                         {% endwith %}
                                     {% else %}
                                         <td>0</td>
-                                        <td class="change-cell">0%</td>
+                                        <td class="change-cell drr-cell">0%</td>
                                     {% endif %}
                                 {% endwith %}
                                 {% endwith %}
@@ -912,16 +912,16 @@
                                             {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date %}
                                                 {% if comparison_stats.all %}
                                                     <td>{{ comparison_stats.all.cpm|default:0 }}</td>
-                                                    <td class="change-cell">{{ day_stats.all.cpm|calculate_percentage_change:comparison_stats.all.cpm }}</td>
+                                                    <td class="change-cell drr-cell">{{ day_stats.all.cpm|calculate_percentage_change:comparison_stats.all.cpm }}</td>
                                                 {% else %}
                                                     <td>0</td>
-                                                    <td class="change-cell">0%</td>
+                                                    <td class="change-cell drr-cell">0%</td>
                                                 {% endif %}
                                             {% endwith %}
                                         {% endwith %}
                                     {% else %}
                                         <td>0</td>
-                                        <td class="change-cell">0%</td>
+                                        <td class="change-cell drr-cell">0%</td>
                                     {% endif %}
                                 {% endwith %}
                                 {% endwith %}
