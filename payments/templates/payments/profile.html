@@ -1,0 +1,106 @@
+{% extends 'base.html' %}
+{% block title %}Профиль пользователя{% endblock %}
+{% block content %}
+<div class="container mt-4">
+    <div class="row">
+        <div class="col-md-10 mx-auto">
+            <div class="card">
+                <div class="card-header">
+                    <h3>Профиль пользователя</h3>
+                </div>
+                <div class="card-body">
+                    <h5>Информация о подписке</h5>
+                    {% if subscription and subscription.is_active %}
+                        <div class="alert alert-success">
+                            <p><strong>Текущий тариф:</strong> {{ subscription.get_plan_display }}</p>
+                            <p><strong>Подписка активна до:</strong> {{ subscription.end_date|date:"d.m.Y H:i" }}</p>
+                            <p><strong>Статус:</strong> Активна</p>
+                        </div>
+                    {% else %}
+                        <div class="alert alert-warning">
+                            <p><strong>Текущий тариф:</strong> Без подписки</p>
+                            <p><strong>Статус:</strong> Неактивна</p>
+                            <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary">
+                                Выбрать подписку
+                            </a>
+                        </div>
+                    {% endif %}
+
+                    <h5 class="mt-4">История платежей</h5>
+                    {% if payments %}
+                        <div class="table-responsive">
+                            <table class="table table-striped">
+                                <thead>
+                                    <tr>
+                                        <th>Дата</th>
+                                        <th>Сумма</th>
+                                        <th>Тариф</th>
+                                        <th>Статус</th>
+                                        <th>Действия</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for payment in payments %}
+                                    <tr>
+                                        <td>{{ payment.created_at|date:"d.m.Y H:i" }}</td>
+                                        <td>{{ payment.amount }} руб.</td>
+                                        <td>{{ payment.get_subscription_plan_display }}</td>
+                                        <td>
+                                            {% if payment.status == 'succeeded' %}
+                                                <span class="badge badge-success">Оплачен</span>
+                                            {% elif payment.status == 'pending' %}
+                                                <span class="badge badge-warning">Ожидает оплаты</span>
+                                            {% else %}
+                                                <span class="badge badge-danger">Отменен</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            {% if payment.status == 'pending' %}
+                                                <form method="post" action="{% url 'payments:delete_payment' payment.id %}" class="d-inline">
+                                                    {% csrf_token %}
+                                                    <button type="submit" class="btn btn-sm btn-danger" 
+                                                            onclick="return confirm('Вы уверены, что хотите удалить этот платеж?')">
+                                                        Удалить
+                                                    </button>
+                                                </form>
+                                            {% else %}
+                                                <span class="text-muted">—</span>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    {% else %}
+                        <p>Платежей не найдено</p>
+                    {% endif %}
+                    
+                    <!-- Информация об удалении -->
+                    <div class="mt-3">
+                        <small class="text-muted">
+                            <strong>Примечание:</strong> Вы можете удалять только платежи со статусом "Ожидает оплаты". 
+                            Оплаченные платежи удалить невозможно.
+                        </small>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- JavaScript для подтверждения удаления -->
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const deleteForms = document.querySelectorAll('form[action*="delete"]');
+    
+    deleteForms.forEach(form => {
+        form.addEventListener('submit', function(e) {
+            if (!confirm('Вы уверены, что хотите удалить этот платеж?')) {
+                e.preventDefault();
+            }
+        });
+    });
+});
+</script>
+{% endblock %}

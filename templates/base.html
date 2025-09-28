@@ -2,6 +2,7 @@
 {% url 'statistics_app:statistics_list' as statistics_list_url %}
 {% url 'api_tokens:api_token_register' as api_token_register_url %}
 {% url 'payments:subscription_plans' as subscription_plans_url %}
+{% url 'payments:user_profile' as user_profile_url %}
 
 <!doctype html>
 <html lang="en">
@@ -45,21 +46,18 @@
             <li class="nav-item mx-1 {% if request.path == statistics_list_url %} active {% endif %}">
               <a class="nav-link" href="{% url 'statistics_app:statistics_list' %}" id="brand">Статистика</a>
             </li>
-            <li class="nav-item mx-1 {% if request.path == api_token_register_url %} active {% endif %}">
-              <a class="nav-link" href="{% url 'api_tokens:api_token_register' %}" id="brand">API токены</a>
-            </li>
             <li class="nav-item mx-1 {% if request.path == subscription_plans_url %} active {% endif %}">
               <a class="nav-link" href="{% url 'payments:subscription_plans' %}" id="brand">Тарифы</a>
             </li>
-            {% comment %} <li class="nav-item dropdown {% if request.path == campaign_analysis_url or request.path == keywords_analysis_url %} active {% endif %}">
+            <li class="nav-item dropdown {% if request.path == api_token_register_url or request.path == user_profile_url %} active {% endif %}">
               <a class="nav-link dropdown-toggle" href="#" id="brand" role="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                Статистика
+                Профиль
               </a>
               <div class="dropdown-menu" aria-labelledby="brand">
-                <a class="dropdown-item {% if request.path == campaign_analysis_url %} active {% endif %}" href="{% url 'advertisings:campaign_analysis' %}" id="brand">Статистика по кампаниям</a>
-                <a class="dropdown-item {% if request.path == keywords_analysis_url %} active {% endif %}" href="{% url 'advertisings:keywords_analysis' %}" id="brand">Статистика по ключевым фразам</a>
+                <a class="dropdown-item {% if request.path == user_profile_url %} active {% endif %}" href="{% url 'payments:user_profile' %}" id="brand">Профиль пользователя</a>
+                <a class="dropdown-item {% if request.path == subscription_plans_url %} active {% endif %}" href="{% url 'api_tokens:api_token_register' %}" id="brand">API токены</a>
               </div>
-            </li> {% endcomment %}
+            </li>
             <li class="nav-item mx-1">
               <a class="nav-link" href="{% url 'accounts:logout' %}" id="brand">Выйти</a>
             </li>          
@@ -74,7 +72,7 @@
         </ul>
       </div>
     </nav>
-    {% comment %} <div class="container">
+    <div class="container">
       <div class="row">
         <div class="col-md-8 mx-auto my-2">
           {% if messages %}
@@ -98,7 +96,7 @@
           {% endif %}
         </div>
       </div>
-    </div> {% endcomment %}
+    </div>
 
     <!-- JavaScript Libraries -->
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>

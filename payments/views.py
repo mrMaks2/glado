@@ -13,8 +13,8 @@ from django.conf import settings
 from django.utils import timezone
 from datetime import timedelta
 
-from .models import Payment as PaymentModel, Subscription
-from accounts.models import UserProfile
+from .models import Payment as PaymentModel
+from accounts.models import UserProfile, Subscription
 
 # Настраиваем ЮKassa
 Configuration.account_id = settings.YOOKASSA_SHOP_ID
@@ -56,7 +56,7 @@ class CreatePaymentView(LoginRequiredMixin, View):
             "confirmation": {
                 "type": "redirect",
                 "return_url": request.build_absolute_uri(
-                    reverse('payment_return', kwargs={'payment_id': payment.id})
+                    reverse('payments:payment_return', kwargs={'payment_id': payment.id})
                 )
             },
             "capture": True,
@@ -83,13 +83,15 @@ class PaymentReturnView(LoginRequiredMixin, View):
         # Получаем актуальный статус платежа
         yookassa_payment = Payment.find_one(payment.yookassa_id)
         
+        context = {'payment': payment}
+        
         if yookassa_payment.status == 'succeeded':
             self.activate_subscription(request.user, payment)
             messages.success(request, 'Подписка успешно активирована!')
         else:
             messages.warning(request, 'Платеж не завершен')
         
-        return redirect('user_profile')
+        return render(request, 'payments/payment_return.html', context)
     
     def activate_subscription(self, user, payment):
         """Активирует подписку пользователя"""
@@ -216,3 +218,34 @@ class UserProfileView(LoginRequiredMixin, View):
             'payments': payments,
         }
         return render(request, 'payments/profile.html', context)
+
+class DeletePaymentView(LoginRequiredMixin, View):
+    """Удаление платежа"""
+    def post(self, request, payment_id):
+        payment = get_object_or_404(PaymentModel, id=payment_id, user=request.user)
+        
+        # Проверяем, можно ли удалить платеж
+        if not payment.can_be_deleted():
+            messages.error(request, 'Невозможно удалить этот платеж. Возможно, он уже оплачен.')
+            return redirect('payments:user_profile')
+        
+        try:
+            # Если есть ID в ЮKassa, пытаемся отменить платеж там
+            if payment.yookassa_id:
+                try:
+                    yookassa_payment = Payment.find_one(payment.yookassa_id)
+                    if yookassa_payment.status == 'pending':
+                        # Отменяем платеж в ЮKassa
+                        Payment.cancel(payment.yookassa_id)
+                except Exception as e:
+                    # Если не удалось отменить в ЮKassa, все равно удаляем локально
+                    print(f"Error canceling YooKassa payment: {e}")
+            
+            # Удаляем платеж из базы данных
+            payment.delete()
+            messages.success(request, 'Платеж успешно удален.')
+            
+        except Exception as e:
+            messages.error(request, f'Ошибка при удалении платежа: {str(e)}')
+        
+        return redirect('payments:user_profile')
