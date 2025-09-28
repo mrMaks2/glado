@@ -970,13 +970,6 @@ def convert_campaigns_to_dict(campaigns_list):
             if isinstance(campaign, dict) and 'advertId' in campaign:
                 campaign_dict[campaign['advertId']] = campaign
     return campaign_dict
-    """Преобразует список кампаний в словарь для быстрого поиска по advertId"""
-    campaign_dict = {}
-    for campaign in campaigns_list:
-        advert_id = campaign.get('advertId')
-        if advert_id:
-            campaign_dict[advert_id] = campaign
-    return campaign_dict
 
 # @shared_task
 def deleter_statics():

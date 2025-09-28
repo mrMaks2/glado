@@ -1,5 +1,5 @@
 from django.shortcuts import render, redirect
-from .forms import StatisticsForm
+from .forms import StatisticsForm, RabochkaForm
 from .models import Statics
 from collections import defaultdict
 import logging
@@ -50,6 +50,40 @@ def statistics_list_view(request):
                 context['comparison_interval'] = f"{date_start_2.strftime('%d.%m.%Y')} - {date_end_2.strftime('%d.%m.%Y')}"
     
     return render(request, 'statistics_app/statistics_list.html', context)
+
+def rabochka_list_view(request):
+
+    if not request.user.is_authenticated:
+        return redirect('accounts:login')
+    
+    context = {}
+    form = RabochkaForm(request.POST or None)
+    context['form'] = form
+
+    if request.method == 'POST' and form.is_valid():
+
+        article_number = form.cleaned_data.get('article').strip()
+        date_start = form.cleaned_data.get('date_start')
+        date_end = form.cleaned_data.get('date_end')
+
+        date_start_str = date_start.strftime('%Y-%m-%d')
+        date_end_str = date_end.strftime('%Y-%m-%d')
+
+        data_range = Statics.objects.filter(user=request.user, article_number_WB=article_number, date__range=(date_start_str, date_end_str))
+        if not data_range.exists():
+            context['error'] = f'Данные для артикула {article_number} за указанный период не найден'
+
+        product_name = data_range.first().product_name
+        img_url = data_range.first().img_url
+        context['product_name'] = product_name
+        context['img_url'] = img_url
+        context['article_number'] = article_number
+        context['total_interval'] = f"{date_start.strftime('%d.%m.%Y')} - {date_end.strftime('%d.%m.%Y')}"
+
+        stats_data = prepare_statistics_data(data_range, date_start, date_end)
+        context['stats_data'] = stats_data
+    
+    return render(request, 'statistics_app/rabochka_list.html', context)
 
 def prepare_statistics_data(queryset, date_start, date_end):
     """Подготовка данных статистики для отображения"""
@@ -161,20 +195,23 @@ def calculate_detailed_metrics(stat, metric_type):
         metrics['views'] = stat.total_views or 0
         metrics['clicks'] = stat.total_clicks or 0
         metrics['basket'] = stat.total_basket or 0
-        metrics['ad_cost'] = stat.adv_expenses or 0
         
         # Рекламные метрики
+        metrics['ad_cost'] = stat.adv_expenses or 0
         metrics['ad_views'] = stat.views_PK or 0
         metrics['ad_clicks'] = stat.clicks_PK or 0
         metrics['ad_basket'] = stat.basket_PK or 0
         metrics['ad_orders_count'] = stat.orders_num_PK or 0
         metrics['ad_orders_sum'] = stat.orders_sum_PK or 0
+        metrics['ad_avg_order_price'] = round(metrics['ad_orders_sum'] / metrics['ad_orders_count'], 2) if metrics['ad_orders_count'] > 0 else 0
         
         # Органические метрики (рассчитываются)
         metrics['organic_views'] = max(0, metrics['views'] - metrics['ad_views'])
         metrics['organic_clicks'] = max(0, metrics['clicks'] - metrics['ad_clicks'])
         metrics['organic_basket'] = max(0, metrics['basket'] - metrics['ad_basket'])
         metrics['organic_orders_count'] = max(0, metrics['orders_count'] - metrics['ad_orders_count'])
+        metrics['organic_orders_sum'] = max(0, metrics['orders_sum'] - metrics['ad_orders_sum'])
+        metrics['organic_avg_order_price'] = round(metrics['organic_orders_sum'] / metrics['organic_orders_count'], 2) if metrics['organic_orders_count'] > 0 else 0
         
     elif metric_type == 'search':
         # Метрики для поиска (АУК)
@@ -229,6 +266,7 @@ def calculate_detailed_metrics(stat, metric_type):
     # ДРР метрики
     metrics['drr_orders'] = round((metrics['ad_cost'] / metrics['orders_sum']) * 100, 2) if metrics.get('orders_sum', 0) > 0 else 0
     metrics['drr_ad_orders'] = round((metrics['ad_cost'] / metrics['ad_orders_sum']) * 100, 2) if metrics.get('ad_orders_sum', 0) > 0 else 0
+    metrics['drr_organic_orders'] = round((metrics['ad_cost'] / metrics['organic_orders_sum']) * 100, 2) if metrics.get('organic_orders_sum', 0) > 0 else 0
     metrics['drr_buyouts'] = round((metrics['ad_cost'] / metrics['buyouts_sum']) * 100, 2) if metrics.get('buyouts_sum', 0) > 0 else 0
     
     return metrics

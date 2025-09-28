@@ -1,0 +1,95 @@
+{% extends 'base.html' %}
+{% block title %}Статистика{% endblock %}
+{% block content %}
+{% if user.is_authenticated %}
+    {% load custom_filters %}
+    {% load humanize %}
+        <div class="container">
+            <form method="post" action="">
+                {% csrf_token %}
+                <div class="row">
+                    <div class="col-md-12 my-2">
+                        <h6>Введите артикул товара</h6>
+                        <div class="form-group">
+                            {{ form.article }}
+                        </div>
+                    </div>
+                </div>
+                <!-- Форма фильтрации по дате -->
+                <div class="row">
+                    <div class="col-md-12 my-2">
+                        <h6>Выберите диапозон дат для статистики</h6>
+                        <div class="form-group">
+                            <div class="input-group date my-1" id="datetimepicker6" data-target-input="nearest">
+                                {{ form.date_start }}
+                                <div class="input-group-append" data-target="#datetimepicker6" data-toggle="datetimepicker">
+                                    <div class="input-group-text"><i class="fa fa-calendar"></i></div>
+                                </div>
+                            </div>
+                            <div class="input-group date my-1" id="datetimepicker7" data-target-input="nearest">
+                                {{ form.date_end }}
+                                <div class="input-group-append" data-target="#datetimepicker7" data-toggle="datetimepicker">
+                                    <div class="input-group-text"><i class="fa fa-calendar"></i></div>
+                                </div>
+                            </div>
+                        </div>
+                        <button type="submit" class="btn btn-primary">Показать статистику</button>
+                    </div>
+                </div>
+            </form>
+
+            {% if error %}
+                <div class="alert alert-danger mt-3">{{ error }}</div>
+            {% endif %}
+        </div>
+    {% if total_interval %}
+
+         <div style="width: 100vw; margin-left: calc(-50vw + 50%);">
+            <div class="table-responsive">
+                <div style="text-align: center; padding: 10px 0;">
+                    <h4>Статистика рекламы для {{product_name}} за период: {{ total_interval }}</h4>
+                </div>
+
+                <table id="statsTable" class="table" style="min-width: {% if stats_data_2 %}1800px{% else %}1200px{% endif %};">
+                    <thead class="my-custom-header">
+                        <tr>
+                            {% if stats_data.dates %}
+                                {% with first_date=stats_data.dates|first %}
+                                    {% with day_stats=stats_data.daily_stats|get_item:first_date %}
+                                        <th>{{ day_stats.all.article }}</th>
+                                        <th>{{ day_stats.all.product_name }}</th>
+                                    {% endwith %}
+                                {% endwith %}
+                            {% else %}
+                                <th>Артикул</th>
+                                <th>Товар</th>
+                            {% endif %}
+                            <th>Итого</th>
+                            {% for date in stats_data.dates %}
+                                {% with day_stats=stats_data.daily_stats|get_item:date %}
+                                    {% with day_name=stats_data.dates_data|get_item:date|get_item:'day_name' %}
+                                        <th style="font-weight: bold;">{{ date|format_date_string }}<br><small>{{ day_name }}</small></th>
+                                    {% endwith %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    {% endif %}
+
+{% else %}
+    <div class="row container-fluid vh-100 d-flex justify-content-center align-items-center">
+        <div class="col-md-10 col-lg-8 text-center">
+            <h4>Дорогой друг, пожалуйста, <a href="{% url 'accounts:login' %}">авторизуйся</a>!</h4>
+            <p>Без авторизации сервисы данного приложения, к сожалению, не будут доступны.</p>
+        </div>
+    </div>
+{% endif %}
+{% endblock %}
