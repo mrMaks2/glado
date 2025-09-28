@@ -64,7 +64,7 @@ def calculate_percentage_change(value1, value2):
                 return "∞"  # or "N/A" depending on your preference
         
         # Calculate percentage change
-        change = ((value1 - value2) / value2) * 100
+        change = ((value2 - value1) / value1) * 100
         
         # Format the result
         if change > 0:

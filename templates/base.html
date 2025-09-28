@@ -1,5 +1,6 @@
 {% load static %}
 {% url 'statistics_app:statistics_list' as statistics_list_url %}
+{% url 'statistics_app:rabochka_list' as rabochka_list_url %}
 {% url 'api_tokens:api_token_register' as api_token_register_url %}
 {% url 'payments:subscription_plans' as subscription_plans_url %}
 {% url 'payments:user_profile' as user_profile_url %}
@@ -43,8 +44,14 @@
       <div class="collapse navbar-collapse" id="navbarNavDropdown">
         <ul class="navbar-nav ml-auto">
           {% if user.is_authenticated %}
-            <li class="nav-item mx-1 {% if request.path == statistics_list_url %} active {% endif %}">
-              <a class="nav-link" href="{% url 'statistics_app:statistics_list' %}" id="brand">Статистика</a>
+            <li class="nav-item dropdown {% if request.path == rabochka_list_url or request.path == statistics_list_url %} active {% endif %}">
+              <a class="nav-link dropdown-toggle" href="#" id="brand" role="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                Статистика
+              </a>
+              <div class="dropdown-menu" aria-labelledby="brand">
+                <a class="dropdown-item {% if request.path == statistics_list_url %} active {% endif %}" href="{% url 'statistics_app:statistics_list' %}" id="brand">Статистические данные</a>
+                <a class="dropdown-item {% if request.path == rabochka_list_url %} active {% endif %}" href="{% url 'statistics_app:rabochka_list' %}" id="brand">Рабочка</a>
+              </div>
             </li>
             <li class="nav-item mx-1 {% if request.path == subscription_plans_url %} active {% endif %}">
               <a class="nav-link" href="{% url 'payments:subscription_plans' %}" id="brand">Тарифы</a>
@@ -195,6 +202,7 @@
         $('#datetimepicker4').datetimepicker(datepickerOptions);
         $('#datetimepicker5').datetimepicker(datepickerOptions);
         $('#datetimepicker6').datetimepicker(datepickerOptions);
+        $('#datetimepicker7').datetimepicker(datepickerOptions);
 
         // Логика ограничения дат
         $("#datetimepicker1").on("change.datetimepicker", function (e) {
@@ -212,10 +220,31 @@
         });
 
         $("#datetimepicker5").on("change.datetimepicker", function (e) {
-            $('#datetimepicker6').datetimepicker('minDate', e.date);
+            if (e.date) {
+                $('#datetimepicker3').datetimepicker('maxDate', e.date);
+            }
         });
+
+        $("#datetimepicker3").on("change.datetimepicker", function (e) {
+            if (e.date) {
+                $('#datetimepicker5').datetimepicker('minDate', e.date);
+            }
+        });
+
+        // Инициализация ограничения при загрузке страницы
+        $(document).ready(function() {
+            var dateStartValue = $('#datetimepicker3').val();
+            if (dateStartValue) {
+                var startDate = moment(dateStartValue, 'YYYY-MM-DD');
+                $('#datetimepicker5').datetimepicker('minDate', startDate);
+            }
+        });
+
         $("#datetimepicker6").on("change.datetimepicker", function (e) {
-            $('#datetimepicker5').datetimepicker('maxDate', e.date);
+            $('#datetimepicker7').datetimepicker('minDate', e.date);
+        });
+        $("#datetimepicker7").on("change.datetimepicker", function (e) {
+            $('#datetimepicker6').datetimepicker('maxDate', e.date);
         });
 
         // Инициализация Select2

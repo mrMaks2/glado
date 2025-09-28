@@ -331,3 +331,15 @@ table.dataTable {
     overflow-x: auto !important;
     overflow-y: auto !important;
 }
+
+.rounded-card {
+    border-radius: 15px !important;
+    overflow: hidden;
+    border: none;
+}
+
+.rounded-card .card-header {
+    border-top-left-radius: 15px !important;
+    border-top-right-radius: 15px !important;
+    border-bottom: 1px solid rgba(0,0,0,0.1);
+}
