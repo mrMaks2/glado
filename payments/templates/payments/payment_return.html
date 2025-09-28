@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+{% block title %}Статус оплаты{% endblock %}
+{% block content %}
+<div class="container mt-4">
+    <div class="row">
+        <div class="col-md-6 mx-auto">
+            <div class="card">
+                <div class="card-header">
+                    <h3>Статус оплаты</h3>
+                </div>
+                <div class="card-body text-center">
+                    {% if messages %}
+                        {% for message in messages %}
+                            <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %}">
+                                {{ message }}
+                            </div>
+                        {% endfor %}
+                    {% endif %}
+                    
+                    <a href="{% url 'payments:user_profile' %}" class="btn btn-primary mt-3">
+                        Перейти в профиль
+                    </a>
+                    <a href="{% url 'payments:subscription_plans' %}" class="btn btn-secondary mt-3">
+                        Вернуться к тарифам
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
