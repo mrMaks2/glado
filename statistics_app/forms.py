@@ -92,3 +92,22 @@ class RabochkaForm(forms.Form):
             'placeholder': 'Введите дату конца фильтрации (Формат YYYY-MM-DD)'
         })
     )
+
+class CommentsForm(forms.Form):
+    def __init__(self, *args, **kwargs):
+        dates = kwargs.pop('dates', [])
+        article_number = kwargs.pop('article_number', '')
+        super().__init__(*args, **kwargs)
+        
+        # Динамически создаем поля для каждой даты
+        for date in dates:
+            self.fields[f'comment_{date}'] = forms.CharField(
+                required=False,
+                widget=forms.Textarea(attrs={
+                    'class': 'form-control form-control-sm',
+                    'placeholder': 'Комментарий...',
+                    'rows': 2,
+                    'data-date': date,
+                    'data-article': article_number
+                })
+            )

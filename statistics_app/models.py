@@ -37,6 +37,7 @@ class Statics(models.Model):
     buyouts_sum = models.IntegerField(null=True, blank=True, verbose_name="Сумма выкупов")
     openCardCount = models.IntegerField(null=True, blank=True, verbose_name="Открытия карточки")
     addToCartCount = models.IntegerField(null=True, blank=True, verbose_name="Добавления в корзину")
+    comments = models.TextField(null=True, blank=True, verbose_name='Комментарии')
 
     class Meta:
         unique_together = ['user', 'token', 'date', 'article_number_WB']

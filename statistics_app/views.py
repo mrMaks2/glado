@@ -3,7 +3,7 @@ from .forms import StatisticsForm, RabochkaForm
 from .models import Statics
 from collections import defaultdict
 import logging
-from datetime import timedelta
+from datetime import timedelta, datetime
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.views')
@@ -52,7 +52,6 @@ def statistics_list_view(request):
     return render(request, 'statistics_app/statistics_list.html', context)
 
 def rabochka_list_view(request):
-
     if not request.user.is_authenticated:
         return redirect('accounts:login')
     
@@ -60,29 +59,102 @@ def rabochka_list_view(request):
     form = RabochkaForm(request.POST or None)
     context['form'] = form
 
-    if request.method == 'POST' and form.is_valid():
+    # Определяем параметры для загрузки данных
+    article_number = None
+    date_start = None
+    date_end = None
+    load_data = False
 
+    # Обработка комментариев - сохраняем параметры из скрытых полей
+    if request.method == 'POST' and ('add_comment' in request.POST or 'delete_comment' in request.POST):
+        comment_article = request.POST.get('article_number')
+        comment_date = request.POST.get('comment_date')
+        preserved_date_start = request.POST.get('preserved_date_start')
+        preserved_date_end = request.POST.get('preserved_date_end')
+        comment_text = request.POST.get('comment_text')
+
+        logger.info(f"DEBUG: comment_article={comment_article}, comment_date={comment_date}")
+        logger.info(f"DEBUG: preserved_date_start={preserved_date_start}, preserved_date_end={preserved_date_end}")
+        
+        if comment_article and comment_date:
+            try:
+                stat_entry = Statics.objects.get(
+                    user=request.user,
+                    article_number_WB=comment_article,
+                    date=comment_date
+                )
+                
+                if 'add_comment' in request.POST:
+                    stat_entry.comments = comment_text
+                    stat_entry.save()
+                    context['comment_success'] = 'Комментарий успешно сохранен'
+                elif 'delete_comment' in request.POST:
+                    stat_entry.comments = None
+                    stat_entry.save()
+                    context['comment_success'] = 'Комментарий удален'
+                
+            except Statics.DoesNotExist:
+                context['comment_error'] = 'Запись для комментария не найдена'
+
+        # ВАЖНО: после обработки комментария ЗАГРУЖАЕМ ДАННЫЕ В ЛЮБОМ СЛУЧАЕ
+        # Используем сохраненные даты или берем из формы
+        if comment_article:
+            article_number = comment_article
+            
+            if preserved_date_start and preserved_date_end:
+                try:
+                    date_start = datetime.strptime(preserved_date_start, '%Y-%m-%d').date()
+                    date_end = datetime.strptime(preserved_date_end, '%Y-%m-%d').date()
+                    load_data = True
+                except (ValueError, TypeError):
+                    pass
+            elif form.data.get('date_start') and form.data.get('date_end'):
+                # Если сохраненные даты пустые, пробуем взять из данных формы
+                try:
+                    date_start = datetime.strptime(form.data.get('date_start'), '%Y-%m-%d').date()
+                    date_end = datetime.strptime(form.data.get('date_end'), '%Y-%m-%d').date()
+                    load_data = True
+                except (ValueError, TypeError):
+                    pass
+
+    # Обработка основной формы (поиска статистики)
+    elif request.method == 'POST' and form.is_valid():
         article_number = form.cleaned_data.get('article').strip()
         date_start = form.cleaned_data.get('date_start')
         date_end = form.cleaned_data.get('date_end')
+        load_data = True
 
+    # Если мы определили параметры для загрузки данных - загружаем их
+    if load_data and article_number and date_start and date_end:
         date_start_str = date_start.strftime('%Y-%m-%d')
         date_end_str = date_end.strftime('%Y-%m-%d')
 
-        data_range = Statics.objects.filter(user=request.user, article_number_WB=article_number, date__range=(date_start_str, date_end_str))
+        data_range = Statics.objects.filter(
+            user=request.user, 
+            article_number_WB=article_number, 
+            date__range=(date_start_str, date_end_str)
+        ).order_by('-date')
+        
         if not data_range.exists():
             context['error'] = f'Данные для артикула {article_number} за указанный период не найден'
+        else:
+            product_name = data_range.first().product_name
+            img_url = data_range.first().img_url
+            context['product_name'] = product_name
+            context['img_url'] = img_url
+            context['article_number'] = article_number
+            context['total_interval'] = f"{date_start.strftime('%d.%m.%Y')} - {date_end.strftime('%d.%m.%Y')}"
 
-        product_name = data_range.first().product_name
-        img_url = data_range.first().img_url
-        context['product_name'] = product_name
-        context['img_url'] = img_url
-        context['article_number'] = article_number
-        context['total_interval'] = f"{date_start.strftime('%d.%m.%Y')} - {date_end.strftime('%d.%m.%Y')}"
+            stats_data = prepare_statistics_data(data_range, date_start, date_end)
+            context['stats_data'] = stats_data
+            
+            # Восстанавливаем значения в форме
+            form.initial = {
+                'article': article_number,
+                'date_start': date_start,
+                'date_end': date_end
+            }
 
-        stats_data = prepare_statistics_data(data_range, date_start, date_end)
-        context['stats_data'] = stats_data
-    
     return render(request, 'statistics_app/rabochka_list.html', context)
 
 def prepare_statistics_data(queryset, date_start, date_end):
@@ -195,6 +267,7 @@ def calculate_detailed_metrics(stat, metric_type):
         metrics['views'] = stat.total_views or 0
         metrics['clicks'] = stat.total_clicks or 0
         metrics['basket'] = stat.total_basket or 0
+        metrics['comments'] = stat.comments or ''
         
         # Рекламные метрики
         metrics['ad_cost'] = stat.adv_expenses or 0

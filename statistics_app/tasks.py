@@ -488,7 +488,7 @@ async def get_product_cart_list_async(headers, session):
             vendor_code = resp.get('vendorCode', '')
             photos = resp.get('photos', [])
             photo_url = photos[0].get('big', '') if photos else ''
-            product_name = resp.get('subjectName', '')
+            product_name = resp.get('title', '')
             results[nm_id] = [vendor_code, photo_url, product_name]
 
         # Обрабатываем остальные страницы если нужно
@@ -522,7 +522,7 @@ async def get_product_cart_list_async(headers, session):
                 vendor_code = resp.get('vendorCode', '')
                 photos = resp.get('photos', [])
                 photo_url = photos[0].get('big', '') if photos else ''
-                product_name = resp.get('subjectName', '')
+                product_name = resp.get('title', '')
                 results[nm_id] = [vendor_code, photo_url, product_name]
 
         return results
@@ -602,18 +602,18 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
         logger.info(f"Начало сохранения данных для пользователя {user_id} с {date_start_str} по {date_end_str}")
         
         # Проверяем структуру данных
-        if campaign_stats and len(campaign_stats) > 0:
-            sample_stat = campaign_stats[0]
-            logger.info(f"Пример campaign_stat: advertId={sample_stat.get('advertId')}, days={len(sample_stat.get('days', []))}")
-            if sample_stat.get('days'):
-                sample_day = sample_stat['days'][0]
-                logger.info(f"Пример day: date={sample_day.get('date')}, apps={len(sample_day.get('apps', []))}")
-                if sample_day.get('apps'):
-                    sample_app = sample_day['apps'][0]
-                    logger.info(f"Пример app: appType={sample_app.get('appType')}, nms={len(sample_app.get('nms', []))}")
-                    if sample_app.get('nms'):
-                        sample_nm = sample_app['nms'][0]
-                        logger.info(f"Пример nm: nmId={sample_nm.get('nmId')}, views={sample_nm.get('views')}")
+        # if campaign_stats and len(campaign_stats) > 0:
+        #     sample_stat = campaign_stats[0]
+        #     logger.info(f"Пример campaign_stat: advertId={sample_stat.get('advertId')}, days={len(sample_stat.get('days', []))}")
+        #     if sample_stat.get('days'):
+        #         sample_day = sample_stat['days'][0]
+        #         logger.info(f"Пример day: date={sample_day.get('date')}, apps={len(sample_day.get('apps', []))}")
+        #         if sample_day.get('apps'):
+        #             sample_app = sample_day['apps'][0]
+        #             logger.info(f"Пример app: appType={sample_app.get('appType')}, nms={len(sample_app.get('nms', []))}")
+        #             if sample_app.get('nms'):
+        #                 sample_nm = sample_app['nms'][0]
+        #                 logger.info(f"Пример nm: nmId={sample_nm.get('nmId')}, views={sample_nm.get('views')}")
         
         @sync_to_async
         def save_to_db(objects_to_create):
