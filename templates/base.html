@@ -134,8 +134,44 @@
     <script src="https://cdn.datatables.net/buttons/2.3.2/js/buttons.html5.min.js"></script>
     <script src="https://cdn.datatables.net/buttons/2.3.2/js/buttons.print.min.js"></script>
 
-    <div class="container">
+    <div class="container main-content">
       {% block content %}{% endblock %}
+    </div>
+
+    <!-- Футер -->
+    <footer class="footer">
+      <div class="container">
+        <div class="footer-content">
+          <div class="footer-copyright">
+            &copy; {% now "Y" %} GLaDOS. Все права защищены.
+          </div>
+          <div class="footer-links">
+            <a href="{% url 'home' %}">Главная</a>
+            <a href="#" onclick="openAgreementModal()">Пользовательское соглашение</a>
+            <a href="#">Политика конфиденциальности</a>
+            <a href="mailto:support@glados.com">Поддержка</a>
+          </div>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Модальное окно с пользовательским соглашением -->
+    <div class="modal fade" id="agreementModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Пользовательское соглашение</h5>
+                    <button type="button" class="btn-close" onclick="closeAgreementModal()" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <h6>Условия использования</h6>
+                    <p>Текст вашего пользовательского соглашения...</p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-primary" onclick="closeAgreementModal()">Понятно</button>
+                </div>
+            </div>
+        </div>
     </div>
 
     <script>
@@ -255,6 +291,33 @@
         $('.datetimepicker-input').on('focus', function() {
             var picker = $(this).closest('.input-group').datetimepicker('show');
         });
+    });
+
+    let agreementModal = null;
+
+    function openAgreementModal() {
+        if (!agreementModal) {
+            agreementModal = new bootstrap.Modal(document.getElementById('agreementModal'));
+        }
+        agreementModal.show();
+    }
+    
+    function closeAgreementModal() {
+        if (agreementModal) {
+            agreementModal.hide();
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', function() {
+        const agreementCheckbox = document.getElementById('{{ form.user_agreement.id_for_label }}');
+        const registerButton = document.getElementById('register-btn');
+        
+        if (agreementCheckbox && registerButton) {
+            agreementCheckbox.addEventListener('change', function() {
+                registerButton.disabled = !this.checked;
+            });
+            registerButton.disabled = !agreementCheckbox.checked;
+        }
     });
     </script>
   </body>
