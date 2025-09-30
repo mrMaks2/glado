@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% block title %}GLaDOS. Торт - это вовсе не ложь!{% endblock %}
 {% block content %}
-    <div class="row vh-100 d-flex justify-content-center align-items-center m-0">
+    <div class="row d-flex justify-content-center align-items-center m-0" style="min-height: 80vh;">
         <div class="col-auto text-center">
             {% if user.is_authenticated %}
                 <h1>Приветствую тебя, {{ username }}!</h1>

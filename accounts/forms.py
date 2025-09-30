@@ -38,17 +38,38 @@ class UserLoginForm(forms.Form):
         return super().clean(*args, **kwargs)
 
 class UserRegistrationForm(forms.ModelForm):
+    email = forms.EmailField(label='Электронная почта',
+                             required=True,
+                             widget=forms.EmailInput(attrs={
+                                 'class': 'form-control',
+                                 'placeholder': 'Введите email'
+    }))
     username = forms.CharField(label='Логин',
+                               required=True,
                                widget=forms.TextInput(attrs={
                                    'class': 'form-control',
                                    'placeholder': 'Введите логин'
     }))
+    first_name = forms.CharField(label='Имя',
+                                 required=True,
+                                 widget=forms.TextInput(attrs={
+                                     'class': 'form-control',
+                                     'placeholder': 'Введите имя'
+    }))
+    last_name = forms.CharField(label='Фамилия',
+                                required=False,
+                                widget=forms.TextInput(attrs={
+                                    'class': 'form-control',
+                                    'placeholder': 'Введите фамилию (необязательно)'
+    }))
     password = forms.CharField(label='Пароль',
+                               required=True,
                                widget=forms.PasswordInput(attrs={
                                    'class': 'form-control',
                                    'placeholder': 'Введите пароль'
     }))
     password2 = forms.CharField(label='Повторный пароль',
+                               required=True,
                                widget=forms.PasswordInput(attrs={
                                    'class': 'form-control',
                                    'placeholder': 'Повторно введите пароль'
@@ -65,7 +86,19 @@ class UserRegistrationForm(forms.ModelForm):
 
     class Meta:
         model = User
-        fields = ('username',)
+        fields = ('username', 'email', 'first_name', 'last_name')
+
+    def clean_email(self):
+        email = self.cleaned_data.get('email')
+        if User.objects.filter(email=email).exists():
+            raise forms.ValidationError('Пользователь с таким email уже существует')
+        return email
+
+    def clean_username(self):
+        username = self.cleaned_data.get('username')
+        if User.objects.filter(username=username).exists():
+            raise forms.ValidationError('Пользователь с таким логином уже существует')
+        return username
 
     def clean_password2(self):
         data = self.cleaned_data
@@ -77,6 +110,9 @@ class UserRegistrationForm(forms.ModelForm):
         # Используем транзакцию для атомарности операций
         with transaction.atomic():
             user = super().save(commit=False)
+            user.email = self.cleaned_data['email']
+            user.first_name = self.cleaned_data['first_name']
+            user.last_name = self.cleaned_data['last_name']
             user.set_password(self.cleaned_data["password"])
             
             if commit:

@@ -103,14 +103,6 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
     transform: scale(1.05);
 }
 
-body {
-    background: linear-gradient(135deg, #f4f6ff 0%, #c0d6ff 100%);
-    min-height: 100vh;
-    padding-bottom: 2rem;
-    display: flex;
-    flex-direction: column;
-}
-
 /* Адаптивность для мобильных устройств */
 @media (max-width: 768px) {
     .navbar {
@@ -138,6 +130,29 @@ body {
     .navbar-brand-img {
         height: 35px;
     }
+
+    .footer-links {
+        gap: 16px;
+        justify-content: center;
+    }
+
+    .footer-content {
+        flex-direction: column;
+        gap: 15px;
+        text-align: center;
+    }
+
+    .table thead {
+        top: 0;
+    }
+    
+    .my-custom-header th {
+        top: 0;
+    }
+
+    .vh-100 {
+        min-height: calc(100vh - 150px);
+    }
 }
 
 /* Фиксированный заголовок таблицы при прокрутке страницы */
@@ -164,17 +179,6 @@ body {
 /* Увеличиваем z-index для навбара, чтобы он был выше заголовка таблицы */
 .navbar {
     z-index: 1010;
-}
-
-/* Для мобильных устройств - уменьшаем top offset */
-@media (max-width: 768px) {
-    .table thead {
-        top: 0;
-    }
-    
-    .my-custom-header th {
-        top: 0;
-    }
 }
 
 .table-responsive {
@@ -342,4 +346,78 @@ table.dataTable {
     border-top-left-radius: 15px !important;
     border-top-right-radius: 15px !important;
     border-bottom: 1px solid rgba(0,0,0,0.1);
+}
+
+/* Стили для футера */
+.footer {
+    background: rgba(255, 255, 255, 0.4);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid rgba(255, 255, 255, 0.4);
+    padding: 20px 0;
+    margin-top: auto; /* Важно: футер прижимается к низу */
+    flex-shrink: 0;
+    width: 100%;
+}
+
+.footer-content {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.footer-links {
+    display: flex;
+    gap: 24px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.footer-links a {
+    color: #495057;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: all 0.3s ease;
+    font-weight: 500;
+}
+
+.footer-links a:hover {
+    color: #007bff;
+    transform: translateY(-2px);
+}
+
+.footer-copyright {
+    color: #495057;
+    font-weight: 500;
+}
+
+/* Для прижатия футера к низу */
+html, body {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    background: linear-gradient(135deg, #f4f6ff 0%, #c0d6ff 100%);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    padding-bottom: 0 !important;
+}
+
+.container.main-content {
+    flex: 1 0 auto;
+    width: 100%;
+    padding: 0 15px;
+}
+
+.footer {
+    flex-shrink: 0;
+}
+
+/* Стили для главной страницы */
+.vh-100 {
+    min-height: calc(100vh - 200px); /* Учитываем высоту навбара и футера */
 }

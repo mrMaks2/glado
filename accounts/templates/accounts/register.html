@@ -2,17 +2,17 @@
 {% block title %}Форма регистрации{% endblock %}
 {% block content %}
 
-    <div class="vh-100 d-flex justify-content-center align-items-center m-0">
+    <div class="row d-flex justify-content-center align-items-center m-0" style="min-height: 80vh;">
         <div class="text-center w-100">
             <h1>Форма регистрации</h1>
-            <div class="col-md-4 mx-auto">
+            <div class="col-md-6 mx-auto">
                 <form method="post" id="registration-form">
                     {% csrf_token %}
                     
                     <!-- Поля формы кроме user_agreement -->
                     {% for field in form %}
                         {% if field.name != 'user_agreement' %}
-                        <div class="form-group mb-3">
+                        <div class="form-group mb-2">
                             {{ field.label_tag }}
                             {{ field }}
                             {% if field.errors %}
