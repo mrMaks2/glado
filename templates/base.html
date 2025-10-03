@@ -1,4 +1,5 @@
 {% load static %}
+{% load subscription_tags %}
 {% url 'statistics_app:statistics_list' as statistics_list_url %}
 {% url 'statistics_app:rabochka_list' as rabochka_list_url %}
 {% url 'api_tokens:api_token_register' as api_token_register_url %}
@@ -30,13 +31,13 @@
     <link rel="icon" href="{% static 'images/favicon.png' %}" type="image/png">
     <link rel="stylesheet" href=" {% static 'css/main.css' %} ">
   
-    <title>{% block title %}Base title{% endblock %}</title>
+    <title>{% block title %}GlaDO System{% endblock %}</title>
   </head>
   <body>
     <nav class="navbar navbar-expand-lg navbar-light container">
       <a class="navbar-brand" href="{% url 'home' %}">
         <img src="{% static 'images/logo7.png' %}" alt="GLaDOS Logo" class="navbar-brand-img">
-        <span class="sr-only">GLaDOS</span>
+        <span class="sr-only">GlaDO System</span>
       </a>
       <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#navbarNavDropdown" aria-controls="navbarNavDropdown" aria-expanded="false" aria-label="Toggle navigation">
         <span class="navbar-toggler-icon"></span>
@@ -44,15 +45,17 @@
       <div class="collapse navbar-collapse" id="navbarNavDropdown">
         <ul class="navbar-nav ml-auto">
           {% if user.is_authenticated %}
-            <li class="nav-item dropdown {% if request.path == rabochka_list_url or request.path == statistics_list_url %} active {% endif %}">
-              <a class="nav-link dropdown-toggle" href="#" id="brand" role="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                Статистика
-              </a>
-              <div class="dropdown-menu" aria-labelledby="brand">
-                <a class="dropdown-item {% if request.path == statistics_list_url %} active {% endif %}" href="{% url 'statistics_app:statistics_list' %}" id="brand">Воронка</a>
-                <a class="dropdown-item {% if request.path == rabochka_list_url %} active {% endif %}" href="{% url 'statistics_app:rabochka_list' %}" id="brand">Рабочка</a>
-              </div>
-            </li>
+            {% if user|can_access_premium %}
+              <li class="nav-item dropdown {% if request.path == rabochka_list_url or request.path == statistics_list_url %} active {% endif %}">
+                <a class="nav-link dropdown-toggle" href="#" id="brand" role="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                  Статистика
+                </a>
+                <div class="dropdown-menu" aria-labelledby="brand">
+                  <a class="dropdown-item {% if request.path == statistics_list_url %} active {% endif %}" href="{% url 'statistics_app:statistics_list' %}" id="brand">Воронка</a>
+                  <a class="dropdown-item {% if request.path == rabochka_list_url %} active {% endif %}" href="{% url 'statistics_app:rabochka_list' %}" id="brand">Рабочка</a>
+                </div>
+              </li>
+            {% endif %}
             <li class="nav-item mx-1 {% if request.path == subscription_plans_url %} active {% endif %}">
               <a class="nav-link" href="{% url 'payments:subscription_plans' %}" id="brand">Тарифы</a>
             </li>
@@ -62,7 +65,9 @@
               </a>
               <div class="dropdown-menu" aria-labelledby="brand">
                 <a class="dropdown-item {% if request.path == user_profile_url %} active {% endif %}" href="{% url 'payments:user_profile' %}" id="brand">Профиль пользователя</a>
-                <a class="dropdown-item {% if request.path == api_token_register_url %} active {% endif %}" href="{% url 'api_tokens:api_token_register' %}" id="brand">API токены</a>
+                {% if user|can_access_premium %}
+                  <a class="dropdown-item {% if request.path == api_token_register_url %} active {% endif %}" href="{% url 'api_tokens:api_token_register' %}" id="brand">API токены</a>
+                {% endif %}
               </div>
             </li>
             <li class="nav-item mx-1">
@@ -143,7 +148,7 @@
       <div class="container">
         <div class="footer-content">
           <div class="footer-copyright">
-            &copy; {% now "Y" %} GLaDOS. Все права защищены.
+            &copy; {% now "Y" %} GlaDO System. Все права защищены.
           </div>
           <div class="footer-links">
             <a href="{% url 'home' %}">Главная</a>

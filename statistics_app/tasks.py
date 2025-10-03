@@ -1143,7 +1143,7 @@ def convert_campaigns_to_dict(campaigns_list):
                 campaign_dict[campaign['advertId']] = campaign
     return campaign_dict
 
-# @shared_task
+@shared_task
 def deleter_statics():
     cutoff_date = datetime.date.today() - datetime.timedelta(days=365)
     Statics.objects.filter(date__lt=cutoff_date).delete()

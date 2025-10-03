@@ -2,6 +2,7 @@
 from django.contrib.auth.models import User as AuthUser
 from django.db import models
 from encrypted_model_fields.fields import EncryptedCharField
+from django.utils import timezone
 
 class UserProfile(models.Model):
     SUB_PLANS = (
@@ -37,6 +38,9 @@ class Subscription(models.Model):
     class Meta:
         verbose_name = "Подписка"
         verbose_name_plural = "Подписки"
+
+    def __str__(self):
+        return f"{self.plan} ({self.user.username})"
     
 # Дополняем User proxy модель
 class User(AuthUser):
@@ -87,8 +91,22 @@ class User(AuthUser):
             
     def has_active_subscription(self):
         """Проверяет есть ли активная подписка"""
-        subscription = self.active_subscription
-        if subscription and subscription.is_active:
-            from django.utils import timezone
-            return subscription.end_date > timezone.now()
+        # Проверяем через модель Subscription
+        try:
+            subscription = self.subscription
+            if subscription and subscription.is_active:
+                return subscription.end_date > timezone.now()
+        except Subscription.DoesNotExist:
+            pass
+        
+        # Дополнительная проверка через профиль
+        profile = self.profile
+        if profile.subscription_end:
+            return (profile.subscription_end > timezone.now() and 
+                    profile.subscription_plan not in ['free', 'expired'])
+        
         return False
+
+    def can_access_premium_features(self):
+        """Метод для проверки доступа к премиум функциям"""
+        return self.has_active_subscription() or self.subscription_plan not in ['free', 'expired']
