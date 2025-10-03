@@ -21,6 +21,7 @@ url_info_campaign_nmID = 'https://advert-api.wildberries.ru/adv/v1/promotion/adv
 url_info_campaign_stats = 'https://advert-api.wildberries.ru/adv/v3/fullstats' # GET
 url_create_report = 'https://seller-analytics-api.wildberries.ru/api/v2/nm-report/downloads' # POST
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders' # GET
+url_sales = 'https://statistics-api.wildberries.ru/api/v1/supplier/sales' # GET
 url_product_cart_list = 'https://content-api.wildberries.ru/content/v2/get/cards/list' # POST
 
 async def make_async_request(session, url, headers, data=None, method='GET', expect_json=True, params=None):
@@ -135,14 +136,21 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
         async with aiohttp.ClientSession() as session:
             # Параллельное выполнение независимых запросов
             orders_task = get_orders_data_async(date_start_str, headers_advertisings, session)
+            sales_task = get_sales_data_async(date_start_str, headers_advertisings, session)  # НОВЫЙ ЗАПРОС для продаж
             campaigns_task = make_async_request(session, url_all_campaigns, headers_advertisings, None, 'GET')
             
-            orders_data, all_campaigns_response = await asyncio.gather(orders_task, campaigns_task)
+            orders_data, sales_data, all_campaigns_response = await asyncio.gather(
+                orders_task, sales_task, campaigns_task
+            )
             
             # Исправление: проверяем orders_data
             if not orders_data:
                 logger.warning("Не удалось получить данные заказов")
                 orders_data = []
+            
+            if not sales_data:
+                logger.warning("Не удалось получить данные продаж")
+                sales_data = []
             
             if not all_campaigns_response or 'adverts' not in all_campaigns_response:
                 logger.error("Ошибка получения кампаний")
@@ -203,11 +211,15 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
             avg_spp_by_date_article = calculate_avg_spp(orders_data)
             logger.info(f"avg_spp_by_date_article: {len(avg_spp_by_date_article)} записей")
             
+            # Расчет выкупов из данных о продажах
+            buyouts_by_date_article = calculate_buyouts_from_sales(sales_data)
+            logger.info(f"buyouts_by_date_article: {len(buyouts_by_date_article)} записей")
+            
             # Сохранение в БД - теперь асинхронно
             success = await save_user_stats_to_db_async(
                 campaign_stats, search_campaign, rack_campaign, report_data,
                 avg_spp_by_date_article, product_cart_list, token_name, user.id, token_id,
-                date_start_str, date_end_str  # Добавляем недостающие аргументы
+                date_start_str, date_end_str, buyouts_by_date_article
             )
             
             return success
@@ -215,6 +227,116 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
     except Exception as e:
         logger.error(f"Ошибка в async обработке для пользователя {user.username}: {e}")
         return False
+    
+async def get_sales_data_async(date_from, headers, session, max_requests=10):
+    """
+    Асинхронно получает данные о продажах с пагинацией для больших интервалов
+    """
+    all_sales_data = []
+    last_change_date = date_from
+    request_count = 0
+    
+    try:
+        while request_count < max_requests:
+            request_count += 1
+            
+            params = {
+                "dateFrom": last_change_date,
+                "flag": 0  # Используем пагинацию по lastChangeDate
+            }
+            
+            logger.info(f"Запрос данных о продажах {request_count} с dateFrom: {last_change_date}")
+            sales_batch = await make_async_request(session, url_sales, headers, params=params, method='GET')
+            
+            if not sales_batch or not isinstance(sales_batch, list):
+                logger.info("Получен пустой ответ или все данные выгружены")
+                break
+            
+            # Если получен пустой массив - все данные выгружены
+            if len(sales_batch) == 0:
+                logger.info("Получен пустой массив - все продажи выгружены")
+                break
+            
+            logger.info(f"Получено {len(sales_batch)} записей о продажах в батче {request_count}")
+            all_sales_data.extend(sales_batch)
+            
+            # Если получено меньше ~80000 записей, значит это последний батч
+            if len(sales_batch) < 80000:
+                logger.info(f"Получен последний батч ({len(sales_batch)} записей)")
+                break
+            
+            # Получаем последнюю дату изменения для следующего запроса
+            last_record = sales_batch[-1]
+            last_change_date = last_record.get('lastChangeDate', '')
+            
+            if not last_change_date:
+                logger.warning("Не удалось получить lastChangeDate из последней записи")
+                break
+            
+            # Преобразуем дату в правильный формат (убираем время если нужно)
+            if 'T' in last_change_date:
+                last_change_date = last_change_date.split('T')[0]
+            
+            logger.info(f"Следующий запрос с lastChangeDate: {last_change_date}")
+            
+            # Небольшая задержка между запросами для соблюдения лимитов
+            await asyncio.sleep(60)
+        
+        logger.info(f"Всего получено {len(all_sales_data)} записей о продажах за {request_count} запросов")
+        return all_sales_data
+        
+    except Exception as e:
+        logger.error(f"Ошибка при получении данных о продажах с пагинацией: {e}")
+        return all_sales_data
+    
+def calculate_buyouts_from_sales(sales_data):
+    """
+    Рассчитывает количество и сумму выкупов из данных о продажах
+    """
+    buyouts_by_date_article = defaultdict(lambda: {'count': 0, 'sum': 0.0})
+    
+    if not sales_data or not isinstance(sales_data, list):
+        logger.warning("Нет данных о продажах для расчета выкупов")
+        return {}
+    
+    for sale in sales_data:
+        try:
+            if not isinstance(sale, dict):
+                continue
+                
+            # Проверяем, что это реальная продажа (не возврат и т.д.)
+            if not sale.get('isRealization', True):
+                continue
+                
+            # Извлекаем дату из поля date
+            sale_date_str = sale.get('date', '')
+            if not sale_date_str:
+                continue
+                
+            # Преобразуем дату в формат YYYY-MM-DD
+            if 'T' in sale_date_str:
+                sale_date = sale_date_str.split('T')[0]
+            else:
+                sale_date = sale_date_str
+            
+            nm_id = str(sale.get('nmId', ''))
+            if not nm_id:
+                continue
+            
+            # Используем priceWithDisc как сумму выкупа
+            price_with_disc = float(sale.get('priceWithDisc', 2))
+            
+            # Учитываем только положительные суммы
+            if price_with_disc > 0:
+                buyouts_by_date_article[(sale_date, nm_id)]['count'] += 1
+                buyouts_by_date_article[(sale_date, nm_id)]['sum'] += price_with_disc
+                
+        except (KeyError, ValueError, TypeError) as e:
+            logger.warning(f"Ошибка при обработке продажи {sale}: {e}")
+            continue
+    
+    logger.info(f"Рассчитано выкупов для {len(buyouts_by_date_article)} комбинаций дата-артикул")
+    return buyouts_by_date_article
     
 async def filter_campaigns_by_user_articles(all_campaigns_list, user_articles, headers, session):
     """
@@ -607,7 +729,7 @@ def calculate_avg_spp(orders_data):
 
 async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_campaign, report_data, 
                                      avg_spp_by_date_article, product_cart_list, token_name, 
-                                     user_id, token_id, date_start_str, date_end_str):
+                                     user_id, token_id, date_start_str, date_end_str, buyouts_by_date_article):
     """
     Асинхронно сохраняет статистику пользователя в базу данных
     """
@@ -724,6 +846,10 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                         article_number_seller = product_data[0] if len(product_data) > 0 else ''
                         img_url = product_data[1] if len(product_data) > 1 else ''
                         product_name = product_data[2] if len(product_data) > 2 else ''
+
+                        buyouts_data = buyouts_by_date_article.get((date_str, str(article_number)), {'count': 0, 'sum': 0.0})
+                        buyouts_num = buyouts_data['count']
+                        buyouts_sum = buyouts_data['sum']
                         
                         # Создаем объект Statics
                         obj = Statics(
@@ -767,8 +893,8 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                             
                             # Дополнительные метрики
                             avg_spp=article_stats.get('avg_spp', 0),
-                            buyouts_num=article_stats.get('buyouts_num', 0),
-                            buyouts_sum=article_stats.get('buyouts_sum', 0),
+                            buyouts_num=buyouts_num,
+                            buyouts_sum=buyouts_sum,
                             openCardCount=article_stats.get('openCardCount', 0),
                             addToCartCount=article_stats.get('addToCartCount', 0),
                         )
@@ -813,8 +939,6 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
         'addToCartCount': 0,
         'ordersCount': 0,
         'ordersSumRub': 0,
-        'buyoutsCount': 0,
-        'buyoutsSumRub': 0,
         
         # Рекламные показатели (только из кампаний) - для конкретного артикула
         'views_total': 0,
@@ -863,8 +987,6 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
                     stats['addToCartCount'] += int(report_item.get('addToCartCount', 0))
                     stats['ordersCount'] += int(report_item.get('ordersCount', 0))
                     stats['ordersSumRub'] += float(report_item.get('ordersSumRub', 0))
-                    stats['buyoutsCount'] += int(report_item.get('buyoutsCount', 0))
-                    stats['buyoutsSumRub'] += float(report_item.get('buyoutsSumRub', 0))
                     has_data = True
             except (ValueError, TypeError) as e:
                 logger.warning(f"Ошибка обработки отчета для {article_number}: {e}")
@@ -965,10 +1087,6 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
     stats['basket_PK'] = stats['atbs_total']
     stats['orders_num_PK'] = stats['orders_total']
     stats['orders_sum_PK'] = stats['sum_total']
-    
-    # Дополнительные поля
-    stats['buyouts_num'] = stats['buyoutsCount']
-    stats['buyouts_sum'] = stats['buyoutsSumRub']
     
     return stats
 
