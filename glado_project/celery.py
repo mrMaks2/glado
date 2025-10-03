@@ -14,7 +14,7 @@ app.conf.update(
     task_serializer='json',
     accept_content=['json'],
     result_serializer='json',
-    timezone='UTC',
+    timezone='Europe/Moscow',
     enable_utc=True,
 )
 

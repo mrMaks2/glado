@@ -1,5 +1,7 @@
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
+from django.utils import timezone
+from datetime import timedelta
 from api_tokens.forms import UserWbAPITokenForm
 from api_tokens.models import UserWBToken
 import requests
@@ -9,32 +11,31 @@ import redis
 from django.conf import settings
 import time
 from django.core.exceptions import ValidationError
+import hashlib
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('api_tokens.views')
 
 url_for_art_list = 'https://content-api.wildberries.ru/content/v2/get/cards/list' # POST
 
-# Create your views here.
 def api_token_wb_register(request):
-
-    # Проверка аутентификации пользователя
     if not request.user.is_authenticated:
-        return redirect('accounts:login')  # Перенаправление на страницу входа
+        return redirect('accounts:login')
     
-    user_tokens_count = UserWBToken.objects.filter(user=request.user).count()
-    if user_tokens_count >= 5:
+    # Считаем только активные токены
+    active_tokens_count = UserWBToken.objects.get_active_tokens(user=request.user).count()
+    
+    if active_tokens_count >= 5:
         messages.error(request, 'Максимальное количество токенов для одного пользователя - 5. Удалите один из существующих токенов перед добавлением нового.')
         return render(request, 'api_tokens/api_token_register.html', {
             'form': UserWbAPITokenForm(),
-            'max_tokens_reached': True  # Флаг для шаблона
+            'max_tokens_reached': True
         })
     
     if request.method == 'POST':
         form = UserWbAPITokenForm(request.POST)
         form.user = request.user
         if form.is_valid():
-
             if not check_redis_connection():
                 logger.error("Нет подключения к Redis")
                 return render(request, 'api_tokens/api_token_register.html', {
@@ -45,11 +46,49 @@ def api_token_wb_register(request):
             api_token_wb = form.cleaned_data.get('api_token_wb')
             token_name = form.cleaned_data.get('token_name') or 'Основной токен'
 
-            if UserWBToken.objects.filter(user=request.user, token_name=token_name).exists():
+            # Проверяем существование активного токена с таким же значением
+            existing_active_token = UserWBToken.objects.filter(
+                user=request.user,
+                deleted_at__isnull=True
+            )
+            
+            # Проверяем по хэшу, есть ли уже такой активный токен
+            token_hash = hashlib.sha256(api_token_wb.encode()).hexdigest()
+            if existing_active_token.filter(token_hash=token_hash).exists():
                 return render(request, 'api_tokens/api_token_register.html', {
-                        'form': form,
-                        'error': f'Токен с названием {token_name} уже существует.'
-                    })
+                    'form': form,
+                    'error': 'Токен с таким значением уже существует среди ваших активных токенов.'
+                })
+
+            # Проверяем, есть ли удаленный токен с таким же значением для восстановления
+            deleted_token = UserWBToken.objects.filter(
+                user=request.user,
+                token_hash=token_hash,
+                deleted_at__isnull=False
+            ).first()
+
+            if deleted_token:
+                # Проверяем, не истекла ли неделя
+                if deleted_token.is_expired():
+                    # Удаляем полностью старый токен
+                    deleted_token.delete(soft_delete=False)
+                    token_to_update = None
+                else:
+                    # Восстанавливаем токен
+                    token_to_update = deleted_token
+            else:
+                token_to_update = None
+
+            # Проверяем уникальность имени токена среди активных токенов
+            if UserWBToken.objects.filter(
+                user=request.user, 
+                token_name=token_name,
+                deleted_at__isnull=True
+            ).exists():
+                return render(request, 'api_tokens/api_token_register.html', {
+                    'form': form,
+                    'error': f'Токен с названием "{token_name}" уже существует. Выберите другое название.'
+                })
 
             headers = {
                 'Authorization': api_token_wb
@@ -113,13 +152,26 @@ def api_token_wb_register(request):
                     for resp in response_json.get('cards', []):
                         results.append(resp.get('nmID', 0))
 
-                # Создаем или обновляем токен пользователя
-                new_token = UserWBToken.objects.create(
-                    user=request.user,
-                    wb_api_token=api_token_wb,
-                    token_name=token_name,
-                    articul_numbers=results
-                )
+                # Создаем или обновляем токен
+                if token_to_update:
+                    # Обновляем существующий токен (можем изменить имя)
+                    token_to_update.token_name = token_name
+                    token_to_update.wb_api_token = api_token_wb
+                    token_to_update.articul_numbers = results
+                    token_to_update.is_active = True
+                    token_to_update.deleted_at = None
+                    token_to_update.save()
+                    new_token = token_to_update
+                    logger.info(f"Токен восстановлен с новым названием: {token_name}")
+                else:
+                    # Создаем новый токен
+                    new_token = UserWBToken.objects.create(
+                        user=request.user,
+                        wb_api_token=api_token_wb,
+                        token_name=token_name,
+                        articul_numbers=results
+                    )
+                    logger.info(f"Создан новый токен {token_name}")
 
                 time.sleep(2)
                 
@@ -133,7 +185,7 @@ def api_token_wb_register(request):
                         'error': f'Ошибка при запуске обработки данных: {e}'
                     })
                 
-                return redirect('api_tokens:token_success')  # Перенаправление на страницу успеха
+                return redirect('api_tokens:token_success')
 
             except requests.RequestException as e:
                 logger.error(f"Ошибка при запросе к WB API: {e}")
@@ -165,7 +217,7 @@ def token_success_view(request):
     return render(request, 'api_tokens/token_success.html')
 
 def delete_token(request, token_id):
-    """Удаление токена"""
+    """Мягкое удаление токена"""
     if not request.user.is_authenticated:
         return redirect('accounts:login')
     
@@ -173,8 +225,8 @@ def delete_token(request, token_id):
     
     if request.method == 'POST':
         token_name = token.token_name
-        token.delete()
-        messages.success(request, f'Токен "{token_name}" успешно удален.')
+        token.delete(soft_delete=True)  # Мягкое удаление
+        messages.success(request, f'Токен "{token_name}" успешно удален. Вы можете восстановить его в течение недели, добавив токен с тем же значением.')
         return redirect('api_tokens:api_token_register')
     
     return render(request, 'api_tokens/confirm_delete.html', {'token': token})

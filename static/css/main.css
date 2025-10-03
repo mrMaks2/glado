@@ -334,6 +334,7 @@ table.dataTable {
     width: 100% !important;
     overflow-x: auto !important;
     overflow-y: auto !important;
+    border-bottom: none !important;
 }
 
 .rounded-card {
@@ -420,4 +421,37 @@ body {
 /* Стили для главной страницы */
 .vh-100 {
     min-height: calc(100vh - 200px); /* Учитываем высоту навбара и футера */
+}
+
+/* Стили для футера таблицы */
+tfoot {
+    display: table-footer-group;
+}
+
+tfoot .total-row {
+    background-color: #e3f2fd !important;
+    font-weight: bold;
+    border-top: 2px solid #e3f2fd;
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+}
+
+tfoot .total-row:hover {
+    background-color: #bbdefb !important;
+}
+
+/* Обеспечиваем правильное отображение футера при прокрутке */
+.dataTables_scrollFoot {
+    border-top: 2px solid #e3f2fd !important;
+}
+
+.dataTables_scrollFoot .dataTables_scrollFootInner {
+    width: 100% !important;
+}
+
+.dataTables_scrollFoot .dataTables_scrollFootInner table {
+    width: 100% !important;
+    margin-bottom: 0 !important;
+    border-top: 2px solid #e3f2fd !important;
 }

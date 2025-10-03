@@ -312,7 +312,7 @@
                             {% endif %}
                             
                             <!-- Показы и клики -->
-                            <td>{{ day_stats.all.views|default:0 }}</td>
+                            {% comment %} <td>{{ day_stats.all.views|default:0 }}</td>
                             {% if stats_data_2 %}
                                 {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
@@ -334,7 +334,10 @@
                                     {% endif %}
                                 {% endwith %}
                                 {% endwith %}
-                            {% endif %}
+                            {% endif %} {% endcomment %}
+
+                            <td>-</td>
+                            {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
                             
                             <td>{{ day_stats.all.clicks|default:0 }}</td>
                             {% if stats_data_2 %}
@@ -361,7 +364,7 @@
                             {% endif %}
                             
                             <!-- CTR -->
-                            <td>{{ day_stats.all.ctr|default:0 }}</td>
+                            {% comment %} <td>{{ day_stats.all.ctr|default:0 }}</td>
                             {% if stats_data_2 %}
                                 {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
@@ -383,7 +386,10 @@
                                     {% endif %}
                                 {% endwith %}
                                 {% endwith %}
-                            {% endif %}
+                            {% endif %} {% endcomment %}
+
+                            <td>-</td>
+                            {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
                             
                             <!-- Корзины и CR -->
                             <td>{{ day_stats.all.basket|default:0 }}</td>
@@ -458,7 +464,7 @@
                                 {% endwith %}
                             {% endif %}
                             
-                            <td>{{ day_stats.all.cv|default:0 }}</td>
+                            {% comment %} <td>{{ day_stats.all.cv|default:0 }}</td>
                             {% if stats_data_2 %}
                                 {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
@@ -480,7 +486,10 @@
                                     {% endif %}
                                 {% endwith %}
                                 {% endwith %}
-                            {% endif %}
+                            {% endif %} {% endcomment %}
+
+                            <td>-</td>
+                            {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
                             
                             <!-- ДРР -->
                             <td>{{ day_stats.all.drr_orders|default:0 }}</td>
@@ -549,7 +558,7 @@
                             <td></td>
                             <td><em>Рекламные кампании</em></td>
                             <td></td>
-                            <td></td>
+                            {% if stats_data_2 %}<td></td>{% endif %}
                             <td></td>
                             
                             <!-- Заказы -->
@@ -933,7 +942,7 @@
                             <td></td>
                             <td><em>Органика</em></td>
                             <td></td>
-                            <td></td>
+                            {% if stats_data_2 %}<td></td>{% endif %}
                             <td></td>
                             
                             <!-- Заказы -->
@@ -1015,7 +1024,7 @@
                             {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
                             
                             <!-- Показы и клики -->
-                            <td>{{ day_stats.all.organic_views|default:0 }}</td>
+                            {% comment %} <td>{{ day_stats.all.organic_views|default:0 }}</td>
                             {% if stats_data_2 %}
                                 {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
@@ -1037,7 +1046,10 @@
                                     {% endif %}
                                 {% endwith %}
                                 {% endwith %}
-                            {% endif %}
+                            {% endif %} {% endcomment %}
+
+                            <td>-</td>
+                            {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
                             
                             <td>{{ day_stats.all.organic_clicks|default:0 }}</td>
                             {% if stats_data_2 %}
@@ -1064,7 +1076,7 @@
                             {% endif %}
                             
                             <!-- CTR -->
-                            <td>{{ day_stats.all.organic_ctr|default:0 }}</td>
+                            {% comment %} <td>{{ day_stats.all.organic_ctr|default:0 }}</td>
                             {% if stats_data_2 %}
                                 {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
@@ -1086,7 +1098,10 @@
                                     {% endif %}
                                 {% endwith %}
                                 {% endwith %}
-                            {% endif %}
+                            {% endif %} {% endcomment %}
+
+                            <td>-</td>
+                            {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
                             
                             <!-- Корзины и CR -->
                             <td>{{ day_stats.all.organic_basket|default:0 }}</td>
@@ -1161,7 +1176,7 @@
                                 {% endwith %}
                             {% endif %}
                             
-                            <td>{{ day_stats.all.organic_cv|default:0 }}</td>
+                            {% comment %} <td>{{ day_stats.all.organic_cv|default:0 }}</td>
                             {% if stats_data_2 %}
                                 {% with comparison_index=forloop.counter0 %}
                                 {% with comparison_dates=stats_data_2.dates %}
@@ -1183,7 +1198,10 @@
                                     {% endif %}
                                 {% endwith %}
                                 {% endwith %}
-                            {% endif %}
+                            {% endif %} {% endcomment %}
+
+                            <td>-</td>
+                            {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
 
                             <td>{{ day_stats.all.drr_organic_orders|default:0 }}</td>
                             {% if stats_data_2 %}
