@@ -688,16 +688,38 @@ async def read_csv_directly_async(content):
         return None
     
 async def get_orders_data_async(date_from, headers, session):
-    params = {"dateFrom": date_from}
-    return await make_async_request(session, url_orders, headers, params, 'GET')
+    """Асинхронно получает данные о заказах"""
+    try:
+        params = {"dateFrom": date_from}
+        logger.info(f"Запрос данных заказов с dateFrom: {date_from}")
+        
+        orders_data = await make_async_request(session, url_orders, headers, params=params, method='GET')
+        
+        if orders_data and isinstance(orders_data, list):
+            logger.info(f"Успешно получены данные о заказах: {len(orders_data)} записей")
+            return orders_data
+        else:
+            logger.warning(f"Не удалось получить данные заказов или пустой ответ: {orders_data}")
+            return []
+            
+    except Exception as e:
+        logger.error(f"Ошибка в get_orders_data_async: {e}")
+        return []
     
 def calculate_avg_spp(orders_data):
-    """Рассчитывает среднее значение SPP по датам и артикулам"""
-    spp_by_date_article = defaultdict(list)
+    """Рассчитывает среднее значение SPP по датам и артикулам - ИСПРАВЛЕННАЯ ВЕРСИЯ"""
+    logger.info(f"Расчет SPP: получено {len(orders_data) if orders_data else 0} заказов")
     
     if not orders_data or not isinstance(orders_data, list):
         logger.warning("Нет данных заказов для расчета SPP")
         return {}
+    
+    # Логируем пример заказа для отладки
+    if orders_data and len(orders_data) > 0:
+        sample_order = orders_data[0]
+        logger.info(f"Пример заказа для SPP: nmId={sample_order.get('nmId')}, date={sample_order.get('date')}, spp={sample_order.get('spp')}")
+    
+    spp_by_date_article = defaultdict(list)
     
     for order in orders_data:
         try:
@@ -705,16 +727,28 @@ def calculate_avg_spp(orders_data):
                 continue
                 
             # Извлекаем дату из поля date
-            order_datetime = datetime.datetime.fromisoformat(order['date'].replace('Z', '+00:00'))
-            order_date = order_datetime.strftime('%Y-%m-%d')
-            nm_id = order['nmId']
-            spp = order.get('spp', 0)
+            order_date_str = order.get('date', '')
+            if not order_date_str:
+                continue
+                
+            # Преобразуем дату в формат YYYY-MM-DD
+            if 'T' in order_date_str:
+                order_date = order_date_str.split('T')[0]
+            else:
+                order_date = order_date_str
             
-            if spp > 0:  # Учитываем только заказы с SPP
-                spp_by_date_article[(order_date, nm_id)].append(spp)
+            nm_id = str(order.get('nmId', ''))
+            if not nm_id:
+                continue
+                
+            # Получаем SPP (может быть 0)
+            spp = float(order.get('spp', 0))
+            
+            # Учитываем ВСЕ заказы, включая с SPP = 0
+            spp_by_date_article[(order_date, nm_id)].append(spp)
                 
         except (KeyError, ValueError, TypeError) as e:
-            logger.warning(f"Ошибка при обработке заказа: {e}")
+            logger.warning(f"Ошибка при обработке заказа для SPP: {e}")
             continue
     
     # Рассчитываем среднее SPP для каждой комбинации дата-артикул
@@ -723,8 +757,16 @@ def calculate_avg_spp(orders_data):
         if spp_values:
             avg_spp = sum(spp_values) / len(spp_values)
             avg_spp_results[(date_str, str(article))] = round(avg_spp, 2)
+        else:
+            avg_spp_results[(date_str, str(article))] = 0
     
     logger.info(f"Рассчитано средних SPP для {len(avg_spp_results)} комбинаций дата-артикул")
+    
+    # Логируем несколько примеров для отладки
+    if avg_spp_results:
+        sample_items = list(avg_spp_results.items())[:3]
+        logger.info(f"Примеры рассчитанных SPP: {sample_items}")
+    
     return avg_spp_results
 
 async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_campaign, report_data, 
