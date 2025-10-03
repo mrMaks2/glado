@@ -56,6 +56,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'middleware.subscription_middleware.SubscriptionMiddleware',
 ]
 
 ROOT_URLCONF = 'glado_project.urls'
@@ -143,22 +144,22 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 from celery.schedules import crontab
 
 CELERY_BEAT_SCHEDULE = {
-    'process_all_users_advertising_stats-every-1440-minutes': {
+    'process_all_users_advertising_stats-every-day': {
         'task': 'statistics_app.tasks.process_all_users_advertising_stats',
-        'schedule': crontab(minute='*/1440'),
+        'schedule': crontab(hour=1, minute=0),
     },
-    # 'deleter_statics-every-15-minutes': {
-    #     'task': 'statistics_app.tasks.deleter_statics',
-    #     'schedule': crontab(minute='*/15'),
-    # },
-    # 'check_expired_subscriptions-every-day': {
-    #     'task': 'payments.tasks.check_expired_subscriptions',
-    #     'schedule': crontab(hour=0, minute=0),  # Каждый день в полночь
-    # },
-    # 'deactivate_expired_users-every-day': {
-    #     'task': 'payments.tasks.deactivate_expired_users',
-    #     'schedule': crontab(hour=1, minute=0),  # Каждый день в 1:00
-    # },
+    'deleter_statics-every-15-minutes': {
+        'task': 'statistics_app.tasks.deleter_statics',
+        'schedule': crontab(hour=0, minute=0),
+    },
+    'check_expired_subscriptions-every-day': {
+        'task': 'payments.tasks.check_expired_subscriptions',
+        'schedule': crontab(hour=0, minute=0),  # Каждый день в полночь
+    },
+    'deactivate_expired_users-every-day': {
+        'task': 'payments.tasks.deactivate_expired_users',
+        'schedule': crontab(hour=1, minute=0),  # Каждый день в 1:00
+    },
 }
 
 REDIS_HOST = os.getenv('REDIS_HOST', 'redis')

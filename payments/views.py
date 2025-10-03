@@ -3,7 +3,7 @@ from django.views import View
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from django.urls import reverse
-from django.http import JsonResponse, HttpResponse
+from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 import json
@@ -14,7 +14,7 @@ from django.utils import timezone
 from datetime import timedelta
 
 from .models import Payment as PaymentModel
-from accounts.models import UserProfile, Subscription
+from accounts.models import Subscription
 
 # Настраиваем ЮKassa
 Configuration.account_id = settings.YOOKASSA_SHOP_ID

@@ -2,7 +2,7 @@ from celery import shared_task
 from django.utils import timezone
 from accounts.models import UserProfile, Subscription
 
-# @shared_task
+@shared_task
 def check_expired_subscriptions():
     """Проверяет истекшие подписки"""
     now = timezone.now()
@@ -22,7 +22,7 @@ def check_expired_subscriptions():
         profile.subscription_plan = 'expired'
         profile.save()
 
-# @shared_task
+@shared_task
 def deactivate_expired_users():
     """Деактивирует пользователей с истекшей подпиской"""
     from django.contrib.auth import get_user_model

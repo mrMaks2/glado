@@ -1,16 +1,46 @@
 from django.shortcuts import render, redirect
 from .forms import StatisticsForm, RabochkaForm
-from .models import Statics
+from .models import Statics, User
 from collections import defaultdict
 import logging
 from datetime import timedelta, datetime
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.views')
 
-def statistics_list_view(request):
+def subscription_required(view_func):
+    """Декоратор для проверки подписки в приложении статистики"""
+    def wrapper(request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return redirect('accounts:login')
+        
+        # Получаем пользователя через proxy-модель
+        try:
+            user = User.objects.get(id=request.user.id)
+        except User.DoesNotExist:
+            messages.error(request, 'Пользователь не найден.')
+            return redirect('accounts:login')
+        
+        # Проверяем наличие активной подписки
+        if not (user.has_active_subscription() or 
+                user.subscription_plan not in ['free', 'expired']):
+            messages.error(request, 'Для доступа к статистике требуется активная подписка.')
+            return redirect('payments:subscription_plans')
+        
+        return view_func(request, *args, **kwargs)
+    return wrapper
 
-    if not request.user.is_authenticated:
+
+@login_required
+@subscription_required
+def statistics_list_view(request):
+    # Получаем пользователя через proxy-модель
+    try:
+        user = User.objects.get(id=request.user.id)
+    except User.DoesNotExist:
+        messages.error(request, 'Пользователь не найден.')
         return redirect('accounts:login')
     
     context = {}
@@ -18,7 +48,6 @@ def statistics_list_view(request):
     context['form'] = form
 
     if request.method == 'POST' and form.is_valid():
-
         article_number = form.cleaned_data.get('article').strip()
         date_start = form.cleaned_data.get('date_start')
         date_end = form.cleaned_data.get('date_end')
@@ -28,7 +57,7 @@ def statistics_list_view(request):
         date_start_str = date_start.strftime('%Y-%m-%d')
         date_end_str = date_end.strftime('%Y-%m-%d')
 
-        data_range_1 = Statics.objects.filter(user=request.user, article_number_WB=article_number, date__range=(date_start_str, date_end_str))
+        data_range_1 = Statics.objects.filter(user=user, article_number_WB=article_number, date__range=(date_start_str, date_end_str))
         if not data_range_1.exists():
             context['error'] = f'Данные для артикула {article_number} за указанный период не найден'
 
@@ -40,10 +69,10 @@ def statistics_list_view(request):
         stats_data = prepare_statistics_data(data_range_1, date_start, date_end)
         context['stats_data'] = stats_data
 
-        if date_start_2 and date_end_2:  # Проверяем объекты дат, а не строки
+        if date_start_2 and date_end_2:
             date_start_str_2 = date_start_2.strftime('%Y-%m-%d')
             date_end_str_2 = date_end_2.strftime('%Y-%m-%d')
-            data_range_2 = Statics.objects.filter(user=request.user, article_number_WB=article_number, date__range=(date_start_str_2, date_end_str_2))
+            data_range_2 = Statics.objects.filter(user=user, article_number_WB=article_number, date__range=(date_start_str_2, date_end_str_2))
             if data_range_2.exists():
                 stats_data_2 = prepare_statistics_data(data_range_2, date_start_2, date_end_2)
                 context['stats_data_2'] = stats_data_2
@@ -51,8 +80,15 @@ def statistics_list_view(request):
     
     return render(request, 'statistics_app/statistics_list.html', context)
 
+
+@login_required
+@subscription_required
 def rabochka_list_view(request):
-    if not request.user.is_authenticated:
+    # Получаем пользователя через proxy-модель
+    try:
+        user = User.objects.get(id=request.user.id)
+    except User.DoesNotExist:
+        messages.error(request, 'Пользователь не найден.')
         return redirect('accounts:login')
     
     context = {}
@@ -79,7 +115,7 @@ def rabochka_list_view(request):
         if comment_article and comment_date:
             try:
                 stat_entry = Statics.objects.get(
-                    user=request.user,
+                    user=user,
                     article_number_WB=comment_article,
                     date=comment_date
                 )
@@ -96,8 +132,6 @@ def rabochka_list_view(request):
             except Statics.DoesNotExist:
                 context['comment_error'] = 'Запись для комментария не найдена'
 
-        # ВАЖНО: после обработки комментария ЗАГРУЖАЕМ ДАННЫЕ В ЛЮБОМ СЛУЧАЕ
-        # Используем сохраненные даты или берем из формы
         if comment_article:
             article_number = comment_article
             
@@ -109,7 +143,6 @@ def rabochka_list_view(request):
                 except (ValueError, TypeError):
                     pass
             elif form.data.get('date_start') and form.data.get('date_end'):
-                # Если сохраненные даты пустые, пробуем взять из данных формы
                 try:
                     date_start = datetime.strptime(form.data.get('date_start'), '%Y-%m-%d').date()
                     date_end = datetime.strptime(form.data.get('date_end'), '%Y-%m-%d').date()
@@ -117,20 +150,18 @@ def rabochka_list_view(request):
                 except (ValueError, TypeError):
                     pass
 
-    # Обработка основной формы (поиска статистики)
     elif request.method == 'POST' and form.is_valid():
         article_number = form.cleaned_data.get('article').strip()
         date_start = form.cleaned_data.get('date_start')
         date_end = form.cleaned_data.get('date_end')
         load_data = True
 
-    # Если мы определили параметры для загрузки данных - загружаем их
     if load_data and article_number and date_start and date_end:
         date_start_str = date_start.strftime('%Y-%m-%d')
         date_end_str = date_end.strftime('%Y-%m-%d')
 
         data_range = Statics.objects.filter(
-            user=request.user, 
+            user=user, 
             article_number_WB=article_number, 
             date__range=(date_start_str, date_end_str)
         ).order_by('-date')
@@ -148,7 +179,6 @@ def rabochka_list_view(request):
             stats_data = prepare_statistics_data(data_range, date_start, date_end)
             context['stats_data'] = stats_data
             
-            # Восстанавливаем значения в форме
             form.initial = {
                 'article': article_number,
                 'date_start': date_start,

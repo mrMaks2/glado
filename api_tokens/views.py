@@ -1,7 +1,5 @@
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
-from django.utils import timezone
-from datetime import timedelta
 from api_tokens.forms import UserWbAPITokenForm
 from api_tokens.models import UserWBToken
 import requests
@@ -12,18 +10,48 @@ from django.conf import settings
 import time
 from django.core.exceptions import ValidationError
 import hashlib
+from django.contrib.auth.decorators import login_required
+from statistics_app.models import User
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('api_tokens.views')
 
 url_for_art_list = 'https://content-api.wildberries.ru/content/v2/get/cards/list' # POST
 
+def check_subscription_required(view_func):
+    """Декоратор для проверки активной подписки"""
+    def wrapper(request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return redirect('accounts:login')
+        
+        # Получаем пользователя через proxy-модель
+        try:
+            user = User.objects.get(id=request.user.id)
+        except User.DoesNotExist:
+            messages.error(request, 'Пользователь не найден.')
+            return redirect('accounts:login')
+        
+        # Проверяем наличие активной подписки
+        if not (user.has_active_subscription() or 
+                user.subscription_plan not in ['free', 'expired']):
+            messages.error(request, 'Для доступа к управлению API токенами требуется активная подписка.')
+            return redirect('payments:subscription_plans')
+        
+        return view_func(request, *args, **kwargs)
+    return wrapper
+
+@login_required
+@check_subscription_required
 def api_token_wb_register(request):
-    if not request.user.is_authenticated:
+    # Получаем пользователя через proxy-модель
+    try:
+        user = User.objects.get(id=request.user.id)
+    except User.DoesNotExist:
+        messages.error(request, 'Пользователь не найден.')
         return redirect('accounts:login')
     
     # Считаем только активные токены
-    active_tokens_count = UserWBToken.objects.get_active_tokens(user=request.user).count()
+    active_tokens_count = UserWBToken.objects.get_active_tokens(user=user).count()
     
     if active_tokens_count >= 5:
         messages.error(request, 'Максимальное количество токенов для одного пользователя - 5. Удалите один из существующих токенов перед добавлением нового.')
@@ -34,7 +62,7 @@ def api_token_wb_register(request):
     
     if request.method == 'POST':
         form = UserWbAPITokenForm(request.POST)
-        form.user = request.user
+        form.user = user
         if form.is_valid():
             if not check_redis_connection():
                 logger.error("Нет подключения к Redis")
@@ -48,7 +76,7 @@ def api_token_wb_register(request):
 
             # Проверяем существование активного токена с таким же значением
             existing_active_token = UserWBToken.objects.filter(
-                user=request.user,
+                user=user,
                 deleted_at__isnull=True
             )
             
@@ -62,7 +90,7 @@ def api_token_wb_register(request):
 
             # Проверяем, есть ли удаленный токен с таким же значением для восстановления
             deleted_token = UserWBToken.objects.filter(
-                user=request.user,
+                user=user,
                 token_hash=token_hash,
                 deleted_at__isnull=False
             ).first()
@@ -81,7 +109,7 @@ def api_token_wb_register(request):
 
             # Проверяем уникальность имени токена среди активных токенов
             if UserWBToken.objects.filter(
-                user=request.user, 
+                user=user, 
                 token_name=token_name,
                 deleted_at__isnull=True
             ).exists():
@@ -166,7 +194,7 @@ def api_token_wb_register(request):
                 else:
                     # Создаем новый токен
                     new_token = UserWBToken.objects.create(
-                        user=request.user,
+                        user=user,
                         wb_api_token=api_token_wb,
                         token_name=token_name,
                         articul_numbers=results
@@ -210,18 +238,28 @@ def api_token_wb_register(request):
     form = UserWbAPITokenForm()
     return render(request, 'api_tokens/api_token_register.html', {'form': form})
 
+
+@login_required
+@check_subscription_required
 def token_success_view(request):
     if not request.user.is_authenticated:
         return redirect('accounts:login')
     
     return render(request, 'api_tokens/token_success.html')
 
+
+@login_required
+@check_subscription_required
 def delete_token(request, token_id):
     """Мягкое удаление токена"""
-    if not request.user.is_authenticated:
+    # Получаем пользователя через proxy-модель
+    try:
+        user = User.objects.get(id=request.user.id)
+    except User.DoesNotExist:
+        messages.error(request, 'Пользователь не найден.')
         return redirect('accounts:login')
     
-    token = get_object_or_404(UserWBToken, id=token_id, user=request.user)
+    token = get_object_or_404(UserWBToken, id=token_id, user=user)
     
     if request.method == 'POST':
         token_name = token.token_name

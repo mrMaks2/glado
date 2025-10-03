@@ -3,7 +3,18 @@
 {% block title %}Форма регистрации WB API токена{% endblock %}
 {% block content %}
 {% load token_filters %}
-
+{% load subscription_tags %}
+{% if user|requires_subscription %}
+    <div class="container mt-5">
+        <div class="alert alert-warning text-center">
+            <h4>Требуется подписка</h4>
+            <p>Для доступа к статистике необходимо активировать подписку.</p>
+            <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary">
+                Выбрать тариф
+            </a>
+        </div>
+    </div>
+{% else %}
 <div class="row d-flex justify-content-center align-items-center m-0" style="min-height: 80vh;">
     <div class="text-center w-100" style="max-width: 500px;">
         <h3>Форма регистрации WB API токена</h3>
@@ -84,5 +95,5 @@
         {% endwith %}
     </div>
 </div>
-
+{% endif %}
 {% endblock %}
