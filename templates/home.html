@@ -1,26 +1,29 @@
 {% extends 'base.html' %}
 {% block title %}GlaDO System. DATA is not a lie!{% endblock %}
 {% block content %}
-    <div class="row d-flex justify-content-center align-items-center m-0" style="min-height: 80vh;">
+    <div class="row m-0">
         <div class="col-12 text-center">
             {% if user.is_authenticated %}
-                <h1>Приветствую тебя, {{ username }}!</h1>
+                <h1 class="my-4">Приветствую тебя, {{ username }}!</h1>
             {% else %}
-                <h1>Приветствую тебя, мой дорогой друг!</h1>
-                <p>Для дальнейшего использования возможности данного сервиса, пожалуйста, 
+                <h1 class="my-4">Приветствую тебя, мой дорогой друг!</h1>
+                <p class="mb-5">Для дальнейшего использования возможности данного сервиса, пожалуйста, 
                     <a href="{% url 'accounts:login' %}">войди</a> в систему под своими данными,
                     либо <a href="{% url 'accounts:register' %}">зарегистрируйся</a>.
                 </p>
             {% endif %}
-            <div class="mt-5 p-0 bg-transparent rounded w-100">
-                <!-- Видео на всю ширину -->
-                <div class="ratio ratio-16x9 w-100" style="height: calc(100% + 452px)">
-                    <iframe src="https://rutube.ru/play/embed/4c352ca23bebefcf8bac28fe65b1b6bb"
-                            allowfullscreen
-                            class="rounded border-0"
-                            style="background: transparent;">
-                    </iframe>
-                </div>
+        </div>
+    </div>
+    
+    <div class="row m-0">
+        <div class="col-12 p-0">
+            <!-- Видео на всю ширину контейнера -->
+            <div class="video-container w-100">
+                <iframe src="https://rutube.ru/play/embed/4c352ca23bebefcf8bac28fe65b1b6bb"
+                        allowfullscreen
+                        class="video-iframe rounded border-0"
+                        style="background: transparent;">
+                </iframe>
             </div>
         </div>
     </div>

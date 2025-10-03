@@ -1,3 +1,5 @@
+# Используется в base.html, rabochka_list.html, statistics_list.html, api_token_register.html
+
 from django import template
 
 register = template.Library()
