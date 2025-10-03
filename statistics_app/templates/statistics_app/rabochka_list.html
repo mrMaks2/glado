@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {% block title %}Статистика{% endblock %}
 {% block content %}
+{% load static %}
 {% if user.is_authenticated %}
     {% load custom_filters %}
     {% load humanize %}
@@ -360,10 +361,10 @@
                                                     class="form-control form-control-sm" 
                                                     rows="2" 
                                                     placeholder="Введите комментарий..."
-                                                    style="font-size: 0.8rem;"></textarea>
+                                                    style="font-size: 0.8rem; width: 100%;"></textarea>
                                         </div>
-                                        <button type="submit" name="add_comment" class="btn btn-sm btn-success" style="padding: 0.06rem 0.15rem; font-size: 0.7rem;">
-                                            💾
+                                        <button type="submit" name="add_comment" class="btn btn-sm btn-success" style="padding: 0.06rem 0.15rem; font-size: 0.7rem; background-color: transparent; border: none; outline: none;">
+                                            <img src="{% static 'images/save.png' %}" alt="Save Img" width="20" height="20">
                                         </button>
                                     </form>
                                 </td>
@@ -385,14 +386,14 @@
 {% endif %}
 <style>
     .comment-container {
-        max-width: 150px;
+        max-width: 100%;
     }
     .comment-text {
         word-wrap: break-word;
         font-size: 0.8rem;
     }
     .comment-form {
-        max-width: 150px;
+        max-width: 100%;
     }
     .table td {
         vertical-align: middle;
