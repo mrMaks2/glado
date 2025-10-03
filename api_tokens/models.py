@@ -2,16 +2,46 @@ from django.db import models
 from django.core.exceptions import ValidationError
 from encrypted_model_fields.fields import EncryptedCharField
 from accounts.models import User
+from django.utils import timezone
+from datetime import timedelta
+
+
+class UserWBTokenManager(models.Manager):
+    def get_active_tokens(self, user=None):
+        """Получить активные токены (все или для конкретного пользователя)"""
+        queryset = self.filter(deleted_at__isnull=True)
+        if user:
+            queryset = queryset.filter(user=user)
+        return queryset
+    
+    def get_deleted_tokens(self, user=None):
+        """Получить удаленные токены (все или для конкретного пользователя)"""
+        queryset = self.filter(deleted_at__isnull=False)
+        if user:
+            queryset = queryset.filter(user=user)
+        return queryset
+    
+    def active(self):
+        """Активные токены (для использования в цепочках запросов)"""
+        return self.filter(deleted_at__isnull=True)
+    
+    def deleted(self):
+        """Удаленные токены (для использования в цепочках запросов)"""
+        return self.filter(deleted_at__isnull=False)
 
 
 class UserWBToken(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='wb_tokens', verbose_name='Пользователь')
     token_name = models.CharField(max_length=100, default='Основной токен', verbose_name='Название токена')
-    wb_api_token = EncryptedCharField(verbose_name='WB API Токен')  # Токен пользователя для WB API
+    wb_api_token = EncryptedCharField(verbose_name='WB API Токен')
     articul_numbers = models.JSONField(verbose_name='Список артикулов пользователя', default=list)
     is_active = models.BooleanField(default=True, verbose_name='Активность пользователя')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='Дата и время создания записи')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='Дата и время изменения записи')
+    deleted_at = models.DateTimeField(null=True, blank=True, verbose_name='Дата и время удаления')
+    token_hash = models.CharField(max_length=64, unique=True, verbose_name='Хэш токена')
+
+    objects = UserWBTokenManager()  # Кастомный менеджер
 
     class Meta:
         unique_together = ['user', 'token_name']
@@ -21,23 +51,67 @@ class UserWBToken(models.Model):
         indexes = [
             models.Index(fields=['user', 'is_active']),
             models.Index(fields=['created_at']),
+            models.Index(fields=['deleted_at']),
+            models.Index(fields=['token_hash']),
         ]
 
-    def clean(self):
-        # Проверяем количество токенов пользователя
-        if self.user_id:  # Убедимся, что пользователь установлен
-            existing_tokens_count = UserWBToken.objects.filter(user=self.user).count()
+    def save(self, *args, **kwargs):
+        # Генерируем хэш токена перед сохранением
+        if self.wb_api_token and not self.token_hash:
+            import hashlib
+            self.token_hash = hashlib.sha256(self.wb_api_token.encode()).hexdigest()
+        
+        # Проверяем количество активных токенов пользователя
+        if self.user_id:
+            active_tokens_count = UserWBToken.objects.get_active_tokens(user=self.user).count()
+            
             if self.pk is None:  # Новая запись
-                if existing_tokens_count >= 5:
+                if active_tokens_count >= 5:
                     raise ValidationError('Максимальное количество токенов для одного пользователя - 5')
             else:  # Обновление существующей записи
-                if existing_tokens_count > 5:
+                if active_tokens_count > 5:
                     raise ValidationError('Максимальное количество токенов для одного пользователя - 5')
-
-    def save(self, *args, **kwargs):
-        # Вызываем clean для валидации
-        self.clean()
+        
         super().save(*args, **kwargs)
+
+    def delete(self, soft_delete=True, *args, **kwargs):
+        """Переопределяем удаление для мягкого удаления"""
+        if soft_delete:
+            self.deleted_at = timezone.now()
+            self.is_active = False
+            self.save()
+        else:
+            # Полное удаление
+            super().delete(*args, **kwargs)
+
+    def restore(self):
+        """Восстановление токена"""
+        self.deleted_at = None
+        self.is_active = True
+        self.save()
+
+    def is_expired(self):
+        """Проверяет, истекла ли неделя с момента удаления"""
+        if self.deleted_at:
+            return timezone.now() > self.deleted_at + timedelta(days=7)
+        return False
+
+    @classmethod
+    def find_by_token_value(cls, token_value):
+        """Поиск токена по значению (через хэш)"""
+        import hashlib
+        token_hash = hashlib.sha256(token_value.encode()).hexdigest()
+        return cls.objects.filter(token_hash=token_hash).first()
 
     def __str__(self):
         return f"{self.token_name} ({self.user.username})"
+
+
+# Менеджер для удобной работы с активными токенами
+class ActiveTokenManager(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(deleted_at__isnull=True)
+
+
+# Добавляем кастомный менеджер в модель
+UserWBToken.active_objects = ActiveTokenManager()

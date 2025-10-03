@@ -2,7 +2,7 @@
 {% block title %}GLaDOS. Торт - это вовсе не ложь!{% endblock %}
 {% block content %}
     <div class="row d-flex justify-content-center align-items-center m-0" style="min-height: 80vh;">
-        <div class="col-auto text-center">
+        <div class="col-12 text-center">
             {% if user.is_authenticated %}
                 <h1>Приветствую тебя, {{ username }}!</h1>
             {% else %}
@@ -14,7 +14,7 @@
             {% endif %}
             <div class="mt-5 p-0 bg-transparent rounded w-100">
                 <!-- Видео на всю ширину -->
-                <div class="ratio ratio-16x9 w-100">
+                <div class="ratio ratio-16x9 w-100" style="height: calc(100% + 452px)">
                     <iframe src="https://rutube.ru/play/embed/4c352ca23bebefcf8bac28fe65b1b6bb"
                             allowfullscreen
                             class="rounded border-0"

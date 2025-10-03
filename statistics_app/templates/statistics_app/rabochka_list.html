@@ -177,7 +177,7 @@
                             {% endfor %}
                         </tr>
                         <tr>
-                            <td>CR1 (Клик в корзину)</td>
+                            <td>CR1 по РК</td>
                             <td style="font-weight: bold;">{{ stats_data.totals.all.ad_cr1|default:0 }}</td>
                             {% for date in stats_data.dates %}
                                 {% with day_stats=stats_data.daily_stats|get_item:date %}
@@ -190,7 +190,7 @@
                             {% endfor %}
                         </tr>
                         <tr>
-                            <td>CR2 (Корзина в заказ)</td>
+                            <td>CR2 по РК</td>
                             <td style="font-weight: bold;">{{ stats_data.totals.all.ad_cr2|default:0 }}</td>
                             {% for date in stats_data.dates %}
                                 {% with day_stats=stats_data.daily_stats|get_item:date %}
@@ -216,7 +216,7 @@
                             {% endfor %}
                         </tr>
                         <tr>
-                            <td>CR1</td>
+                            <td>CR1 по воронке</td>
                             <td style="font-weight: bold;">{{ stats_data.totals.all.cr1|default:0 }}</td>
                             {% for date in stats_data.dates %}
                                 {% with day_stats=stats_data.daily_stats|get_item:date %}
@@ -229,7 +229,7 @@
                             {% endfor %}
                         </tr>
                         <tr>
-                            <td>CR2</td>
+                            <td>CR2 по воронке</td>
                             <td style="font-weight: bold;">{{ stats_data.totals.all.cr2|default:0 }}</td>
                             {% for date in stats_data.dates %}
                                 {% with day_stats=stats_data.daily_stats|get_item:date %}

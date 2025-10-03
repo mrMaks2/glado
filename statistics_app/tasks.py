@@ -118,7 +118,7 @@ def process_single_user_token(token_id, interval):
         logger.error(f"Ошибка в process_single_user_token: {e}")
 
 async def process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token_name, interval=1):
-    """Асинхронная версия обработки данных за указанный период"""
+    """Асинхронная версия обработки данных"""
     try:
         if not user_articles:
             logger.warning(f"Нет артикулов для обработки у пользователя {user.username}")
@@ -127,106 +127,93 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
         headers_advertisings = {'Authorization': wb_api_token}
         
         today = datetime.date.today()
-        # Используем вчерашний день как конечную дату, чтобы избежать неполных данных
-        date_end = today - datetime.timedelta(days=1)
-        date_start = today - datetime.timedelta(days=interval)
-        
-        date_start_str = date_start.strftime('%Y-%m-%d')
-        date_end_str = date_end.strftime('%Y-%m-%d')
-        
-        logger.info(f"Запрашиваем данные с {date_start_str} по {date_end_str}")
+        yesterday = today - datetime.timedelta(days=1)
+        day_for_start = today - datetime.timedelta(days=interval)
+        date_start_str = day_for_start.strftime('%Y-%m-%d')
+        date_end_str = yesterday.strftime('%Y-%m-%d')
         
         async with aiohttp.ClientSession() as session:
             # Параллельное выполнение независимых запросов
             orders_task = get_orders_data_async(date_start_str, headers_advertisings, session)
             campaigns_task = make_async_request(session, url_all_campaigns, headers_advertisings, None, 'GET')
-            cart_task = get_product_cart_list_async(headers_advertisings, session)
             
-            orders_data, all_campaigns_response, product_cart_list = await asyncio.gather(
-                orders_task, campaigns_task, cart_task,
-                return_exceptions=True
-            )
+            orders_data, all_campaigns_response = await asyncio.gather(orders_task, campaigns_task)
             
-            # Обработка исключений
-            if isinstance(orders_data, Exception):
-                logger.error(f"Ошибка получения заказов: {orders_data}")
+            # Исправление: проверяем orders_data
+            if not orders_data:
+                logger.warning("Не удалось получить данные заказов")
                 orders_data = []
-            elif not orders_data:
-                orders_data = []
-                
-            if isinstance(all_campaigns_response, Exception) or not all_campaigns_response:
+            
+            if not all_campaigns_response or 'adverts' not in all_campaigns_response:
                 logger.error("Ошибка получения кампаний")
-                all_campaigns_response = {'adverts': []}
+                return False
                 
-            if isinstance(product_cart_list, Exception):
-                logger.error(f"Ошибка карточек товаров: {product_cart_list}")
-                product_cart_list = {}
-            
             all_campaigns_list = all_campaigns_response.get('adverts', [])
-            logger.info(f"Найдено {len(all_campaigns_list)} видов кампаний")
+            logger.info(f"all_campaigns_list: {len(all_campaigns_list)} видов кампаний")
             
             # Фильтрация кампаний
             search_advertIds, rack_advertIds = await filter_campaigns_by_user_articles(
                 all_campaigns_list, user_articles, headers_advertisings, session
             )
             
-            logger.info(f"Поисковые кампании: {len(search_advertIds)}, Кампании на полке: {len(rack_advertIds)}")
+            logger.info(f"search_advertIds: {len(search_advertIds)}, rack_advertIds: {len(rack_advertIds)}")
             
-            # Получаем данные отчетов и статистики
-            report_task = create_and_get_report_async(date_start_str, date_end_str, headers_advertisings, session)
+            if not search_advertIds and not rack_advertIds:
+                logger.warning("Нет подходящих кампаний для артикулов пользователя")
+                return True
+            
+            # Параллельно получаем остальные данные
             stats_task = get_campaigns_stats_async(
                 search_advertIds, rack_advertIds, date_start_str, date_end_str, headers_advertisings, session
             )
+            search_task = make_batched_requests_async(url_info_campaign_nmID, search_advertIds, headers_advertisings, session)
+            rack_task = make_batched_requests_async(url_info_campaign_nmID, rack_advertIds, headers_advertisings, session)
+            report_task = create_and_get_report_async(date_start_str, date_end_str, headers_advertisings, session)
+            cart_task = get_product_cart_list_async(headers_advertisings, session)
             
-            report_data, campaign_stats = await asyncio.gather(
-                report_task, stats_task,
+            campaign_stats, search_campaign, rack_campaign, report_data, product_cart_list = await asyncio.gather(
+                stats_task, search_task, rack_task, report_task, cart_task,
                 return_exceptions=True
             )
             
-            # Обработка исключений
+            # Обработка исключений в отдельных задачах
+            if isinstance(campaign_stats, Exception):
+                logger.error(f"Ошибка получения статистики: {campaign_stats}")
+                campaign_stats = []
+            if isinstance(search_campaign, Exception):
+                logger.error(f"Ошибка поисковых кампаний: {search_campaign}")
+                search_campaign = []
+            if isinstance(rack_campaign, Exception):
+                logger.error(f"Ошибка кампаний на полке: {rack_campaign}")
+                rack_campaign = []
             if isinstance(report_data, Exception):
                 logger.error(f"Ошибка отчета: {report_data}")
-                report_data = []
-            elif not report_data:
-                report_data = []
-                
-            if isinstance(campaign_stats, Exception):
-                logger.error(f"Ошибка статистики: {campaign_stats}")
-                campaign_stats = []
-            elif not campaign_stats:
-                campaign_stats = []
+                report_data = None
+            if isinstance(product_cart_list, Exception):
+                logger.error(f"Ошибка карточек товаров: {product_cart_list}")
+                product_cart_list = {}
             
-            # Получаем данные по кампаниям только если они есть
-            search_campaign = []
-            rack_campaign = []
-            
-            if search_advertIds:
-                search_campaign = await make_batched_requests_async(
-                    url_info_campaign_nmID, search_advertIds, headers_advertisings, session
-                )
-            
-            if rack_advertIds:
-                rack_campaign = await make_batched_requests_async(
-                    url_info_campaign_nmID, rack_advertIds, headers_advertisings, session
-                )
+            logger.info(f"campaign_stats: {len(campaign_stats) if campaign_stats else 0}")
+            logger.info(f"search_campaign: {len(search_campaign) if search_campaign else 0}")
+            logger.info(f"rack_campaign: {len(rack_campaign) if rack_campaign else 0}")
+            logger.info(f"report_data: {len(report_data) if report_data and isinstance(report_data, list) else 0}")
+            logger.info(f"product_cart_list: {len(product_cart_list) if product_cart_list else 0}")
             
             # Расчет SPP
             avg_spp_by_date_article = calculate_avg_spp(orders_data)
-            logger.info(f"Рассчитано SPP для {len(avg_spp_by_date_article)} комбинаций дата-артикул")
+            logger.info(f"avg_spp_by_date_article: {len(avg_spp_by_date_article)} записей")
             
-            # Сохранение в БД
+            # Сохранение в БД - теперь асинхронно
             success = await save_user_stats_to_db_async(
-                campaign_stats, search_campaign or [], rack_campaign or [], report_data,
+                campaign_stats, search_campaign, rack_campaign, report_data,
                 avg_spp_by_date_article, product_cart_list, token_name, user.id, token_id,
-                date_start_str, date_end_str
+                date_start_str, date_end_str  # Добавляем недостающие аргументы
             )
             
             return success
             
     except Exception as e:
         logger.error(f"Ошибка в async обработке для пользователя {user.username}: {e}")
-        import traceback
-        logger.error(traceback.format_exc())
         return False
     
 async def filter_campaigns_by_user_articles(all_campaigns_list, user_articles, headers, session):
@@ -241,52 +228,63 @@ async def filter_campaigns_by_user_articles(all_campaigns_list, user_articles, h
     
     for active_campaign in all_campaigns_list:
         if active_campaign.get('status') == 9:  # Только активные и приостановленные кампании
-            campaign_articles = await get_campaign_articles_async(active_campaign, headers, session)
+            campaign_type = active_campaign.get('type')
+            campaign_advert_ids = []
+            
+            # Собираем все advertId из кампании
+            for advert in active_campaign.get('advert_list', []):
+                if 'advertId' in advert:
+                    campaign_advert_ids.append(advert['advertId'])
+            
+            if not campaign_advert_ids:
+                continue
+                
+            # Получаем детали кампании для извлечения артикулов
+            campaign_articles = await get_campaign_articles_async(campaign_advert_ids, headers, session, campaign_type)
             
             # Проверяем есть ли пересечение артикулов кампании с артикулами пользователя
             if campaign_articles and user_articles_set.intersection(campaign_articles):
-                if active_campaign.get('type') == 9:  # Поисковые кампании
-                    for advert in active_campaign.get('advert_list', []):
-                        if 'advertId' in advert:
-                            search_advertIds.append(advert['advertId'])
-                elif active_campaign.get('type') == 8:  # Кампании на полке
-                    for advert in active_campaign.get('advert_list', []):
-                        if 'advertId' in advert:
-                            rack_advertIds.append(advert['advertId'])
+                if campaign_type == 9:  # Поисковые кампании
+                    search_advertIds.extend(campaign_advert_ids)
+                elif campaign_type == 8:  # Кампании на полке
+                    rack_advertIds.extend(campaign_advert_ids)
     
+    logger.info(f"Найдено search_advertIds: {len(search_advertIds)}, rack_advertIds: {len(rack_advertIds)}")
     return search_advertIds, rack_advertIds
 
-async def get_campaign_articles_async(campaign, headers, session):
+async def get_campaign_articles_async(advert_ids, headers, session, campaign_type):
     """
-    Асинхронно получает артикулы из кампании
+    Асинхронно получает артикулы из кампании по advert_ids
     """
     articles = set()
-    advert_ids = []
     try:
-        campaign_type = campaign.get('type')
-        
-        for advert in campaign.get('advert_list', []):
-            if 'advertId' not in advert:
-                continue
-            advert_ids.append(advert.get('advertId'))
-                
-        advert_detail = await get_advert_detail_async(advert_ids, headers, session)
-        if not advert_detail:
-            logger.info('Список advert_detail пуст')
+        if not advert_ids:
             return articles
+            
+        advert_details = await get_advert_detail_async(advert_ids, headers, session)
+        if not advert_details:
+            logger.info('Список advert_details пуст')
+            return articles
+        
+        for advert in advert_details:
+            if not isinstance(advert, dict):
+                continue
                 
-        for advert in advert_detail:
             if campaign_type == 9:  # Поисковые кампании
-                if 'unitedParams' in advert:
+                if 'unitedParams' in advert and advert['unitedParams']:
                     for param in advert['unitedParams']:
-                        articles.update(map(str, param.get('nms', [])))
+                        if 'nms' in param:
+                            articles.update(map(str, param['nms']))
             elif campaign_type == 8:  # Кампании на полке
-                if 'autoParams' in advert:
-                    articles.update(map(str, advert.get('autoParams', {}).get('nms', [])))
-                    
+                if 'autoParams' in advert and advert['autoParams']:
+                    auto_params = advert['autoParams']
+                    if 'nms' in auto_params:
+                        articles.update(map(str, auto_params['nms']))
+                        
     except Exception as e:
         logger.warning(f"Ошибка получения артикулов кампании: {e}")
     
+    logger.info(f"Извлечено артикулов из кампании: {len(articles)}")
     return articles
 
 async def get_advert_detail_async(advert_ids, headers, session):
@@ -304,15 +302,21 @@ async def get_advert_detail_async(advert_ids, headers, session):
     return None
 
 async def get_campaigns_stats_async(search_advertIds, rack_advertIds, date_start, date_end, headers, session):
+    """
+    Асинхронно получает статистику кампаний - ИСПРАВЛЕННАЯ ВЕРСИЯ
+    """
     all_advert_ids = search_advertIds + rack_advertIds
     if not all_advert_ids:
         return []
     
     results = []
-    for i in range(0, len(all_advert_ids), 100):
+    batch_size = 100
+    
+    for i in range(0, len(all_advert_ids), batch_size):
         if i > 0:
-            await asyncio.sleep(60)  # Асинхронный sleep
-        batch = all_advert_ids[i:i+100]
+            await asyncio.sleep(60)  # Асинхронный sleep между батчами
+            
+        batch = all_advert_ids[i:i + batch_size]
         batch_ids = [str(advert_id) for advert_id in batch]
         
         params = {
@@ -321,11 +325,20 @@ async def get_campaigns_stats_async(search_advertIds, rack_advertIds, date_start
             "endDate": date_end
         }
         
-        response = await make_async_request(session, url_info_campaign_stats, headers, 'GET', params=params)
-        if response:
-            results.extend(response)
+        logger.info(f"Запрос статистики для {len(batch_ids)} кампаний: {batch_ids[:3]}...")
         
+        response = await make_async_request(
+            session, url_info_campaign_stats, headers, 
+            method='GET', params=params
+        )
+        
+        if response and isinstance(response, list):
+            results.extend(response)
+            logger.info(f"Получено {len(response)} записей статистики")
+        else:
+            logger.warning(f"Пустой ответ для батча {i//batch_size + 1}")
     
+    logger.info(f"Всего получено записей статистики: {len(results)}")
     return results
 
 async def create_and_get_report_async(date_start, date_end, headers, session):
@@ -596,27 +609,17 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                                      avg_spp_by_date_article, product_cart_list, token_name, 
                                      user_id, token_id, date_start_str, date_end_str):
     """
-    Улучшенная функция сохранения с обработкой дат и артикулов
+    Асинхронно сохраняет статистику пользователя в базу данных
     """
     try:
-        logger.info(f"Начало сохранения данных для пользователя {user_id} с {date_start_str} по {date_end_str}")
+        logger.info(f"Начало сохранения данных для пользователя {user_id}")
         
-        # Проверяем структуру данных
-        # if campaign_stats and len(campaign_stats) > 0:
-        #     sample_stat = campaign_stats[0]
-        #     logger.info(f"Пример campaign_stat: advertId={sample_stat.get('advertId')}, days={len(sample_stat.get('days', []))}")
-        #     if sample_stat.get('days'):
-        #         sample_day = sample_stat['days'][0]
-        #         logger.info(f"Пример day: date={sample_day.get('date')}, apps={len(sample_day.get('apps', []))}")
-        #         if sample_day.get('apps'):
-        #             sample_app = sample_day['apps'][0]
-        #             logger.info(f"Пример app: appType={sample_app.get('appType')}, nms={len(sample_app.get('nms', []))}")
-        #             if sample_app.get('nms'):
-        #                 sample_nm = sample_app['nms'][0]
-        #                 logger.info(f"Пример nm: nmId={sample_nm.get('nmId')}, views={sample_nm.get('views')}")
-        
+        # 1. Создаем асинхронную обертку для сохранения в БД
         @sync_to_async
         def save_to_db(objects_to_create):
+            """
+            Синхронная функция для массового сохранения объектов в БД
+            """
             try:
                 with transaction.atomic():
                     if objects_to_create:
@@ -640,6 +643,7 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                 logger.error(f"Ошибка при сохранении в БД: {e}")
                 return 0
         
+        # 2. Синхронная функция для подготовки данных
         def prepare_data_sync():
             objects_to_create = []
             
@@ -664,21 +668,6 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
             
             # Получаем все уникальные артикулы из всех источников
             all_articles = set()
-            
-            # Из product_cart_list
-            # if product_cart_list:
-            #     all_articles.update([str(nm_id) for nm_id in product_cart_list.keys()])
-            #     logger.info(f"Артикулы из product_cart_list: {len(all_articles)}")
-            
-            # Из report_data
-            # if report_data and isinstance(report_data, list):
-            #     report_articles = set()
-            #     for report_item in report_data:
-            #         nm_id = str(report_item.get('nmID', ''))
-            #         if nm_id and nm_id != 'nan':
-            #             report_articles.add(nm_id)
-            #     all_articles.update(report_articles)
-            #     logger.info(f"Артикулы из report_data: {len(report_articles)}")
             
             # Из campaign_stats
             if campaign_stats:
@@ -748,8 +737,8 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                             product_name=product_name,
                             
                             # Общие показатели
-                            total_views=article_stats.get('openCardCount', 0),
-                            total_clicks=0,
+                            total_views=0,
+                            total_clicks=article_stats.get('openCardCount', 0),
                             total_basket=article_stats.get('total_basket', 0),
                             total_num_orders=article_stats.get('total_num_orders', 0),
                             total_sum_orders=article_stats.get('total_sum_orders', 0),
@@ -860,26 +849,33 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
             try:
                 report_date = report_item.get('dt')
                 if isinstance(report_date, str):
+                    if 'T' in report_date:
+                        report_date = report_date.split('T')[0]
                     report_date = datetime.datetime.strptime(report_date, '%Y-%m-%d').strftime('%Y-%m-%d')
                 elif hasattr(report_date, 'strftime'):
                     report_date = report_date.strftime('%Y-%m-%d')
+                else:
+                    continue
                 
-                if report_date == date_str and str(report_item.get('nmID', '')) == str(article_number):
-                    stats['openCardCount'] = int(report_item.get('openCardCount', 0))
-                    stats['addToCartCount'] = int(report_item.get('addToCartCount', 0))
-                    stats['ordersCount'] = int(report_item.get('ordersCount', 0))
-                    stats['ordersSumRub'] = float(report_item.get('ordersSumRub', 0))
-                    stats['buyoutsCount'] = int(report_item.get('buyoutsCount', 0))
-                    stats['buyoutsSumRub'] = float(report_item.get('buyoutsSumRub', 0))
+                report_article = str(report_item.get('nmID', ''))
+                if report_date == date_str and report_article == str(article_number):
+                    stats['openCardCount'] += int(report_item.get('openCardCount', 0))
+                    stats['addToCartCount'] += int(report_item.get('addToCartCount', 0))
+                    stats['ordersCount'] += int(report_item.get('ordersCount', 0))
+                    stats['ordersSumRub'] += float(report_item.get('ordersSumRub', 0))
+                    stats['buyoutsCount'] += int(report_item.get('buyoutsCount', 0))
+                    stats['buyoutsSumRub'] += float(report_item.get('buyoutsSumRub', 0))
                     has_data = True
-                    break
             except (ValueError, TypeError) as e:
                 logger.warning(f"Ошибка обработки отчета для {article_number}: {e}")
                 continue
     
-    # Обрабатываем данные кампаний
-    if campaign_stats:
+    # Обрабатываем данные кампаний - ИСПРАВЛЕННАЯ ЛОГИКА
+    if campaign_stats and isinstance(campaign_stats, list):
         for campaign_stat in campaign_stats:
+            if not isinstance(campaign_stat, dict):
+                continue
+                
             advert_id = campaign_stat.get('advertId')
             if not advert_id:
                 continue
@@ -894,54 +890,74 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
             if not campaign_type:
                 continue
                 
-            for day in campaign_stat.get('days', []):
-                try:
-                    campaign_date = day.get('date', '')
-                    if campaign_date == date_str:
-                        for app in day.get('apps', []):
-                            for nm in app.get('nms', []):
-                                if str(nm.get('nmId', '')) == str(article_number):
-                                    views = int(nm.get('views', 0))
-                                    clicks = int(nm.get('clicks', 0))
-                                    atbs = int(nm.get('atbs', 0))
-                                    orders = int(nm.get('orders', 0))
-                                    sum_val = float(nm.get('sum', 0))
-                                    
-                                    if campaign_type == 'search':
-                                        stats['views_AYK'] += views
-                                        stats['clicks_AYK'] += clicks
-                                        stats['basket_AYK'] += atbs
-                                        stats['orders_AYK'] += orders
-                                        stats['cost_AYK'] += sum_val
-                                    else:  # rack
-                                        stats['views_APK'] += views
-                                        stats['clicks_APK'] += clicks
-                                        stats['basket_APK'] += atbs
-                                        stats['orders_APK'] += orders
-                                        stats['cost_APK'] += sum_val
-                                    
-                                    stats['views_total'] += views
-                                    stats['clicks_total'] += clicks
-                                    stats['atbs_total'] += atbs
-                                    stats['orders_total'] += orders
-                                    stats['sum_total'] += sum_val
-                                    stats['adv_expenses'] += sum_val
-                                    has_data = True
-                                    
-                except (ValueError, TypeError) as e:
-                    logger.warning(f"Ошибка обработки кампании {advert_id}: {e}")
+            # Обрабатываем дни статистики
+            days = campaign_stat.get('days', [])
+            for day in days:
+                if not isinstance(day, dict):
                     continue
+                    
+                campaign_date = day.get('date', '')
+                if 'T' in campaign_date:
+                    campaign_date = campaign_date.split('T')[0]
+                
+                if campaign_date != date_str:
+                    continue
+                    
+                # Обрабатываем приложения
+                apps = day.get('apps', [])
+                for app in apps:
+                    if not isinstance(app, dict):
+                        continue
+                        
+                    # Обрабатываем артикулы
+                    nms = app.get('nms', [])
+                    for nm in nms:
+                        if not isinstance(nm, dict):
+                            continue
+                            
+                        nm_id = str(nm.get('nmId', ''))
+                        if nm_id != str(article_number):
+                            continue
+                            
+                        # Извлекаем метрики
+                        views = int(nm.get('views', 0))
+                        clicks = int(nm.get('clicks', 0))
+                        atbs = int(nm.get('atbs', 0))
+                        orders = int(nm.get('orders', 0))
+                        sum_val = float(nm.get('sum', 0))
+                        sum_total = float(nm.get('sum_price', 0))
+                        
+                        if campaign_type == 'search':
+                            stats['views_AYK'] += views
+                            stats['clicks_AYK'] += clicks
+                            stats['basket_AYK'] += atbs
+                            stats['orders_AYK'] += orders
+                            stats['cost_AYK'] += sum_val
+                        else:  # rack
+                            stats['views_APK'] += views
+                            stats['clicks_APK'] += clicks
+                            stats['basket_APK'] += atbs
+                            stats['orders_APK'] += orders
+                            stats['cost_APK'] += sum_val
+                        
+                        stats['views_total'] += views
+                        stats['clicks_total'] += clicks
+                        stats['atbs_total'] += atbs
+                        stats['orders_total'] += orders
+                        stats['sum_total'] += sum_total
+                        stats['adv_expenses'] += sum_val
+                        has_data = True
     
     # Если нет данных ни из отчета, ни из кампаний, возвращаем None
     if not has_data:
         return None
     
     # Рассчитываем итоговые показатели
-    stats['total_views'] = stats['openCardCount'] + stats['views_total']
+    stats['total_views'] = stats['openCardCount']
     stats['total_clicks'] = stats['clicks_total']
-    stats['total_basket'] = stats['addToCartCount'] + stats['atbs_total']
-    stats['total_num_orders'] = stats['ordersCount'] + stats['orders_total']
-    stats['total_sum_orders'] = stats['ordersSumRub'] + stats['sum_total']
+    stats['total_basket'] = stats['addToCartCount']
+    stats['total_num_orders'] = stats['ordersCount']
+    stats['total_sum_orders'] = stats['ordersSumRub']
     
     # Показатели по PK (общие рекламные)
     stats['views_PK'] = stats['views_total']

@@ -21,9 +21,12 @@ class UserWbAPITokenForm(forms.Form):
     def clean(self):
         cleaned_data = super().clean()
         
-        # Проверка максимального количества токенов
-        user_tokens_count = UserWBToken.objects.filter(user=self._get_user()).count()
-        if user_tokens_count >= 5:
+        # Проверка максимального количества активных токенов
+        active_tokens_count = UserWBToken.objects.get_active_tokens(
+            user=self._get_user()
+        ).count()
+        
+        if active_tokens_count >= 5:
             raise ValidationError('Максимальное количество токенов для одного пользователя - 5. Удалите один из существующих токенов перед добавлением нового.')
         
         return cleaned_data
