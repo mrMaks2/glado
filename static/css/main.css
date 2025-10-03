@@ -455,3 +455,30 @@ tfoot .total-row:hover {
     margin-bottom: 0 !important;
     border-top: 2px solid #e3f2fd !important;
 }
+
+/* Стили для видео контейнера */
+.video-container {
+    height: 70vh; /* 70% высоты экрана */
+    min-height: 500px;
+    max-height: 800px;
+    margin-bottom: 2rem;
+}
+
+.video-iframe {
+    width: 100%;
+    height: 100%;
+    border: none;
+}
+
+/* Адаптивность для мобильных устройств */
+@media (max-width: 768px) {
+    .video-container {
+        height: 50vh; /* На мобильных - 50% высоты экрана */
+        min-height: 300px;
+        max-height: 400px;
+    }
+    
+    h1 {
+        font-size: 1.5rem;
+    }
+}
