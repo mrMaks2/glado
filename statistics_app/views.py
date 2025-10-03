@@ -218,10 +218,10 @@ def prepare_statistics_data(queryset, date_start, date_end):
         total = stats_data['totals'][metric_type]
         
         # CTR = клики / показы * 100
-        # if total['ad_views'] > 0:
-        #     total['ad_ctr'] = round((total['ad_clicks'] / total['ad_views']) * 100, 2)
-        # else:
-        #     total['ad_ctr'] = 0
+        if total['ad_views'] > 0:
+            total['ad_ctr'] = round((total['ad_clicks'] / total['ad_views']) * 100, 2)
+        else:
+            total['ad_ctr'] = 0
 
         if total['ad_views'] > 0:
             total['ctr'] = round((total['ad_clicks'] / total['ad_views']) * 100, 2)

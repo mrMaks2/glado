@@ -165,7 +165,7 @@
                             {% endfor %}
                         </tr>
                         <tr>
-                            <td>CTR (Просмотр в клик)</td>
+                            <td>CTR по РК</td>
                             <td style="font-weight: bold;">{{ stats_data.totals.all.ad_ctr|default:0 }}</td>
                             {% for date in stats_data.dates %}
                                 {% with day_stats=stats_data.daily_stats|get_item:date %}
@@ -282,7 +282,7 @@
                             {% endfor %}
                         </tr>
                         <tr>
-                            <td>Сумма заказов по РК</td>
+                            <td>Сумма заказов по воронке</td>
                             <td style="font-weight: bold;">{{ stats_data.totals.all.orders_sum|default:0 }}</td>
                             {% for date in stats_data.dates %}
                                 {% with day_stats=stats_data.daily_stats|get_item:date %}
