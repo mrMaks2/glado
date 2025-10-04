@@ -61,7 +61,7 @@ def statistics_list_view(request):
         if not data_range_1.exists():
             context['error'] = f'Данные для артикула {article_number} за указанный период не найден'
 
-        product_name = data_range_1.first().product_name
+        product_name = data_range_1.first().product_names
         context['product_name'] = product_name
         context['article_number'] = article_number
         context['total_interval'] = f"{date_start.strftime('%d.%m.%Y')} - {date_end.strftime('%d.%m.%Y')}"
