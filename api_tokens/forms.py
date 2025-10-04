@@ -5,6 +5,7 @@ from api_tokens.models import UserWBToken
 
 class UserWbAPITokenForm(forms.Form):
     api_token_wb = forms.CharField(label='WB API токен',
+                                help_text='Введите API токен с правами на чтение на все категории!',
                                 widget=forms.TextInput(attrs={
                                     'class': 'form-control',
                                     'placeholder': 'Введите WB API токен'

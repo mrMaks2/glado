@@ -400,7 +400,7 @@ html, body {
 }
 
 body {
-    background: linear-gradient(135deg, #f4f6ff 0%, #c0d6ff 100%);
+    background: linear-gradient(135deg, #f4f6ff 0%, #c0d6ff 100%) fixed;
     min-height: 100vh;
     display: flex;
     flex-direction: column;
