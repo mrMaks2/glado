@@ -43,6 +43,9 @@
             <div class="mb-3">
                 <h6><label for="{{ form.api_token_wb.id_for_label }}" class="form-label">{{ form.api_token_wb.label }}</label></h6>
                 {{ form.api_token_wb }}
+                {% if form.api_token_wb.help_text %}
+                <div class="form-text">{{ form.api_token_wb.help_text }}</div>
+                {% endif %}
             </div>
             
             <button type="submit" class="btn btn-primary">Зарегистрировать токен</button>
