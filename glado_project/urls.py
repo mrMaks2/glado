@@ -17,6 +17,7 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path, include
 from .views import home
+from accounts.views import toggle_theme
 
 urlpatterns = [
     path('admin/', admin.site.urls),
@@ -25,4 +26,5 @@ urlpatterns = [
     path('api_tokens/', include(('api_tokens.urls', 'api_tokens'))),
     path('statistics_app/', include(('statistics_app.urls', 'statistics_app'))),
     path('payments/', include(('payments.urls', 'payments'))),
+    path('theme/toggle/', toggle_theme, name='toggle_theme'),
 ]

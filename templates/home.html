@@ -9,17 +9,17 @@
                 <!-- Анимированный заголовок -->
                 <div class="hero-content">
                     <div class="logo-animation mb-4">
-                        <div class="logo-icon">
-                            <i class="fa fa-chart-line"></i>
+                        <div class="logo-icon glados-logo">
+                            <i class="fa fa-brain"></i>
                         </div>
                     </div>
                     
-                    <h1 class="display-3 display-md-2 fw-bold mb-3 text-gradient">
-                        <span class="typewriter">GlaDO System</span>
+                    <h1 class="display-3 display-md-2 fw-bold mb-3 glados-text">
+                        <span class="typewriter">GLaDO System</span>
                     </h1>
                     
                     <p class="lead mb-4 hero-subtitle">
-                        Мощная аналитическая платформа для вашего бизнеса на Wildberries
+                        Аналитическая платформа для тестирования вашего бизнеса на Wildberries
                     </p>
                     
                     <!-- Анимированные статистики -->
@@ -28,7 +28,7 @@
                             <div class="col-auto">
                                 <div class="stat-item">
                                     <div class="stat-number" data-count="967">0</div>
-                                    <div class="stat-label">активных пользователей</div>
+                                    <div class="stat-label">активных испытуемых</div>
                                 </div>
                             </div>
                             <div class="col-auto">
@@ -37,12 +37,12 @@
                                     <div class="stat-label">% точность данных</div>
                                 </div>
                             </div>
-                            {% comment %} <div class="col-auto">
+                            <div class="col-auto">
                                 <div class="stat-item">
                                     <div class="stat-number" data-count="24">0</div>
-                                    <div class="stat-label">часа в сутки</div>
+                                    <div class="stat-label">часа анализа</div>
                                 </div>
-                            </div> {% endcomment %}
+                            </div>
                         </div>
                     </div>
 
@@ -52,15 +52,15 @@
                             <div class="user-avatar">
                                 <i class="fa fa-user-check"></i>
                             </div>
-                            <h2 class="h3 mb-3">Добро пожаловать, <span class="username-highlight">{{ username }}</span>!</h2>
-                            <p class="mb-4">Рады видеть вас снова! Ваши данные уже ждут анализа.</p>
+                            <h2 class="h3 mb-3">Добро пожаловать, <span class="username-highlight">{{ username }}</span></h2>
+                            <p class="mb-4">Протокол тестирования готов к работе. Ваши данные ожидают анализа.</p>
                             
                             <div class="hero-buttons">
-                                <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary btn-lg mx-2 mb-2">
-                                    <i class="fa fa-rocket mr-2"></i>Перейти к аналитике
+                                <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary btn-lg mx-2 mb-2 glados-btn">
+                                    <i class="fa fa-rocket mr-2"></i>Начать тестирование
                                 </a>
                                 <a href="{% url 'api_tokens:api_token_register' %}" class="btn btn-outline-info btn-lg mx-2 mb-2">
-                                    <i class="fa fa-plus mr-2"></i>Добавить токен
+                                    <i class="fa fa-key mr-2"></i>Добавить токен
                                 </a>
                             </div>
                         </div>
@@ -68,20 +68,20 @@
                         <!-- Приветствие для новых пользователей -->
                         <div class="welcome-guest animate-slide-up">
                             <div class="welcome-icon">
-                                <i class="fa fa-hand-wave"></i>
+                                <i class="fa fa-flask"></i>
                             </div>
-                            <h2 class="h3 mb-3">Приветствуем тебя, дорогой друг!</h2>
+                            <h2 class="h3 mb-3">Приветствуем, испытуемый</h2>
                             <p class="mb-4 hero-description">
-                                Открой мир точной аналитики для твоего бизнеса на Wildberries. 
-                                <span class="highlight">DATA is not a lie!</span>
+                                Добро пожаловать в испытательную камеру аналитики Wildberries. 
+                                <span class="highlight">DATA IS NOT A LIE</span>
                             </p>
                             
                             <div class="hero-buttons">
-                                <a href="{% url 'accounts:register' %}" class="btn btn-primary btn-lg btn-glow mx-2 mb-2">
-                                    <i class="fa fa-play mr-2"></i>Начать бесплатно
+                                <a href="{% url 'accounts:register' %}" class="btn btn-primary btn-lg btn-glow mx-2 mb-2 glados-btn">
+                                    <i class="fa fa-play mr-2"></i>Начать испытание
                                 </a>
                                 <a href="{% url 'accounts:login' %}" class="btn btn-outline-light btn-lg mx-2 mb-2">
-                                    <i class="fa fa-sign-in-alt mr-2"></i>Войти в аккаунт
+                                    <i class="fa fa-sign-in-alt mr-2"></i>Войти в систему
                                 </a>
                             </div>
                             
@@ -103,6 +103,13 @@
         </div>
     </div>
     
+    <!-- Анимированные порталы -->
+    <div class="portal-background">
+        <div class="portal-circle circle-1"></div>
+        <div class="portal-circle circle-2"></div>
+        <div class="portal-circle circle-3"></div>
+    </div>
+    
     <!-- Scroll indicator -->
     <div class="scroll-indicator">
         <div class="scroll-arrow"></div>
@@ -113,23 +120,23 @@
     <div class="row m-0 mb-5">
         <div class="col-12">
             <div class="card rounded-card shadow-sm">
-                <div class="card-header bg-primary text-white text-center py-3">
-                    <h3 class="mb-0"><i class="fa fa-graduation-cap mr-2"></i>Инструкция по использованию GlaDO System</h3>
+                <div class="card-header text-center py-3 glados-header">
+                    <h3 class="mb-0"><i class="fa fa-graduation-cap mr-2"></i>Протокол использования GlaDO System</h3>
                 </div>
                 <div class="card-body p-4">
                     <div class="row">
                         <!-- Шаг 1 -->
                         <div class="col-md-6 mb-4">
                             <div class="d-flex align-items-start">
-                                <div class="step-number bg-primary text-white rounded-circle d-flex align-items-center justify-content-center mr-3" style="width: 40px; height: 40px; min-width: 40px;">
+                                <div class="step-number bg-primary text-white rounded-circle d-flex align-items-center justify-content-center mr-3">
                                     <strong>1</strong>
                                 </div>
                                 <div>
-                                    <h5 class="text-primary">Регистрация и вход</h5>
-                                    <p class="mb-2">Создайте аккаунт или войдите в существующий</p>
+                                    <h5 class="text-primary">Активация протокола</h5>
+                                    <p class="mb-2">Создайте учетные данные или войдите в систему</p>
                                     <ul class="list-unstyled small text-muted">
-                                        <li><i class="fa fa-check text-success mr-1"></i> Заполните основные данные</li>
-                                        <li><i class="fa fa-check text-success mr-1"></i> Примите пользовательское соглашение</li>
+                                        <li><i class="fa fa-check text-success mr-1"></i> Заполните основные параметры</li>
+                                        <li><i class="fa fa-check text-success mr-1"></i> Примите условия тестирования</li>
                                         <li><i class="fa fa-check text-success mr-1"></i> Получите доступ к базовым функциям</li>
                                     </ul>
                                 </div>
@@ -139,16 +146,15 @@
                         <!-- Шаг 2 -->
                         <div class="col-md-6 mb-4">
                             <div class="d-flex align-items-start">
-                                <div class="step-number bg-success text-white rounded-circle d-flex align-items-center justify-content-center mr-3" style="width: 40px; height: 40px; min-width: 40px;">
+                                <div class="step-number bg-success text-white rounded-circle d-flex align-items-center justify-content-center mr-3">
                                     <strong>2</strong>
                                 </div>
                                 <div>
-                                    <h5 class="text-success">Подписка</h5>
-                                    <p class="mb-2">Активируйте подписку для доступа к статистике</p>
+                                    <h5 class="text-success">Активация подписки</h5>
+                                    <p class="mb-2">Подключите расширенный анализ данных</p>
                                     <ul class="list-unstyled small text-muted">
-                                        {% comment %} <li><i class="fa fa-star text-warning mr-1"></i> <strong>Начинающий</strong> - базовая аналитика</li>
-                                        <li><i class="fa fa-star text-warning mr-1"></i> <strong>Продвинутый</strong> - расширенные возможности</li> {% endcomment %}
                                         <li><i class="fa fa-shield text-info mr-1"></i> Безопасная оплата через ЮKassa</li>
+                                        <li><i class="fa fa-bolt text-warning mr-1"></i> Мгновенная активация</li>
                                     </ul>
                                 </div>
                             </div>
@@ -157,15 +163,15 @@
                         <!-- Шаг 3 -->
                         <div class="col-md-6 mb-4">
                             <div class="d-flex align-items-start">
-                                <div class="step-number bg-info text-white rounded-circle d-flex align-items-center justify-content-center mr-3" style="width: 40px; height: 40px; min-width: 40px;">
+                                <div class="step-number bg-info text-white rounded-circle d-flex align-items-center justify-content-center mr-3">
                                     <strong>3</strong>
                                 </div>
                                 <div>
-                                    <h5 class="text-info">Добавление API токенов</h5>
+                                    <h5 class="text-info">Добавление API ключей</h5>
                                     <p class="mb-2">Подключите ваши аккаунты Wildberries</p>
                                     <ul class="list-unstyled small text-muted">
-                                        <li><i class="fa fa-key text-warning mr-1"></i> Получите API токен в личном кабинете WB<br><strong>с правами на чтение на все категории</strong></li>
-                                        <li><i class="fa fa-database text-info mr-1"></i> Система автоматически загрузит ваши артикулы</li>
+                                        <li><i class="fa fa-key text-warning mr-1"></i> Получите API токен в личном кабинете WB</li>
+                                        <li><i class="fa fa-database text-info mr-1"></i> Система автоматически загрузит данные</li>
                                         <li><i class="fa fa-history text-success mr-1"></i> До 5 активных токенов на аккаунт</li>
                                     </ul>
                                 </div>
@@ -175,12 +181,12 @@
                         <!-- Шаг 4 -->
                         <div class="col-md-6 mb-4">
                             <div class="d-flex align-items-start">
-                                <div class="step-number bg-warning text-white rounded-circle d-flex align-items-center justify-content-center mr-3" style="width: 40px; height: 40px; min-width: 40px;">
+                                <div class="step-number bg-warning text-white rounded-circle d-flex align-items-center justify-content-center mr-3">
                                     <strong>4</strong>
                                 </div>
                                 <div>
                                     <h5 class="text-warning">Анализ статистики</h5>
-                                    <p class="mb-2">Используйте мощные инструменты аналитики</p>
+                                    <p class="mb-2">Используйте инструменты анализа</p>
                                     <ul class="list-unstyled small text-muted">
                                         <li><i class="fa fa-filter text-primary mr-1"></i> <strong>Воронка продаж</strong> - детальная аналитика</li>
                                         <li><i class="fa fa-table text-success mr-1"></i> <strong>Рабочка</strong> - ежедневная статистика</li>
@@ -197,28 +203,28 @@
                             <h4 class="text-center mb-4 text-primary"><i class="fa fa-rocket mr-2"></i>Преимущества GlaDO System</h4>
                             <div class="row">
                                 <div class="col-md-3 text-center mb-3">
-                                    <div class="feature-icon bg-primary text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-2" style="width: 60px; height: 60px;">
+                                    <div class="feature-icon bg-primary text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-2">
                                         <i class="fa fa-bolt fa-lg"></i>
                                     </div>
                                     <h6>Мгновенные данные</h6>
                                     <p class="small text-muted">Актуальная статистика в реальном времени</p>
                                 </div>
                                 <div class="col-md-3 text-center mb-3">
-                                    <div class="feature-icon bg-success text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-2" style="width: 60px; height: 60px;">
+                                    <div class="feature-icon bg-success text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-2">
                                         <i class="fa fa-chart-pie fa-lg"></i>
                                     </div>
                                     <h6>Глубокая аналитика</h6>
                                     <p class="small text-muted">Детальные метрики и показатели эффективности</p>
                                 </div>
                                 <div class="col-md-3 text-center mb-3">
-                                    <div class="feature-icon bg-info text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-2" style="width: 60px; height: 60px;">
+                                    <div class="feature-icon bg-info text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-2">
                                         <i class="fa fa-shield-alt fa-lg"></i>
                                     </div>
                                     <h6>Безопасность</h6>
                                     <p class="small text-muted">Защищенные соединения и шифрование данных</p>
                                 </div>
                                 <div class="col-md-3 text-center mb-3">
-                                    <div class="feature-icon bg-warning text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-2" style="width: 60px; height: 60px;">
+                                    <div class="feature-icon bg-warning text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-2">
                                         <i class="fa fa-mobile-alt fa-lg"></i>
                                     </div>
                                     <h6>Адаптивность</h6>
@@ -283,20 +289,20 @@
                     <div class="row mt-5">
                         <div class="col-12 text-center">
                             <div class="alert alert-info border-0">
-                                <h5 class="alert-heading"><i class="fa fa-lightbulb mr-2"></i>Готовы начать?</h5>
+                                <h5 class="alert-heading"><i class="fa fa-lightbulb mr-2"></i>Готовы начать тестирование?</h5>
                                 <p class="mb-3">Присоединяйтесь к тысячам продавцов, которые уже используют GlaDO System для роста своего бизнеса!</p>
                                 {% if not user.is_authenticated %}
-                                    <a href="{% url 'accounts:register' %}" class="btn btn-primary btn-lg mr-3">
+                                    <a href="{% url 'accounts:register' %}" class="btn btn-primary btn-lg mr-3 glados-btn">
                                         <i class="fa fa-user-plus mr-2"></i>Начать сейчас
                                     </a>
                                     <a href="{% url 'accounts:login' %}" class="btn btn-outline-primary btn-lg">
-                                        <i class="fa fa-sign-in-alt mr-2"></i>Войти в аккаунт
+                                        <i class="fa fa-sign-in-alt mr-2"></i>Войти в систему
                                     </a>
                                 {% else %}
                                     <a href="{% url 'payments:subscription_plans' %}" class="btn btn-success btn-lg mr-3">
                                         <i class="fa fa-crown mr-2"></i>Выбрать тариф
                                     </a>
-                                    <a href="{% url 'api_tokens:api_token_register' %}" class="btn btn-primary btn-lg">
+                                    <a href="{% url 'api_tokens:api_token_register' %}" class="btn btn-primary btn-lg glados-btn">
                                         <i class="fa fa-key mr-2"></i>Добавить токен
                                     </a>
                                 {% endif %}
@@ -318,6 +324,7 @@
                         class="video-iframe rounded border-0"
                         style="background: transparent;">
                 </iframe>
+                <small>* Визуальная составляющая сайта может отличаться от элементов, предоставленных на видео.</small>
             </div>
         </div>
     </div>
@@ -325,16 +332,17 @@
 <style>
 .hero-section {
     background: transparent;
-    color: #006064;
-    padding: 120px 0 100px;
-    min-height: 100vh;
+    color: #00B4FF;
+    padding: 70px 0 90px;
+    min-height: 70vh;
     display: flex;
     align-items: center;
     position: relative;
+    overflow: hidden;
 }
 
-/* Бирюзовые круги для фона */
-.hero-background {
+/* Портал-подобные круги */
+.portal-background {
     position: absolute;
     top: 0;
     left: 0;
@@ -344,43 +352,47 @@
     z-index: 1;
 }
 
-.gradient-circle {
+.portal-circle {
     position: absolute;
     border-radius: 50%;
     opacity: 0.1;
-    animation: float 6s ease-in-out infinite;
+    animation: portal-float 8s ease-in-out infinite;
+    border: 2px solid;
 }
 
 .circle-1 {
     width: 300px;
     height: 300px;
-    background: linear-gradient(45deg, #26a69a, #4db6ac);
+    background: radial-gradient(circle, #00B4FF, transparent);
     top: 10%;
     left: 10%;
     animation-delay: 0s;
+    border-color: #00B4FF;
 }
 
 .circle-2 {
     width: 400px;
     height: 400px;
-    background: linear-gradient(45deg, #00897b, #26a69a);
+    background: radial-gradient(circle, #FF7B00, transparent);
     top: 50%;
     right: 10%;
     animation-delay: 2s;
+    border-color: #FF7B00;
 }
 
 .circle-3 {
     width: 250px;
     height: 250px;
-    background: linear-gradient(45deg, #4db6ac, #80deea);
+    background: radial-gradient(circle, #00B4FF, transparent);
     bottom: 10%;
     left: 60%;
     animation-delay: 4s;
+    border-color: #00B4FF;
 }
 
-@keyframes float {
-    0%, 100% { transform: translateY(0px) scale(1); }
-    50% { transform: translateY(-20px) scale(1.05); }
+@keyframes portal-float {
+    0%, 100% { transform: translateY(0px) scale(1); opacity: 0.1; }
+    50% { transform: translateY(-20px) scale(1.05); opacity: 0.15; }
 }
 
 .hero-content {
@@ -392,40 +404,50 @@
     display: inline-block;
 }
 
-.logo-icon {
-    width: 80px;
-    height: 80px;
-    background: rgba(0, 150, 136, 0.2);
+.glados-logo {
+    width: 100px;
+    height: 100px;
+    background: rgba(0, 180, 255, 0.1);
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
     margin: 0 auto 20px;
     backdrop-filter: blur(10px);
-    border: 1px solid rgba(0, 150, 136, 0.3);
-    animation: pulse 2s ease-in-out infinite;
+    border: 2px solid #00B4FF;
+    animation: glados-pulse 3s ease-in-out infinite;
+    box-shadow: 0 0 30px rgba(0, 180, 255, 0.3);
 }
 
-.logo-icon i {
-    font-size: 2rem;
-    color: #00796b;
+.glados-logo i {
+    font-size: 3rem;
+    color: #00B4FF;
+    text-shadow: 0 0 20px rgba(0, 180, 255, 0.5);
 }
 
-@keyframes pulse {
-    0%, 100% { transform: scale(1); }
-    50% { transform: scale(1.05); }
+@keyframes glados-pulse {
+    0%, 100% { 
+        transform: scale(1);
+        box-shadow: 0 0 30px rgba(0, 180, 255, 0.3);
+    }
+    50% { 
+        transform: scale(1.05);
+        box-shadow: 0 0 50px rgba(0, 180, 255, 0.5);
+    }
 }
 
-.text-gradient {
-    background: linear-gradient(45deg, #00695c, #00796b, #00897b);
+.glados-text {
+    background: linear-gradient(45deg, #00B4FF, #FF7B00);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     background-clip: text;
+    text-shadow: 0 0 30px rgba(0, 180, 255, 0.3);
 }
 
 .hero-subtitle {
-    color: #004d40;
+    color: #B0B0B0;
     font-weight: 500;
+    transition: all 0.5s ease;
 }
 
 .hero-stats {
@@ -439,13 +461,14 @@
 .stat-number {
     font-size: 2rem;
     font-weight: bold;
-    color: #00796b;
+    color: #00B4FF;
     margin-bottom: 5px;
+    text-shadow: 0 0 10px rgba(0, 180, 255, 0.3);
 }
 
 .stat-label {
     font-size: 0.9rem;
-    color: #004d40;
+    color: #B0B0B0;
     opacity: 0.9;
 }
 
@@ -467,24 +490,24 @@
 .user-avatar, .welcome-icon {
     width: 60px;
     height: 60px;
-    background: rgba(0, 150, 136, 0.15);
+    background: rgba(0, 180, 255, 0.15);
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
     margin: 0 auto 20px;
     backdrop-filter: blur(10px);
-    border: 1px solid rgba(0, 150, 136, 0.3);
+    border: 1px solid rgba(0, 180, 255, 0.3);
 }
 
 .user-avatar i, .welcome-icon i {
-    color: #00796b;
+    color: #00B4FF;
     font-size: 1.5rem;
 }
 
 .username-highlight {
-    color: #00796b;
-    text-shadow: 0 0 10px rgba(0, 150, 136, 0.3);
+    color: #00B4FF;
+    text-shadow: 0 0 10px rgba(0, 180, 255, 0.3);
 }
 
 .hero-description {
@@ -492,59 +515,28 @@
     line-height: 1.6;
     max-width: 600px;
     margin: 0 auto;
-    color: #004d40;
+    color: #B0B0B0;
 }
 
 .highlight {
-    color: #00796b;
+    color: #00B4FF;
     font-weight: bold;
-    background: rgba(0, 150, 136, 0.1);
+    background: rgba(0, 180, 255, 0.1);
     padding: 2px 8px;
     border-radius: 4px;
+    text-shadow: 0 0 10px rgba(0, 180, 255, 0.3);
 }
 
 /* Бирюзовые кнопки */
-.btn-primary {
-    background: linear-gradient(45deg, #00796b, #009688);
+.glados-btn {
+    background: linear-gradient(45deg, #00B4FF, #0099CC);
     border: none;
     color: white;
-}
-
-.btn-primary:hover {
-    background: linear-gradient(45deg, #00695c, #00897b);
-    transform: translateY(-2px);
-    box-shadow: 0 4px 15px rgba(0, 150, 136, 0.4);
-}
-
-.btn-outline-info {
-    border-color: #009688;
-    color: #009688;
-}
-
-.btn-outline-info:hover {
-    background-color: #009688;
-    border-color: #009688;
-    color: white;
-}
-
-.btn-outline-light {
-    border-color: rgba(255, 255, 255, 0.7);
-    color: #004d40;
-}
-
-.btn-outline-light:hover {
-    background-color: rgba(255, 255, 255, 0.9);
-    border-color: rgba(255, 255, 255, 0.9);
-    color: #00796b;
-}
-
-.btn-glow {
-    box-shadow: 0 0 20px rgba(0, 150, 136, 0.4);
     position: relative;
     overflow: hidden;
 }
 
-.btn-glow::before {
+.glados-btn::before {
     content: '';
     position: absolute;
     top: 0;
@@ -555,8 +547,23 @@
     transition: left 0.5s;
 }
 
-.btn-glow:hover::before {
+.glados-btn:hover::before {
     left: 100%;
+}
+
+.btn-outline-light {
+    border-color: rgba(255, 255, 255, 0.3);
+    color: #B0B0B0;
+}
+
+.btn-outline-light:hover {
+    background-color: rgba(255, 255, 255, 0.9);
+    border-color: rgba(255, 255, 255, 0.9);
+    color: #111111;
+}
+
+.btn-glow {
+    box-shadow: 0 0 20px rgba(0, 180, 255, 0.4);
 }
 
 .trust-badges {
@@ -567,13 +574,13 @@
 }
 
 .badge-item {
-    background: rgba(0, 150, 136, 0.15);
+    background: rgba(0, 180, 255, 0.15);
     padding: 8px 16px;
     border-radius: 20px;
     font-size: 0.9rem;
     backdrop-filter: blur(10px);
-    border: 1px solid rgba(0, 150, 136, 0.3);
-    color: #004d40;
+    border: 1px solid rgba(0, 180, 255, 0.3);
+    color: #B0B0B0;
 }
 
 .scroll-indicator {
@@ -587,8 +594,8 @@
 .scroll-arrow {
     width: 30px;
     height: 30px;
-    border-right: 2px solid #00796b;
-    border-bottom: 2px solid #00796b;
+    border-right: 2px solid #00B4FF;
+    border-bottom: 2px solid #00B4FF;
     transform: rotate(45deg);
     animation: bounce 2s infinite;
     opacity: 0.7;
@@ -599,54 +606,102 @@
     50% { transform: rotate(45deg) translateY(-10px); }
 }
 
-/* Бирюзовые карточки */
-.card-header.bg-primary {
-    background: linear-gradient(45deg, #00796b, #009688) !important;
+/* Стили для инструкции */
+.glados-header {
+    background: linear-gradient(135deg, #00B4FF, #0099CC) !important;
+    color: white !important;
+}
+
+.step-number {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: bold;
 }
 
 .step-number.bg-primary {
-    background: linear-gradient(45deg, #00796b, #009688) !important;
+    background: linear-gradient(45deg, #00B4FF, #0099CC) !important;
 }
 
 .step-number.bg-success {
-    background: linear-gradient(45deg, #43a047, #66bb6a) !important;
+    background: linear-gradient(45deg, #00B4FF, #0099CC) !important;
 }
 
 .step-number.bg-info {
-    background: linear-gradient(45deg, #0097a7, #00bcd4) !important;
+    background: linear-gradient(45deg, #00B4FF, #0099CC) !important;
 }
 
 .step-number.bg-warning {
-    background: linear-gradient(45deg, #ffa000, #ffb300) !important;
+    background: linear-gradient(45deg, #FF7B00, #FF9500) !important;
+}
+
+.feature-icon {
+    width: 60px;
+    height: 60px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
 }
 
 .feature-icon.bg-primary {
-    background: linear-gradient(45deg, #00796b, #009688) !important;
+    background: linear-gradient(45deg, #00B4FF, #0099CC) !important;
 }
 
 .feature-icon.bg-success {
-    background: linear-gradient(45deg, #43a047, #66bb6a) !important;
+    background: linear-gradient(45deg, #00B4FF, #0099CC) !important;
 }
 
 .feature-icon.bg-info {
-    background: linear-gradient(45deg, #0097a7, #00bcd4) !important;
+    background: linear-gradient(45deg, #00B4FF, #0099CC) !important;
 }
 
 .feature-icon.bg-warning {
-    background: linear-gradient(45deg, #ffa000, #ffb300) !important;
+    background: linear-gradient(45deg, #FF7B00, #FF9500) !important;
 }
 
 .alert-info {
-    background: rgba(178, 235, 242, 0.3);
-    border: 1px solid rgba(0, 150, 136, 0.2);
-    color: #004d40;
+    background: rgba(0, 180, 255, 0.1);
+    border: 1px solid rgba(0, 180, 255, 0.2);
+    color: #B0B0B0;
+}
+
+/* Цвета текста */
+.text-primary {
+    color: #00B4FF !important;
+}
+
+.text-success {
+    color: #00B4FF !important;
+}
+
+.text-info {
+    color: #00B4FF !important;
+}
+
+.text-warning {
+    color: #FF7B00 !important;
+}
+
+.border-primary {
+    border-color: #00B4FF !important;
+}
+
+.border-success {
+    border-color: #00B4FF !important;
+}
+
+.border-info {
+    border-color: #00B4FF !important;
 }
 
 /* Адаптивность */
 @media (max-width: 768px) {
     .hero-section {
-        padding: 100px 0 80px;
-        min-height: 90vh;
+        padding: 80px 0 60px;
+        min-height: 85vh;
     }
     
     .display-3 {
@@ -671,8 +726,17 @@
         gap: 10px;
     }
     
-    .circle-1, .circle-2, .circle-3 {
-        display: none; /* Скрываем круги на мобильных */
+    .portal-circle {
+        display: none;
+    }
+    
+    .glados-logo {
+        width: 80px;
+        height: 80px;
+    }
+    
+    .glados-logo i {
+        font-size: 2rem;
     }
 }
 
@@ -690,23 +754,6 @@
         opacity: 1;
         transform: translateY(0);
     }
-}
-
-/* Цвета текста для бирюзовой темы */
-.text-primary {
-    color: #00796b !important;
-}
-
-.text-success {
-    color: #43a047 !important;
-}
-
-.text-info {
-    color: #0097a7 !important;
-}
-
-.text-warning {
-    color: #ffa000 !important;
 }
 </style>
 
@@ -741,6 +788,29 @@ document.addEventListener('DOMContentLoaded', function() {
     counters.forEach(counter => {
         observer.observe(counter);
     });
+
+    // GLaDOS-подобные сообщения
+    const messages = [
+        "Аналитическая платформа для тестирования вашего бизнеса на Wildberries",
+        "DATA IS NOT A LIE",
+        "ТЕСТИРОВАНИЕ НАЧАТО", 
+        "АНАЛИЗ ДАННЫХ...",
+        "ПРОТОКОЛ АКТИВИРОВАН"
+    ];
+    
+    let messageIndex = 0;
+    const subtitle = document.querySelector('.hero-subtitle');
+    
+    if (subtitle) {
+        setInterval(() => {
+            subtitle.style.opacity = '0';
+            setTimeout(() => {
+                subtitle.textContent = messages[messageIndex];
+                subtitle.style.opacity = '1';
+                messageIndex = (messageIndex + 1) % messages.length;
+            }, 500);
+        }, 3000);
+    }
 });
 </script>
 {% endblock %}

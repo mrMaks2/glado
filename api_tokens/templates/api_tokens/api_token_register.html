@@ -1,102 +1,142 @@
 <!-- api_token_register.html -->
 {% extends 'base.html' %}
-{% block title %}Форма регистрации WB API токена{% endblock %}
+{% block title %}Регистрация WB API токена{% endblock %}
 {% block content %}
 {% load token_filters %}
 {% load subscription_tags %}
 {% if user|requires_subscription %}
     <div class="container mt-5">
         <div class="alert alert-warning text-center">
-            <h4>Требуется подписка</h4>
-            <p>Для доступа к статистике необходимо активировать подписку.</p>
+            <h4>Требуется активация протокола</h4>
+            <p>Для доступа к функциям необходимо активировать подписку.</p>
             <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary">
-                Выбрать тариф
+                Активировать протокол
             </a>
         </div>
     </div>
 {% else %}
 <div class="row d-flex justify-content-center align-items-center m-0" style="min-height: 80vh;">
     <div class="text-center w-100" style="max-width: 500px;">
-        <h3>Форма регистрации WB API токена</h3>
-        
-        {% if error %}
-        <div class="alert alert-danger">{{ error }}</div>
-        {% endif %}
-        
-        {% if max_tokens_reached %}
-        <div class="alert alert-warning">
-            <h5>Достигнут лимит токенов</h5>
-            <p>У вас уже есть 5 активных токенов. Для добавления нового необходимо удалить один из существующих.</p>
-        </div>
-        {% else %}
-        <form method="post">
-            {% csrf_token %}
-            
-            <div class="mb-3">
-                <h6><label for="{{ form.token_name.id_for_label }}" class="form-label">{{ form.token_name.label }}</label></h6>
-                {{ form.token_name }}
-                {% if form.token_name.help_text %}
-                <div class="form-text">{{ form.token_name.help_text }}</div>
-                {% endif %}
+        <div class="card rounded-card shadow">
+            <div class="card-header glados-header">
+                <h3 class="mb-0"><i class="fa fa-key mr-2"></i>Регистрация WB API токена</h3>
             </div>
-            
-            <div class="mb-3">
-                <h6><label for="{{ form.api_token_wb.id_for_label }}" class="form-label">{{ form.api_token_wb.label }}</label></h6>
-                {{ form.api_token_wb }}
-                {% if form.api_token_wb.help_text %}
-                <div class="form-text">{{ form.api_token_wb.help_text }}</div>
+            <div class="card-body">
+                
+                {% if error %}
+                <div class="alert alert-danger">{{ error }}</div>
                 {% endif %}
+                
+                {% if max_tokens_reached %}
+                <div class="alert alert-warning">
+                    <h5><i class="fa fa-exclamation-triangle mr-2"></i>Достигнут лимит токенов</h5>
+                    <p>У вас уже есть 5 активных токенов. Для добавления нового необходимо удалить один из существующих.</p>
+                </div>
+                {% else %}
+                <form method="post">
+                    {% csrf_token %}
+                    
+                    <div class="mb-3 text-left">
+                        <h6><label for="{{ form.token_name.id_for_label }}" class="form-label text-primary">{{ form.token_name.label }}</label></h6>
+                        {{ form.token_name }}
+                        {% if form.token_name.help_text %}
+                        <div class="form-text text-muted">{{ form.token_name.help_text }}</div>
+                        {% endif %}
+                    </div>
+                    
+                    <div class="mb-3 text-left">
+                        <h6><label for="{{ form.api_token_wb.id_for_label }}" class="form-label text-primary">{{ form.api_token_wb.label }}</label></h6>
+                        {{ form.api_token_wb }}
+                        {% if form.api_token_wb.help_text %}
+                        <div class="form-text text-muted">{{ form.api_token_wb.help_text }}</div>
+                        {% endif %}
+                    </div>
+                    
+                    <button type="submit" class="btn btn-primary btn-block glados-btn">
+                        <i class="fa fa-plus-circle mr-2"></i>Зарегистрировать токен
+                    </button>
+                </form>
+                {% endif %}
+                
+                {% with active_tokens=request.user.wb_tokens.get_active_tokens %}
+                {% if active_tokens.exists %}
+                <div class="mt-4">
+                    <h5 class="text-primary">Ваши активные токены ({{ active_tokens.count }}/5):</h5>
+                    <div class="list-group">
+                        {% for token in active_tokens %}
+                        <div class="list-group-item d-flex justify-content-between align-items-center">
+                            <div>
+                                <strong class="text-info">{{ token.token_name }}</strong>
+                                <br><small class="text-muted">Добавлен: {{ token.created_at|date:"d.m.Y" }}</small>
+                            </div>
+                            <form method="post" action="{% url 'api_tokens:delete_token' token.id %}" class="d-inline">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-sm btn-outline-danger" 
+                                        onclick="return confirm('Вы уверены, что хотите удалить токен {{ token.token_name }}?')">
+                                    <i class="fa fa-trash"></i>
+                                </button>
+                            </form>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+                {% endwith %}
+                
+                {% with deleted_tokens=request.user.wb_tokens.get_deleted_tokens %}
+                {% if deleted_tokens.exists %}
+                <div class="mt-4">
+                    <h6 class="text-warning">Удаленные токены (доступны для восстановления в течение недели):</h6>
+                    <div class="list-group">
+                        {% for token in deleted_tokens %}
+                        <div class="list-group-item d-flex justify-content-between align-items-center">
+                            <div>
+                                <strong class="text-muted">{{ token.token_name }}</strong>
+                                <br><small class="text-muted">Удален: {{ token.deleted_at|date:"d.m.Y H:i" }}</small>
+                                <br><small class="text-muted">Доступен для восстановления до: {{ token.deleted_at|add_days:7|date:"d.m.Y H:i" }}</small>
+                            </div>
+                            <span class="badge badge-secondary">Удален</span>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+                {% endwith %}
             </div>
-            
-            <button type="submit" class="btn btn-primary">Зарегистрировать токен</button>
-        </form>
-        {% endif %}
-        
-        {% with active_tokens=request.user.wb_tokens.get_active_tokens %}
-        {% if active_tokens.exists %}
-        <div class="mt-4">
-            <h5>Ваши активные токены ({{ active_tokens.count }}/5):</h5>
-            <ul class="list-group">
-                {% for token in active_tokens %}
-                <li class="list-group-item d-flex justify-content-between align-items-center">
-                    <div>
-                        <strong>{{ token.token_name }}</strong>
-                        <br><small>Добавлен: {{ token.created_at|date:"d.m.Y" }}</small>
-                    </div>
-                    <form method="post" action="{% url 'api_tokens:delete_token' token.id %}" class="d-inline">
-                        {% csrf_token %}
-                        <button type="submit" class="btn btn-sm btn-danger" 
-                                onclick="return confirm('Вы уверены, что хотите удалить токен {{ token.token_name }}?')">
-                            Удалить
-                        </button>
-                    </form>
-                </li>
-                {% endfor %}
-            </ul>
         </div>
-        {% endif %}
-        {% endwith %}
-        
-        {% with deleted_tokens=request.user.wb_tokens.get_deleted_tokens %}
-        {% if deleted_tokens.exists %}
-        <div class="mt-4">
-            <h6>Удаленные токены (доступны для восстановления в течение недели):</h6>
-            <ul class="list-group">
-                {% for token in deleted_tokens %}
-                <li class="list-group-item d-flex justify-content-between align-items-center">
-                    <div>
-                        <strong>{{ token.token_name }}</strong>
-                        <br><small>Удален: {{ token.deleted_at|date:"d.m.Y H:i" }}</small>
-                        <br><small class="text-muted">Доступен для восстановления до: {{ token.deleted_at|add_days:7|date:"d.m.Y H:i" }}</small>
-                    </div>
-                    <span class="badge bg-secondary">Удален</span>
-                </li>
-                {% endfor %}
-            </ul>
-        </div>
-        {% endif %}
-        {% endwith %}
     </div>
 </div>
+
+<style>
+.glados-header {
+    background: linear-gradient(135deg, #00B4FF, #0099CC) !important;
+    color: white !important;
+}
+
+.glados-btn {
+    background: linear-gradient(45deg, #00B4FF, #0099CC);
+    border: none;
+    color: white;
+    transition: all 0.3s ease;
+}
+
+.glados-btn:hover {
+    background: linear-gradient(45deg, #0099CC, #00B4FF);
+    transform: translateY(-2px);
+    box-shadow: 0 4px 15px rgba(0, 180, 255, 0.4);
+}
+
+.list-group-item {
+    background: #2D2D2D;
+    border: 1px solid #444;
+    color: #FFFFFF;
+    transition: all 0.3s ease;
+}
+
+.list-group-item:hover {
+    background: rgba(0, 180, 255, 0.1);
+    border-color: #00B4FF;
+}
+</style>
 {% endif %}
 {% endblock %}

@@ -1,9 +1,93 @@
-<div class="col-md-4 mx-auto">
-    <form method="post">
-        {% csrf_token %}
-        {{ form.as_p }}
-        <button type="submit" class="btn btn-primary">
-            {{ button }}
-        </button>
-    </form>
+<div class="row d-flex justify-content-center align-items-center m-0">
+    <div class="col-12">
+        <div class="card rounded-card shadow" style="max-width: 500px; margin: 0 auto;">
+            <div class="card-body">
+                <form method="post">
+                    {% csrf_token %}
+                    
+                    <!-- Отображение полей формы с кастомной версткой -->
+                    {% for field in form %}
+                        <div class="form-group mb-3 text-left">
+                            <label for="{{ field.id_for_label }}" class="text-primary mb-1">{{ field.label }}</label>
+                            {{ field }}
+                            {% if field.help_text %}
+                                <small class="form-text text-muted">{{ field.help_text }}</small>
+                            {% endif %}
+                            {% if field.errors %}
+                                <div class="alert alert-danger mt-1 p-2">
+                                    {{ field.errors }}
+                                </div>
+                            {% endif %}
+                        </div>
+                    {% endfor %}
+                    
+                    <button type="submit" class="btn btn-primary btn-block glados-btn">
+                        <i class="fa fa-check mr-2"></i>{{ button }}
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
 </div>
+
+<style>
+.rounded-card {
+    border-radius: 10px !important;
+    overflow: hidden;
+    border: 1px solid #444444;
+    background: #2D2D2D;
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
+}
+
+.glados-btn {
+    background: linear-gradient(45deg, #00B4FF, #0099CC);
+    border: none;
+    color: white;
+    transition: all 0.3s ease;
+    box-shadow: 0 2px 10px rgba(0, 180, 255, 0.3);
+}
+
+.glados-btn:hover {
+    background: linear-gradient(45deg, #0099CC, #00B4FF);
+    transform: translateY(-2px);
+    box-shadow: 0 4px 15px rgba(0, 180, 255, 0.4);
+    color: white;
+}
+
+.form-control {
+    background: #3A3A3A;
+    border: 1px solid #444444;
+    color: #FFFFFF;
+    transition: all 0.3s ease;
+    border-radius: 8px;
+    padding: 10px 15px;
+}
+
+.form-control:focus {
+    background: #3A3A3A;
+    border-color: #00B4FF;
+    color: #FFFFFF;
+    box-shadow: 0 0 0 0.2rem rgba(0, 180, 255, 0.25);
+}
+
+.form-control::placeholder {
+    color: #B0B0B0;
+}
+
+.alert-danger {
+    background: rgba(220, 53, 69, 0.1);
+    border-left: 4px solid #dc3545;
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 0.9rem;
+}
+
+.text-primary {
+    color: #00B4FF !important;
+}
+
+.text-muted {
+    color: #B0B0B0 !important;
+}
+</style>

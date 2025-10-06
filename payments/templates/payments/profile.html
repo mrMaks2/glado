@@ -5,28 +5,28 @@
     <div class="row">
         <div class="col-md-10 mx-auto">
             <div class="card rounded-card shadow">
-                <div class="card-header">
-                    <h3>Профиль пользователя</h3>
+                <div class="card-header glados-header">
+                    <h3 class="mb-0"><i class="fa fa-user-cog mr-2"></i>Профиль пользователя</h3>
                 </div>
                 <div class="card-body">
-                    <h5>Информация о подписке</h5>
+                    <h5 class="text-primary">Информация о протоколе</h5>
                     {% if subscription and subscription.is_active %}
                         <div class="alert alert-success">
-                            <p><strong>Текущий тариф:</strong> {{ subscription.get_plan_display }}</p>
-                            <p><strong>Подписка активна до:</strong> {{ subscription.end_date|date:"d.m.Y H:i" }}</p>
-                            <p><strong>Статус:</strong> Активна</p>
+                            <p><strong><i class="fa fa-shield-alt mr-2"></i>Текущий протокол:</strong> {{ subscription.get_plan_display }}</p>
+                            <p><strong><i class="fa fa-clock mr-2"></i>Протокол активен до:</strong> {{ subscription.end_date|date:"d.m.Y H:i" }}</p>
+                            <p><strong><i class="fa fa-circle mr-2"></i>Статус:</strong> <span class="badge badge-success">Активен</span></p>
                         </div>
                     {% else %}
                         <div class="alert alert-warning">
-                            <p><strong>Текущий тариф:</strong> Без подписки</p>
-                            <p><strong>Статус:</strong> Неактивна</p>
-                            <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary">
-                                Выбрать подписку
+                            <p><strong><i class="fa fa-exclamation-triangle mr-2"></i>Текущий протокол:</strong> Не активирован</p>
+                            <p><strong><i class="fa fa-circle mr-2"></i>Статус:</strong> <span class="badge badge-warning">Неактивен</span></p>
+                            <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary glados-btn">
+                                <i class="fa fa-rocket mr-2"></i>Активировать протокол
                             </a>
                         </div>
                     {% endif %}
 
-                    <h5 class="mt-4">История платежей</h5>
+                    <h5 class="mt-4 text-primary"><i class="fa fa-history mr-2"></i>История платежей</h5>
                     {% if payments %}
                         <div class="table-responsive">
                             <table class="table table-striped">
@@ -34,7 +34,7 @@
                                     <tr>
                                         <th>Дата</th>
                                         <th>Сумма</th>
-                                        <th>Тариф</th>
+                                        <th>Протокол</th>
                                         <th>Статус</th>
                                         <th>Действия</th>
                                     </tr>
@@ -58,9 +58,9 @@
                                             {% if payment.status == 'pending' %}
                                                 <form method="post" action="{% url 'payments:delete_payment' payment.id %}" class="d-inline">
                                                     {% csrf_token %}
-                                                    <button type="submit" class="btn btn-sm btn-danger" 
+                                                    <button type="submit" class="btn btn-sm btn-outline-danger" 
                                                             onclick="return confirm('Вы уверены, что хотите удалить этот платеж?')">
-                                                        Удалить
+                                                        <i class="fa fa-trash"></i>
                                                     </button>
                                                 </form>
                                             {% else %}
@@ -73,12 +73,13 @@
                             </table>
                         </div>
                     {% else %}
-                        <p>Платежей не найдено</p>
+                        <p class="text-muted">Платежей не найдено</p>
                     {% endif %}
                     
                     <!-- Информация об удалении -->
                     <div class="mt-3">
                         <small class="text-muted">
+                            <i class="fa fa-info-circle mr-1"></i>
                             <strong>Примечание:</strong> Вы можете удалять только платежи со статусом "Ожидает оплаты". 
                             Оплаченные платежи удалить невозможно.
                         </small>
@@ -88,6 +89,53 @@
         </div>
     </div>
 </div>
+
+<style>
+.glados-header {
+    background: linear-gradient(135deg, #00B4FF, #0099CC) !important;
+    color: white !important;
+}
+
+.glados-btn {
+    background: linear-gradient(45deg, #00B4FF, #0099CC);
+    border: none;
+    color: white;
+    transition: all 0.3s ease;
+}
+
+.glados-btn:hover {
+    background: linear-gradient(45deg, #0099CC, #00B4FF);
+    transform: translateY(-2px);
+    box-shadow: 0 4px 15px rgba(0, 180, 255, 0.4);
+}
+
+.badge-success {
+    background: linear-gradient(45deg, #28a745, #20c997);
+}
+
+.badge-warning {
+    background: linear-gradient(45deg, #ffc107, #fd7e14);
+}
+
+.badge-danger {
+    background: linear-gradient(45deg, #dc3545, #e83e8c);
+}
+
+.table {
+    background: #2D2D2D;
+    color: #FFFFFF;
+}
+
+.table th {
+    background: #3A3A3A;
+    color: #00B4FF;
+    border-bottom: 2px solid #00B4FF;
+}
+
+.table td {
+    border-color: #444;
+}
+</style>
 
 <!-- JavaScript для подтверждения удаления -->
 <script>

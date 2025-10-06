@@ -2,49 +2,77 @@
 {% block title %}Тарифы{% endblock %}
 {% block content %}
 <div class="container mt-4">
-    {% comment %} <div class="mb-3">
-        <h2>Выберите подписку</h2>
-    </div> {% endcomment %}
-    <div class="row">
-        <div class="col-md-6">
+    <div class="row justify-content-center">
+        <div class="col-md-8">
             <div class="card rounded-card shadow">
-                <div class="card-header">
-                    <h3>Основной</h3>
+                <div class="card-header text-center glados-header">
+                    <h3 class="mb-0"><i class="fa fa-crown mr-2"></i>Выбор протокола тестирования</h3>
                 </div>
                 <div class="card-body">
-                    <h4>999 руб/месяц</h4>
-                    <ul>
-                        <li>Доступ к базовым функциям</li>
-                        <li>Техническая поддержка</li>
-                    </ul>
-                    <form method="post" action="{% url 'payments:create_payment' %}">
-                        {% csrf_token %}
-                        <input type="hidden" name="plan_type" value="beginner">
-                        <button type="submit" class="btn btn-primary">Выбрать</button>
-                    </form>
+                    <div class="row">
+                        <div class="col-md-12">
+                            <div class="card mb-4">
+                                <div class="card-header bg-primary text-white text-center">
+                                    <h4 class="mb-0">Основной протокол</h4>
+                                </div>
+                                <div class="card-body text-center">
+                                    <h2 class="text-primary">999 руб/месяц</h2>
+                                    <ul class="list-unstyled my-4">
+                                        <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> Полный доступ к аналитике</li>
+                                        <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> Воронка продаж и рабочка</li>
+                                        <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> Сравнительная аналитика</li>
+                                        <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> Техническая поддержка</li>
+                                        <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> До 5 API токенов</li>
+                                    </ul>
+                                    <form method="post" action="{% url 'payments:create_payment' %}">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="plan_type" value="beginner">
+                                        <button type="submit" class="btn btn-primary btn-lg glados-btn">
+                                            <i class="fa fa-rocket mr-2"></i>Активировать протокол
+                                        </button>
+                                    </form>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="row mt-4">
+                        <div class="col-12">
+                            <div class="alert alert-info">
+                                <h5 class="alert-heading"><i class="fa fa-info-circle mr-2"></i>Важная информация</h5>
+                                <p class="mb-2">После оплаты протокол активируется автоматически в течение 5 минут.</p>
+                                <p class="mb-0">Все платежи защищены и обрабатываются через ЮKassa.</p>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
-        {% comment %} <div class="col-md-6">
-            <div class="card rounded-card shadow">
-                <div class="card-header">
-                    <h3>Продвинутый</h3>
-                </div>
-                <div class="card-body">
-                    <h4>799 руб/месяц</h4>
-                    <ul>
-                        <li>Все функции начинающего тарифа</li>
-                        <li>Расширенная аналитика</li>
-                        <li>Приоритетная поддержка</li>
-                    </ul>
-                    <form method="post" action="{% url 'payments:create_payment' %}">
-                        {% csrf_token %}
-                        <input type="hidden" name="plan_type" value="advanced">
-                        <button type="submit" class="btn btn-primary">Выбрать</button>
-                    </form>
-                </div>
-            </div>
-        </div> {% endcomment %}
     </div>
 </div>
+
+<style>
+.glados-header {
+    background: linear-gradient(135deg, #00B4FF, #0099CC) !important;
+    color: white !important;
+}
+
+.card-header.bg-primary {
+    background: linear-gradient(135deg, #00B4FF, #0099CC) !important;
+}
+
+.glados-btn {
+    background: linear-gradient(45deg, #00B4FF, #0099CC);
+    border: none;
+    color: white;
+    transition: all 0.3s ease;
+    box-shadow: 0 4px 15px rgba(0, 180, 255, 0.3);
+}
+
+.glados-btn:hover {
+    background: linear-gradient(45deg, #0099CC, #00B4FF);
+    transform: translateY(-2px);
+    box-shadow: 0 6px 20px rgba(0, 180, 255, 0.4);
+}
+</style>
 {% endblock %}
