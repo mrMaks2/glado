@@ -14,7 +14,7 @@
     border-top-right-radius: 0;
     border-bottom-left-radius: 15px;
     border-bottom-right-radius: 15px;
-    background-color: #e3f2fd !important;
+    background-color: #e0f7fa !important; /* Бирюзовый фон */
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
     padding: 0.5rem 1rem;
 }
@@ -39,10 +39,10 @@
 }
 
 nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
-    background-color: rgb(207, 230, 255) !important;
+    background-color: rgb(178, 235, 242) !important; /* Бирюзовый акцент */
     color: rgb(0, 0, 0) !important;
     font-weight: bold;
-    box-shadow: 0 2px 8px rgb(207, 230, 255);
+    box-shadow: 0 2px 8px rgb(178, 235, 242);
 }
 
 /* Стили для всей таблицы */
@@ -55,7 +55,6 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
     line-height: 1.1;
     width: 100% !important;
     margin: 0 auto;
-    /* table-layout: fixed; Добавлено для фиксированной ширины */
 }
 
 /* Выравнивание содержимого таблицы по центру */
@@ -65,15 +64,6 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
     vertical-align: middle !important;
     padding: 8px 4px;
 }
-
-/* Стили для заголовка таблицы */
-/* .my-custom-header th {
-    background-color: #e3f2fd;
-    border: none;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-    position: relative;
-    z-index: 1;
-} */
 
 .my-custom-header th:first-child {
     border-top-left-radius: 15px;
@@ -165,7 +155,7 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
 .my-custom-header th {
     top: 0;
     z-index: 1001;
-    background-color: #e3f2fd;
+    background-color: #e0f7fa; /* Бирюзовый фон */
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
     white-space: nowrap;
     overflow: hidden;
@@ -184,7 +174,7 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
 .table-responsive {
     width: 100%;
     margin: 0 auto;
-    overflow-x: auto !important; /* Принудительно включаем прокрутку */
+    overflow-x: auto !important;
     -webkit-overflow-scrolling: touch;
 }
 
@@ -203,25 +193,25 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
 }
 
 .table-info td {
-    background-color: #ddfaff;
+    background-color: #b2ebf2; /* Бирюзовый акцент */
 }
 
-/* Добавьте в ваш CSS файл */
+/* Стили для выпадающего меню */
 .dropdown-menu {
-    background-color: #e3f2fd !important;
+    background-color: #e0f7fa !important; /* Бирюзовый фон */
     border: none !important;
-    border-radius: 15px !important; /* Добавляем скругленные углы */
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15) !important; /* Тень как у навбара */
+    border-radius: 15px !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15) !important;
     padding: 0.5rem 0;
     margin-top: 0.5rem;
     overflow: hidden;
 }
 
 .dropdown-menu .dropdown-item.active {
-    background-color: rgb(207, 230, 255) !important;
+    background-color: rgb(178, 235, 242) !important; /* Бирюзовый акцент */
     color: rgb(0, 0, 0) !important;
     font-weight: bold;
-    box-shadow: 0 2px 8px rgb(207, 230, 255);
+    box-shadow: 0 2px 8px rgb(178, 235, 242);
 }
 
 .dropdown-menu .dropdown-item:hover {
@@ -237,7 +227,7 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
 .dataTables_wrapper {
     width: 100% !important;
     margin: 0 auto;
-    display: block; /* Измените с flex на block */
+    display: block;
 }
 
 table.dataTable thead th {
@@ -263,16 +253,16 @@ table.dataTable tbody td {
 
 /* Стили для кнопок DataTables */
 .dt-buttons .btn {
-    background-color: #83bfff !important;
-    border-color: #83bfff !important;
+    background-color: #4db6ac !important; /* Бирюзовый цвет кнопок */
+    border-color: #4db6ac !important;
     color: white !important;
     margin-right: 5px;
     margin-bottom: 5px;
 }
 
 .dt-buttons .btn:hover {
-    background-color: #5a87b6 !important;
-    border-color: #5a87b6 !important;
+    background-color: #26a69a !important; /* Темнее бирюзовый */
+    border-color: #26a69a !important;
     color: white !important;
 }
 
@@ -298,9 +288,9 @@ table.dataTable tbody td {
 
 /* Стили для активной кнопки */
 .dt-buttons .btn.active {
-    background-color: #0056b3 !important;
-    border-color: #004085 !important;
-    box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25) !important;
+    background-color: #00796b !important; /* Темный бирюзовый */
+    border-color: #004d40 !important;
+    box-shadow: 0 0 0 0.2rem rgba(0, 121, 107, 0.25) !important;
 }
 
 .dt-button-collection .dt-button:hover {
@@ -311,12 +301,11 @@ table.dataTable tbody td {
 .dataTables_scrollHeadInner,
 .dataTables_scrollBody table {
     width: 100% !important;
-    min-width: 1200px !important; /* Соответствует min-width таблицы */
+    min-width: 1200px !important;
 }
 
 /* Фиксируем ширину колонок */
 table.dataTable {
-    /* width: 100% !important; */
     margin: 0 auto !important;
 }
 
@@ -351,11 +340,11 @@ table.dataTable {
 
 /* Стили для футера */
 .footer {
-    background: rgba(255, 255, 255, 0.4);
+    background: rgba(224, 247, 250, 0.4); /* Бирюзовый с прозрачностью */
     backdrop-filter: blur(10px);
     border-top: 1px solid rgba(255, 255, 255, 0.4);
     padding: 20px 0;
-    margin-top: auto; /* Важно: футер прижимается к низу */
+    margin-top: auto;
     flex-shrink: 0;
     width: 100%;
 }
@@ -383,7 +372,7 @@ table.dataTable {
 }
 
 .footer-links a:hover {
-    color: #007bff;
+    color: #00796b; /* Темный бирюзовый */
     transform: translateY(-2px);
 }
 
@@ -400,7 +389,7 @@ html, body {
 }
 
 body {
-    background: linear-gradient(135deg, #f4f6ff 0%, #c0d6ff 100%) fixed;
+    background: linear-gradient(135deg, #f4f6ff 0%, #b2dfdb 100%) fixed; /* Бирюзовый градиент */
     min-height: 100vh;
     display: flex;
     flex-direction: column;
@@ -420,7 +409,7 @@ body {
 
 /* Стили для главной страницы */
 .vh-100 {
-    min-height: calc(100vh - 200px); /* Учитываем высоту навбара и футера */
+    min-height: calc(100vh - 200px);
 }
 
 /* Стили для футера таблицы */
@@ -429,21 +418,21 @@ tfoot {
 }
 
 tfoot .total-row {
-    background-color: #e3f2fd !important;
+    background-color: #e0f7fa !important; /* Бирюзовый фон */
     font-weight: bold;
-    border-top: 2px solid #e3f2fd;
+    border-top: 2px solid #e0f7fa;
     position: sticky;
     bottom: 0;
     z-index: 10;
 }
 
 tfoot .total-row:hover {
-    background-color: #bbdefb !important;
+    background-color: #b2ebf2 !important; /* Бирюзовый акцент */
 }
 
 /* Обеспечиваем правильное отображение футера при прокрутке */
 .dataTables_scrollFoot {
-    border-top: 2px solid #e3f2fd !important;
+    border-top: 2px solid #e0f7fa !important;
 }
 
 .dataTables_scrollFoot .dataTables_scrollFootInner {
@@ -453,12 +442,12 @@ tfoot .total-row:hover {
 .dataTables_scrollFoot .dataTables_scrollFootInner table {
     width: 100% !important;
     margin-bottom: 0 !important;
-    border-top: 2px solid #e3f2fd !important;
+    border-top: 2px solid #e0f7fa !important;
 }
 
 /* Стили для видео контейнера */
 .video-container {
-    height: 70vh; /* 70% высоты экрана */
+    height: 70vh;
     min-height: 500px;
     max-height: 800px;
     margin-bottom: 2rem;
@@ -473,7 +462,7 @@ tfoot .total-row:hover {
 /* Адаптивность для мобильных устройств */
 @media (max-width: 768px) {
     .video-container {
-        height: 50vh; /* На мобильных - 50% высоты экрана */
+        height: 50vh;
         min-height: 300px;
         max-height: 400px;
     }
