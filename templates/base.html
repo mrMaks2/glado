@@ -32,6 +32,620 @@
     <link rel="stylesheet" href=" {% static 'css/main.css' %} ">
   
     <title>{% block title %}GlaDO System{% endblock %}</title>
+    
+    <style>
+      :root {
+        --bg-dark: #111111;
+        --bg-card: #2D2D2D;
+        --bg-card-light: #3A3A3A;
+        --accent-blue: #00B4FF;
+        --accent-orange: #FF7B00;
+        --text-primary: #FFFFFF;
+        --text-secondary: #B0B0B0;
+        --border-color: #444444;
+      }
+      
+      body {
+        background-color: var(--bg-dark) !important;
+        color: var(--text-primary);
+        font-family: 'Inter', 'Roboto', sans-serif;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+      
+      .navbar {
+        background: linear-gradient(135deg, var(--bg-card) 0%, #1A1A1A 100%) !important;
+        border-bottom: 2px solid var(--accent-blue);
+        box-shadow: 0 4px 20px rgba(0, 180, 255, 0.2);
+        border-radius: 0 0 15px 15px;
+      }
+      
+      .navbar-brand-img {
+        height: 40px;
+        filter: brightness(0) invert(1);
+        transition: all 0.3s ease;
+      }
+      
+      .navbar-brand-img:hover {
+        transform: scale(1.05);
+        filter: brightness(0) invert(1) drop-shadow(0 0 8px var(--accent-blue));
+      }
+      
+      .nav-link {
+        color: var(--text-primary) !important;
+        transition: all 0.3s ease;
+        border-radius: 8px;
+        margin: 0 2px;
+      }
+      
+      .nav-link:hover {
+        color: var(--accent-blue) !important;
+        background: rgba(0, 180, 255, 0.1);
+        transform: translateY(-2px);
+      }
+      
+      .nav-item.active .nav-link {
+        color: var(--accent-blue) !important;
+        background: rgba(0, 180, 255, 0.2);
+        box-shadow: 0 2px 8px rgba(0, 180, 255, 0.3);
+      }
+      
+      .dropdown-menu {
+        background: var(--bg-card) !important;
+        border: 1px solid var(--accent-blue);
+        box-shadow: 0 8px 25px rgba(0, 180, 255, 0.2);
+        border-radius: 8px;
+      }
+      
+      .dropdown-item {
+        color: var(--text-primary) !important;
+        transition: all 0.3s ease;
+      }
+      
+      .dropdown-item:hover {
+        background: var(--accent-blue) !important;
+        color: white !important;
+        transform: translateX(5px);
+      }
+      
+      .dropdown-item.active {
+        background: var(--accent-blue) !important;
+        color: white !important;
+      }
+      
+      .card {
+        background: var(--bg-card);
+        border: 1px solid var(--border-color);
+        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
+        border-radius: 10px;
+      }
+      
+      .card-header {
+        background: linear-gradient(135deg, var(--bg-card-light), var(--bg-card)) !important;
+        border-bottom: 1px solid var(--border-color);
+        color: var(--accent-blue);
+        font-weight: 600;
+      }
+      
+      .btn-primary {
+        background: linear-gradient(45deg, var(--accent-blue), #0099CC);
+        border: none;
+        color: white;
+        transition: all 0.3s ease;
+        box-shadow: 0 2px 10px rgba(0, 180, 255, 0.3);
+      }
+      
+      .btn-primary:hover {
+        background: linear-gradient(45deg, #0099CC, var(--accent-blue));
+        transform: translateY(-2px);
+        box-shadow: 0 4px 15px rgba(0, 180, 255, 0.4);
+        color: white;
+      }
+      
+      .btn-outline-info {
+        border: 2px solid var(--accent-blue);
+        color: var(--accent-blue);
+        background: transparent;
+        transition: all 0.3s ease;
+      }
+      
+      .btn-outline-info:hover {
+        background: var(--accent-blue);
+        border-color: var(--accent-blue);
+        color: white;
+        transform: translateY(-2px);
+      }
+      
+      .form-control {
+        background: var(--bg-card-light);
+        border: 1px solid var(--border-color);
+        color: var(--text-primary);
+        transition: all 0.3s ease;
+      }
+      
+      .form-control:focus {
+        background: var(--bg-card-light);
+        border-color: var(--accent-blue);
+        color: var(--text-primary);
+        box-shadow: 0 0 0 0.2rem rgba(0, 180, 255, 0.25);
+      }
+      
+      .form-control::placeholder {
+        color: var(--text-secondary);
+      }
+      
+      .alert {
+        border: none;
+        border-radius: 8px;
+        border-left: 4px solid;
+      }
+      
+      .alert-success {
+        background: rgba(40, 167, 69, 0.1);
+        border-left-color: #28a745;
+        color: #ffffff;
+      }
+      
+      .alert-danger {
+        background: rgba(220, 53, 69, 0.1);
+        border-left-color: #dc3545;
+        color: #ffffff;
+      }
+      
+      .alert-warning {
+        background: rgba(255, 193, 7, 0.1);
+        border-left-color: #ffc107;
+        color: #ffffff;
+      }
+      
+      .alert-info {
+        background: rgba(0, 180, 255, 0.1);
+        border-left-color: var(--accent-blue);
+        color: #ffffff;
+      }
+      
+      .footer {
+        background: var(--bg-card);
+        border-top: 1px solid var(--border-color);
+        color: var(--text-secondary);
+        margin-top: auto;
+      }
+      
+      .footer-links a {
+        color: var(--text-secondary);
+        text-decoration: none;
+        transition: all 0.3s ease;
+      }
+      
+      .footer-links a:hover {
+        color: var(--accent-blue);
+        transform: translateY(-2px);
+      }
+      
+      .main-content {
+        flex: 1;
+        padding: 20px 0;
+      }
+      
+      /* Стили для таблиц по умолчанию */
+      .table {
+        background-color: var(--bg-card) !important;
+        color: var(--text-primary) !important;
+      }
+      
+      .table th {
+        background-color: var(--bg-card-light) !important;
+        color: var(--accent-blue) !important;
+        border-color: var(--border-color) !important;
+      }
+      
+      .table td {
+        border-color: var(--border-color) !important;
+        color: var(--text-primary) !important;
+      }
+
+      /* Стили для селектов */
+      .select2-container--default .select2-selection--single,
+      .select2-container--default .select2-selection--multiple {
+        background: var(--bg-card-light);
+        border: 1px solid var(--border-color);
+        color: var(--text-primary);
+      }
+      
+      .select2-container--default .select2-selection--single .select2-selection__rendered {
+        color: var(--text-primary);
+      }
+      
+      .select2-dropdown {
+        background: var(--bg-card);
+        border: 1px solid var(--accent-blue);
+      }
+      
+      .select2-container--default .select2-results__option--highlighted[aria-selected] {
+        background: var(--accent-blue);
+      }
+      
+      /* Стили для datetimepicker */
+      .bootstrap-datetimepicker-widget {
+        background: var(--bg-card);
+        border: 1px solid var(--accent-blue);
+        color: var(--text-primary);
+      }
+      
+      .bootstrap-datetimepicker-widget table td.day:hover {
+        background: var(--accent-blue);
+      }
+
+      /* Стили для переключателя темы */
+      .theme-toggle-container {
+          display: flex;
+          align-items: center;
+          margin: 0 10px;
+      }
+
+      .theme-toggle-checkbox {
+          display: none;
+      }
+
+      .theme-toggle-label {
+          position: relative;
+          display: flex;
+          align-items: center;
+          width: 60px;
+          height: 30px;
+          background: var(--bg-card-light);
+          border-radius: 50px;
+          padding: 5px;
+          cursor: pointer;
+          transition: all 0.3s ease;
+          border: 2px solid var(--border-color);
+      }
+
+      .theme-toggle-label i {
+          position: absolute;
+          font-size: 14px;
+          transition: all 0.3s ease;
+          z-index: 1;
+      }
+
+      .theme-toggle-label .fa-moon {
+          left: 8px;
+          color: #FFD700;
+      }
+
+      .theme-toggle-label .fa-sun {
+          right: 8px;
+          color: #FFA500;
+      }
+
+      .theme-toggle-ball {
+          position: absolute;
+          left: 5px;
+          width: 20px;
+          height: 20px;
+          background: var(--accent-blue);
+          border-radius: 50%;
+          transition: all 0.3s ease;
+          z-index: 2;
+      }
+
+      .theme-toggle-checkbox:checked + .theme-toggle-label .theme-toggle-ball {
+          transform: translateX(30px);
+          background: #FFA500;
+      }
+
+      .theme-toggle-checkbox:checked + .theme-toggle-label {
+          background: rgba(255, 165, 0, 0.2);
+      }
+
+      /* СВЕТЛАЯ ТЕМА - ПЕРЕОПРЕДЕЛЕНИЕ ВСЕХ СТИЛЕЙ С МАКСИМАЛЬНЫМ ПРИОРИТЕТОМ */
+      body.light-theme {
+        --bg-dark: #f8f9fa !important;
+        --bg-card: #ffffff !important;
+        --bg-card-light: #f8f9fa !important;
+        --accent-blue: #007bff !important;
+        --accent-orange: #fd7e14 !important;
+        --text-primary: #212529 !important;
+        --text-secondary: #6c757d !important;
+        --border-color: #dee2e6 !important;
+      }
+
+      /* ФОН И ТЕКСТ */
+      body.light-theme,
+      body.light-theme .container,
+      body.light-theme .main-content {
+        background-color: var(--bg-dark) !important;
+        color: var(--text-primary) !important;
+      }
+
+      /* НАВИГАЦИОННАЯ ПАНЕЛЬ - МАКСИМАЛЬНЫЙ ПРИОРИТЕТ */
+      body.light-theme .navbar,
+      body.light-theme nav.navbar {
+        background: linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%) !important;
+        border-bottom: 2px solid var(--accent-blue) !important;
+      }
+
+      body.light-theme .navbar .nav-link,
+      body.light-theme nav.navbar .navbar-nav .nav-link,
+      body.light-theme .navbar .navbar-nav .nav-link#brand {
+        color: var(--text-primary) !important;
+      }
+
+      body.light-theme .navbar .nav-link:hover,
+      body.light-theme nav.navbar .navbar-nav .nav-link:hover,
+      body.light-theme .navbar .navbar-nav .nav-link#brand:hover {
+        color: var(--accent-blue) !important;
+        background: rgba(0, 123, 255, 0.1) !important;
+      }
+
+      body.light-theme .navbar .nav-item.active .nav-link,
+      body.light-theme nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
+        color: var(--accent-blue) !important;
+        background: rgba(0, 123, 255, 0.15) !important;
+      }
+
+      body.light-theme .navbar-brand-img {
+        filter: none !important;
+      }
+
+      body.light-theme .navbar-brand-img:hover {
+        filter: drop-shadow(0 0 8px var(--accent-blue)) !important;
+      }
+
+      /* ВЫПАДАЮЩИЕ МЕНЮ - МАКСИМАЛЬНЫЙ ПРИОРИТЕТ */
+      body.light-theme .dropdown-menu,
+      body.light-theme .navbar .dropdown-menu,
+      body.light-theme nav .dropdown-menu {
+        background: var(--bg-card) !important;
+        border: 1px solid var(--accent-blue) !important;
+        color: var(--text-primary) !important;
+      }
+
+      body.light-theme .dropdown-item,
+      body.light-theme .navbar .dropdown-menu .dropdown-item,
+      body.light-theme nav .dropdown-menu .dropdown-item,
+      body.light-theme .dropdown-menu a.dropdown-item,
+      body.light-theme .navbar .dropdown-menu a.dropdown-item {
+        color: var(--text-primary) !important;
+        background: transparent !important;
+      }
+
+      body.light-theme .dropdown-item:hover,
+      body.light-theme .dropdown-item:focus,
+      body.light-theme .navbar .dropdown-menu .dropdown-item:hover,
+      body.light-theme .navbar .dropdown-menu .dropdown-item:focus,
+      body.light-theme nav .dropdown-menu .dropdown-item:hover,
+      body.light-theme nav .dropdown-menu .dropdown-item:focus {
+        background: var(--accent-blue) !important;
+        color: white !important;
+      }
+
+      body.light-theme .dropdown-item.active,
+      body.light-theme .navbar .dropdown-menu .dropdown-item.active,
+      body.light-theme nav .dropdown-menu .dropdown-item.active {
+        background: var(--accent-blue) !important;
+        color: white !important;
+      }
+
+      /* ТАБЛИЦЫ - МАКСИМАЛЬНЫЙ ПРИОРИТЕТ */
+      body.light-theme .table,
+      body.light-theme table.dataTable {
+        background-color: var(--bg-card) !important;
+        color: var(--text-primary) !important;
+        border: 1px solid var(--border-color) !important;
+      }
+
+      body.light-theme .table th,
+      body.light-theme .table thead th,
+      body.light-theme table.dataTable thead th,
+      body.light-theme table.dataTable thead td {
+        background: linear-gradient(135deg, var(--bg-card-light), var(--bg-card)) !important;
+        color: var(--accent-blue) !important;
+        border-color: var(--border-color) !important;
+      }
+
+      body.light-theme .table td,
+      body.light-theme table.dataTable tbody th,
+      body.light-theme table.dataTable tbody td {
+        background-color: var(--bg-card) !important;
+        color: var(--text-primary) !important;
+        border-color: var(--border-color) !important;
+      }
+
+      body.light-theme .table tbody tr {
+        background-color: var(--bg-card) !important;
+      }
+
+      body.light-theme .table tbody tr:hover,
+      body.light-theme table.dataTable.hover tbody tr:hover,
+      body.light-theme table.dataTable.display tbody tr:hover {
+        background-color: rgba(0, 123, 255, 0.1) !important;
+      }
+
+      /* КАРТОЧКИ */
+      body.light-theme .card,
+      body.light-theme .rounded-card {
+        background: var(--bg-card) !important;
+        border: 1px solid var(--border-color) !important;
+      }
+
+      body.light-theme .card-header,
+      body.light-theme .rounded-card .card-header {
+        background: linear-gradient(135deg, var(--bg-card-light), var(--bg-card)) !important;
+        color: var(--accent-blue) !important;
+        border-bottom: 1px solid var(--border-color) !important;
+      }
+
+      /* ФОРМЫ */
+      body.light-theme .form-control {
+        background: var(--bg-card) !important;
+        border: 1px solid var(--border-color) !important;
+        color: var(--text-primary) !important;
+      }
+
+      body.light-theme .form-control:focus {
+        background: var(--bg-card) !important;
+        border-color: var(--accent-blue) !important;
+        color: var(--text-primary) !important;
+        box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25) !important;
+      }
+
+      /* DATATABLES КОНТРОЛЫ */
+      body.light-theme .dataTables_wrapper {
+        color: var(--text-primary) !important;
+      }
+
+      body.light-theme .dataTables_wrapper .dataTables_length,
+      body.light-theme .dataTables_wrapper .dataTables_filter,
+      body.light-theme .dataTables_wrapper .dataTables_info,
+      body.light-theme .dataTables_wrapper .dataTables_processing,
+      body.light-theme .dataTables_wrapper .dataTables_paginate {
+        color: var(--text-primary) !important;
+      }
+
+      body.light-theme .dataTables_wrapper .dataTables_filter input,
+      body.light-theme .dataTables_wrapper .dataTables_length select {
+        background: var(--bg-card) !important;
+        border: 1px solid var(--border-color) !important;
+        color: var(--text-primary) !important;
+      }
+
+      /* ФУТЕР */
+      body.light-theme .footer {
+        background: var(--bg-card) !important;
+        border-top: 1px solid var(--border-color) !important;
+        color: var(--text-secondary) !important;
+      }
+
+      body.light-theme .footer-links a {
+        color: var(--text-secondary) !important;
+      }
+
+      body.light-theme .footer-links a:hover {
+        color: var(--accent-blue) !important;
+      }
+
+      /* УВЕДОМЛЕНИЯ */
+      body.light-theme .alert {
+        color: var(--text-primary) !important;
+      }
+
+      body.light-theme .alert-info {
+        background: rgba(0, 123, 255, 0.1) !important;
+        border-left-color: var(--accent-blue) !important;
+      }
+
+      body.light-theme .alert-success {
+        background: rgba(40, 167, 69, 0.1) !important;
+        border-left-color: #28a745 !important;
+      }
+
+      body.light-theme .alert-warning {
+        background: rgba(255, 193, 7, 0.1) !important;
+        border-left-color: #ffc107 !important;
+      }
+
+      body.light-theme .alert-danger {
+        background: rgba(220, 53, 69, 0.1) !important;
+        border-left-color: #dc3545 !important;
+      }
+
+      /* КНОПКИ */
+      body.light-theme .btn-outline-info {
+        border: 2px solid var(--accent-blue) !important;
+        color: var(--accent-blue) !important;
+      }
+
+      body.light-theme .btn-outline-info:hover {
+        background: var(--accent-blue) !important;
+        color: white !important;
+      }
+
+      /* МОДАЛЬНЫЕ ОКНА */
+      body.light-theme .modal-content {
+        background: var(--bg-card) !important;
+        color: var(--text-primary) !important;
+      }
+
+      body.light-theme .modal-header {
+        background: linear-gradient(135deg, var(--bg-card-light), var(--bg-card)) !important;
+        color: var(--accent-blue) !important;
+        border-bottom: 1px solid var(--border-color) !important;
+      }
+
+      body.light-theme .modal-footer {
+        border-top: 1px solid var(--border-color) !important;
+      }
+
+      body.light-theme .close {
+        color: var(--text-primary) !important;
+      }
+
+      /* SELECT2 */
+      body.light-theme .select2-container--default .select2-selection--single,
+      body.light-theme .select2-container--default .select2-selection--multiple {
+        background: var(--bg-card) !important;
+        border: 1px solid var(--border-color) !important;
+        color: var(--text-primary) !important;
+      }
+
+      body.light-theme .select2-container--default .select2-selection--single .select2-selection__rendered {
+        color: var(--text-primary) !important;
+      }
+
+      body.light-theme .select2-dropdown {
+        background: var(--bg-card) !important;
+        border: 1px solid var(--accent-blue) !important;
+      }
+
+      body.light-theme .select2-container--default .select2-results__option {
+        color: var(--text-primary) !important;
+        background: var(--bg-card) !important;
+      }
+
+      body.light-theme .select2-container--default .select2-results__option--highlighted[aria-selected] {
+        background: var(--accent-blue) !important;
+        color: white !important;
+      }
+
+      /* DATETIMEPICKER */
+      body.light-theme .bootstrap-datetimepicker-widget {
+        background: var(--bg-card) !important;
+        border: 1px solid var(--accent-blue) !important;
+        color: var(--text-primary) !important;
+      }
+
+      body.light-theme .bootstrap-datetimepicker-widget table th,
+      body.light-theme .bootstrap-datetimepicker-widget table td {
+        color: var(--text-primary) !important;
+      }
+
+      body.light-theme .bootstrap-datetimepicker-widget table td.day:hover {
+        background: var(--accent-blue) !important;
+        color: white !important;
+      }
+
+      body.light-theme .bootstrap-datetimepicker-widget table td.active {
+        background: var(--accent-blue) !important;
+        color: white !important;
+      }
+
+      /* ПЕРЕКЛЮЧАТЕЛЬ ТЕМЫ */
+      body.light-theme .theme-toggle-label {
+        background: var(--bg-card-light) !important;
+        border: 2px solid var(--border-color) !important;
+      }
+
+      /* ПРИНУДИТЕЛЬНОЕ ПЕРЕОПРЕДЕЛЕНИЕ ЦВЕТОВ ТЕКСТА */
+      body.light-theme *:not(.btn):not(.dropdown-item):not(.nav-item.active .nav-link):not(.fa):not(.theme-toggle-label *) {
+        color: var(--text-primary) !important;
+      }
+
+      body.light-theme .text-muted {
+        color: var(--text-secondary) !important;
+      }
+    </style>
   </head>
   <body>
     <nav class="navbar navbar-expand-lg navbar-light container">
@@ -81,15 +695,26 @@
               <a class="nav-link" href="{% url 'accounts:register' %}" id="brand">Регистрация</a>
             </li>
           {% endif %}
+            <li class="nav-item mx-1">
+                <div class="nav-link theme-toggle-container" style="cursor: pointer; border: none !important;">
+                    <input type="checkbox" id="theme-toggle" class="theme-toggle-checkbox" {% if request.session.theme == 'light' %}checked{% endif %}>
+                    <label for="theme-toggle" class="theme-toggle-label">
+                        <i class="fa fa-moon"></i>
+                        <i class="fa fa-sun"></i>
+                        <span class="theme-toggle-ball"></span>
+                    </label>
+                </div>
+            </li>
         </ul>
       </div>
     </nav>
+
     <div class="container">
       <div class="row">
         <div class="col-md-8 mx-auto my-2">
           {% if messages %}
             {% for message in messages %}
-              {% if message.level == DEFAULT_MESSAGE_LEVELS.ERROR %}Important:
+              {% if message.level == DEFAULT_MESSAGE_LEVELS.ERROR %}
                 <div class="alert alert-danger alert-dismissible fade show" role="alert">
                   {{ message }}
                     <button type="button" class="close" data-dismiss="alert" aria-label="Close">
@@ -314,14 +939,60 @@
     }
 
     document.addEventListener('DOMContentLoaded', function() {
-        const agreementCheckbox = document.getElementById('{{ form.user_agreement.id_for_label }}');
-        const registerButton = document.getElementById('register-btn');
+        const themeToggle = document.getElementById('theme-toggle');
+        const currentTheme = localStorage.getItem('theme') || 'dark';
         
-        if (agreementCheckbox && registerButton) {
-            agreementCheckbox.addEventListener('change', function() {
-                registerButton.disabled = !this.checked;
-            });
-            registerButton.disabled = !agreementCheckbox.checked;
+        // Применяем сохраненную тему
+        if (currentTheme === 'light') {
+            document.body.classList.add('light-theme');
+            themeToggle.checked = true;
+        }
+        
+        // Обработчик переключения темы
+        themeToggle.addEventListener('change', function() {
+            if (this.checked) {
+                document.body.classList.add('light-theme');
+                localStorage.setItem('theme', 'light');
+                
+                // Отправляем запрос на сервер для сохранения темы в сессии
+                fetch('/theme/toggle/', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': getCookie('csrftoken')
+                    },
+                    body: JSON.stringify({theme: 'light'})
+                });
+            } else {
+                document.body.classList.remove('light-theme');
+                localStorage.setItem('theme', 'dark');
+                
+                // Отправляем запрос на сервер для сохранения темы в сессии
+                fetch('/theme/toggle/', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': getCookie('csrftoken')
+                    },
+                    body: JSON.stringify({theme: 'dark'})
+                });
+            }
+        });
+        
+        // Функция для получения CSRF токена
+        function getCookie(name) {
+            let cookieValue = null;
+            if (document.cookie && document.cookie !== '') {
+                const cookies = document.cookie.split(';');
+                for (let i = 0; i < cookies.length; i++) {
+                    const cookie = cookies[i].trim();
+                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                        break;
+                    }
+                }
+            }
+            return cookieValue;
         }
     });
     </script>

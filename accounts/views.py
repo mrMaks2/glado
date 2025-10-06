@@ -1,6 +1,10 @@
 from django.contrib.auth import authenticate, login, logout
 from django.shortcuts import render, redirect
 from accounts.forms import UserLoginForm, UserRegistrationForm
+import json
+from django.http import JsonResponse
+from django.views.decorators.http import require_POST
+from django.views.decorators.csrf import csrf_exempt
 import logging
 
 logging.basicConfig(level=logging.INFO)
@@ -32,3 +36,14 @@ def registration_view(request):
     else:
         form = UserRegistrationForm()
         return render(request, 'accounts/register.html', {'form': form})
+    
+@require_POST
+@csrf_exempt
+def toggle_theme(request):
+    try:
+        data = json.loads(request.body)
+        theme = data.get('theme', 'dark')
+        request.session['theme'] = theme
+        return JsonResponse({'status': 'success', 'theme': theme})
+    except Exception as e:
+        return JsonResponse({'status': 'error', 'message': str(e)})

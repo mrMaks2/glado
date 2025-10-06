@@ -4,20 +4,62 @@
 
 <div class="row d-flex justify-content-center align-items-center m-0" style="min-height: 80vh;">
     <div class="col-auto text-center">
-        <h1>Удаление токена</h1>
-        <p>Вы уверены, что хотите удалить токен "{{ token.token_name }}"?</p>
-        <div class="alert alert-info">
-            <strong>Внимание:</strong> Токен будет храниться в системе в течение недели. 
-            Если вы добавите токен с таким же значением в течение этого времени, 
-            данные будут восстановлены и обновлены.
+        <div class="card rounded-card shadow" style="max-width: 500px;">
+            <div class="card-header glados-header">
+                <h3 class="mb-0"><i class="fa fa-trash mr-2"></i>Удаление токена</h3>
+            </div>
+            <div class="card-body">
+                <div class="warning-icon mb-4">
+                    <i class="fa fa-exclamation-triangle fa-3x text-warning"></i>
+                </div>
+                <h4 class="text-primary">Подтверждение удаления</h4>
+                <p class="text-muted">Вы уверены, что хотите удалить токен <strong class="text-info">"{{ token.token_name }}"</strong>?</p>
+                <div class="alert alert-info">
+                    <strong><i class="fa fa-info-circle mr-2"></i>Внимание:</strong> Токен будет храниться в системе в течение недели. 
+                    Если вы добавите токен с таким же значением в течение этого времени, 
+                    данные будут восстановлены и обновлены.
+                </div>
+                
+                <form method="post" class="mt-4">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-danger mr-3">
+                        <i class="fa fa-trash mr-2"></i>Да, удалить
+                    </button>
+                    <a href="{% url 'api_tokens:api_token_register' %}" class="btn btn-outline-secondary">
+                        <i class="fa fa-times mr-2"></i>Отмена
+                    </a>
+                </form>
+            </div>
         </div>
-        
-        <form method="post">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-danger">Да, удалить</button>
-            <a href="{% url 'api_tokens:api_token_register' %}" class="btn btn-secondary">Отмена</a>
-        </form>
     </div>
 </div>
+
+<style>
+.glados-header {
+    background: linear-gradient(135deg, #00B4FF, #0099CC) !important;
+    color: white !important;
+}
+
+.warning-icon {
+    color: #FF7B00;
+}
+
+.card {
+    background: #2D2D2D;
+    border: 1px solid #444;
+}
+
+.btn-danger {
+    background: linear-gradient(45deg, #dc3545, #e83e8c);
+    border: none;
+    transition: all 0.3s ease;
+}
+
+.btn-danger:hover {
+    background: linear-gradient(45deg, #e83e8c, #dc3545);
+    transform: translateY(-2px);
+    box-shadow: 0 4px 15px rgba(220, 53, 69, 0.4);
+}
+</style>
 
 {% endblock %}
