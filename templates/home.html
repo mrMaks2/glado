@@ -1,30 +1,626 @@
 {% extends 'base.html' %}
 {% block title %}GlaDO System. DATA is not a lie!{% endblock %}
 {% block content %}
-    <div class="row m-0">
-        <div class="col-12 text-center">
-            {% if user.is_authenticated %}
-                <h1 class="my-4">Приветствую тебя, {{ username }}!</h1>
-            {% else %}
-                <h1 class="my-4">Приветствую тебя, мой дорогой друг!</h1>
-                <p class="mb-5">Для дальнейшего использования возможности данного сервиса, пожалуйста, 
-                    <a href="{% url 'accounts:login' %}">войди</a> в систему под своими данными,
-                    либо <a href="{% url 'accounts:register' %}">зарегистрируйся</a>.
-                </p>
-            {% endif %}
+<!-- Hero Section -->
+<section class="hero-section text-center position-relative overflow-hidden">
+    <div class="container">
+        <div class="row justify-content-center">
+            <div class="col-12 col-lg-10">
+                <!-- Анимированный заголовок -->
+                <div class="hero-content">
+                    <div class="logo-animation mb-4">
+                        <div class="logo-icon">
+                            <i class="fa fa-chart-line"></i>
+                        </div>
+                    </div>
+                    
+                    <h1 class="display-3 display-md-2 fw-bold mb-3 text-gradient">
+                        <span class="typewriter">GlaDO System</span>
+                    </h1>
+                    
+                    <p class="lead mb-4 hero-subtitle">
+                        Мощная аналитическая платформа для вашего бизнеса на Wildberries
+                    </p>
+                    
+                    <!-- Анимированные статистики -->
+                    <div class="hero-stats mb-5">
+                        <div class="row justify-content-center">
+                            <div class="col-auto">
+                                <div class="stat-item">
+                                    <div class="stat-number" data-count="967">0</div>
+                                    <div class="stat-label">активных пользователей</div>
+                                </div>
+                            </div>
+                            <div class="col-auto">
+                                <div class="stat-item">
+                                    <div class="stat-number" data-count="99">0</div>
+                                    <div class="stat-label">% точность данных</div>
+                                </div>
+                            </div>
+                            {% comment %} <div class="col-auto">
+                                <div class="stat-item">
+                                    <div class="stat-number" data-count="24">0</div>
+                                    <div class="stat-label">часа в сутки</div>
+                                </div>
+                            </div> {% endcomment %}
+                        </div>
+                    </div>
+
+                    {% if user.is_authenticated %}
+                        <!-- Приветствие для авторизованных пользователей -->
+                        <div class="welcome-user animate-slide-up">
+                            <div class="user-avatar">
+                                <i class="fa fa-user-check"></i>
+                            </div>
+                            <h2 class="h3 mb-3">Добро пожаловать, <span class="username-highlight">{{ username }}</span>!</h2>
+                            <p class="mb-4">Рады видеть вас снова! Ваши данные уже ждут анализа.</p>
+                            
+                            <div class="hero-buttons">
+                                <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary btn-lg mx-2 mb-2">
+                                    <i class="fa fa-rocket mr-2"></i>Перейти к аналитике
+                                </a>
+                                <a href="{% url 'api_tokens:api_token_register' %}" class="btn btn-outline-info btn-lg mx-2 mb-2">
+                                    <i class="fa fa-plus mr-2"></i>Добавить токен
+                                </a>
+                            </div>
+                        </div>
+                    {% else %}
+                        <!-- Приветствие для новых пользователей -->
+                        <div class="welcome-guest animate-slide-up">
+                            <div class="welcome-icon">
+                                <i class="fa fa-hand-wave"></i>
+                            </div>
+                            <h2 class="h3 mb-3">Приветствуем тебя, дорогой друг!</h2>
+                            <p class="mb-4 hero-description">
+                                Открой мир точной аналитики для твоего бизнеса на Wildberries. 
+                                <span class="highlight">DATA is not a lie!</span>
+                            </p>
+                            
+                            <div class="hero-buttons">
+                                <a href="{% url 'accounts:register' %}" class="btn btn-primary btn-lg btn-glow mx-2 mb-2">
+                                    <i class="fa fa-play mr-2"></i>Начать бесплатно
+                                </a>
+                                <a href="{% url 'accounts:login' %}" class="btn btn-outline-light btn-lg mx-2 mb-2">
+                                    <i class="fa fa-sign-in-alt mr-2"></i>Войти в аккаунт
+                                </a>
+                            </div>
+                            
+                            <div class="trust-badges mt-4">
+                                <div class="badge-item">
+                                    <i class="fa fa-shield-alt mr-1"></i>Безопасно
+                                </div>
+                                <div class="badge-item">
+                                    <i class="fa fa-bolt mr-1"></i>Мгновенно
+                                </div>
+                                <div class="badge-item">
+                                    <i class="fa fa-chart-line mr-1"></i>Эффективно
+                                </div>
+                            </div>
+                        </div>
+                    {% endif %}
+                </div>
+            </div>
         </div>
     </div>
     
+    <!-- Scroll indicator -->
+    <div class="scroll-indicator">
+        <div class="scroll-arrow"></div>
+    </div>
+</section>
+    
+    <!-- Блок с инструкцией -->
+    <div class="row m-0 mb-5">
+        <div class="col-12">
+            <div class="card rounded-card shadow-sm">
+                <div class="card-header bg-primary text-white text-center py-3">
+                    <h3 class="mb-0"><i class="fa fa-graduation-cap mr-2"></i>Инструкция по использованию GlaDO System</h3>
+                </div>
+                <div class="card-body p-4">
+                    <div class="row">
+                        <!-- Шаг 1 -->
+                        <div class="col-md-6 mb-4">
+                            <div class="d-flex align-items-start">
+                                <div class="step-number bg-primary text-white rounded-circle d-flex align-items-center justify-content-center mr-3" style="width: 40px; height: 40px; min-width: 40px;">
+                                    <strong>1</strong>
+                                </div>
+                                <div>
+                                    <h5 class="text-primary">Регистрация и вход</h5>
+                                    <p class="mb-2">Создайте аккаунт или войдите в существующий</p>
+                                    <ul class="list-unstyled small text-muted">
+                                        <li><i class="fa fa-check text-success mr-1"></i> Заполните основные данные</li>
+                                        <li><i class="fa fa-check text-success mr-1"></i> Примите пользовательское соглашение</li>
+                                        <li><i class="fa fa-check text-success mr-1"></i> Получите доступ к базовым функциям</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Шаг 2 -->
+                        <div class="col-md-6 mb-4">
+                            <div class="d-flex align-items-start">
+                                <div class="step-number bg-success text-white rounded-circle d-flex align-items-center justify-content-center mr-3" style="width: 40px; height: 40px; min-width: 40px;">
+                                    <strong>2</strong>
+                                </div>
+                                <div>
+                                    <h5 class="text-success"></h5>
+                                    <p class="mb-2">Активируйте подписку для доступа к статистике</p>
+                                    <ul class="list-unstyled small text-muted">
+                                        {% comment %} <li><i class="fa fa-star text-warning mr-1"></i> <strong>Начинающий</strong> - базовая аналитика</li>
+                                        <li><i class="fa fa-star text-warning mr-1"></i> <strong>Продвинутый</strong> - расширенные возможности</li> {% endcomment %}
+                                        <li><i class="fa fa-shield text-info mr-1"></i> Безопасная оплата через ЮKassa</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Шаг 3 -->
+                        <div class="col-md-6 mb-4">
+                            <div class="d-flex align-items-start">
+                                <div class="step-number bg-info text-white rounded-circle d-flex align-items-center justify-content-center mr-3" style="width: 40px; height: 40px; min-width: 40px;">
+                                    <strong>3</strong>
+                                </div>
+                                <div>
+                                    <h5 class="text-info">Добавление API токенов</h5>
+                                    <p class="mb-2">Подключите ваши аккаунты Wildberries</p>
+                                    <ul class="list-unstyled small text-muted">
+                                        <li><i class="fa fa-key text-warning mr-1"></i> Получите API токен в личном кабинете WB<br><strong>с правами на чтение на все категории</strong></li>
+                                        <li><i class="fa fa-database text-info mr-1"></i> Система автоматически загрузит ваши артикулы</li>
+                                        <li><i class="fa fa-history text-success mr-1"></i> До 5 активных токенов на аккаунт</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Шаг 4 -->
+                        <div class="col-md-6 mb-4">
+                            <div class="d-flex align-items-start">
+                                <div class="step-number bg-warning text-white rounded-circle d-flex align-items-center justify-content-center mr-3" style="width: 40px; height: 40px; min-width: 40px;">
+                                    <strong>4</strong>
+                                </div>
+                                <div>
+                                    <h5 class="text-warning">Анализ статистики</h5>
+                                    <p class="mb-2">Используйте мощные инструменты аналитики</p>
+                                    <ul class="list-unstyled small text-muted">
+                                        <li><i class="fa fa-filter text-primary mr-1"></i> <strong>Воронка продаж</strong> - детальная аналитика</li>
+                                        <li><i class="fa fa-table text-success mr-1"></i> <strong>Рабочка</strong> - ежедневная статистика</li>
+                                        <li><i class="fa fa-chart-line text-danger mr-1"></i> Сравнение периодов и трендов</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Преимущества системы -->
+                    <div class="row mt-4">
+                        <div class="col-12">
+                            <h4 class="text-center mb-4 text-primary"><i class="fa fa-rocket mr-2"></i>Преимущества GlaDO System</h4>
+                            <div class="row">
+                                <div class="col-md-3 text-center mb-3">
+                                    <div class="feature-icon bg-primary text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-2" style="width: 60px; height: 60px;">
+                                        <i class="fa fa-bolt fa-lg"></i>
+                                    </div>
+                                    <h6>Мгновенные данные</h6>
+                                    <p class="small text-muted">Актуальная статистика в реальном времени</p>
+                                </div>
+                                <div class="col-md-3 text-center mb-3">
+                                    <div class="feature-icon bg-success text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-2" style="width: 60px; height: 60px;">
+                                        <i class="fa fa-chart-pie fa-lg"></i>
+                                    </div>
+                                    <h6>Глубокая аналитика</h6>
+                                    <p class="small text-muted">Детальные метрики и показатели эффективности</p>
+                                </div>
+                                <div class="col-md-3 text-center mb-3">
+                                    <div class="feature-icon bg-info text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-2" style="width: 60px; height: 60px;">
+                                        <i class="fa fa-shield-alt fa-lg"></i>
+                                    </div>
+                                    <h6>Безопасность</h6>
+                                    <p class="small text-muted">Защищенные соединения и шифрование данных</p>
+                                </div>
+                                <div class="col-md-3 text-center mb-3">
+                                    <div class="feature-icon bg-warning text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-2" style="width: 60px; height: 60px;">
+                                        <i class="fa fa-mobile-alt fa-lg"></i>
+                                    </div>
+                                    <h6>Адаптивность</h6>
+                                    <p class="small text-muted">Удобный интерфейс на любом устройстве</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Ключевые метрики -->
+                    <div class="row mt-4">
+                        <div class="col-12">
+                            <h4 class="text-center mb-4 text-primary"><i class="fa fa-chart-bar mr-2"></i>Ключевые метрики которые вы получите</h4>
+                            <div class="row">
+                                <div class="col-md-4 mb-3">
+                                    <div class="card border-primary h-100">
+                                        <div class="card-body text-center">
+                                            <i class="fa fa-eye text-primary fa-2x mb-2"></i>
+                                            <h6>Воронка продаж</h6>
+                                            <ul class="list-unstyled small text-muted text-left">
+                                                <li>• CTR (Click-Through Rate)</li>
+                                                <li>• CR1/CR2 (Conversion Rate)</li>
+                                                <li>• CPC/CPO/CPM</li>
+                                                <li>• ДРР (Доля рекламных расходов)</li>
+                                            </ul>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="col-md-4 mb-3">
+                                    <div class="card border-success h-100">
+                                        <div class="card-body text-center">
+                                            <i class="fa fa-shopping-cart text-success fa-2x mb-2"></i>
+                                            <h6>Эффективность рекламы</h6>
+                                            <ul class="list-unstyled small text-muted text-left">
+                                                <li>• Поисковые кампании (АУК)</li>
+                                                <li>• Кампании на полке (АРК)</li>
+                                                <li>• Стоимость привлечения</li>
+                                                <li>• ROI рекламных кампаний</li>
+                                            </ul>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="col-md-4 mb-3">
+                                    <div class="card border-info h-100">
+                                        <div class="card-body text-center">
+                                            <i class="fa fa-exchange-alt text-info fa-2x mb-2"></i>
+                                            <h6>Сравнительная аналитика</h6>
+                                            <ul class="list-unstyled small text-muted text-left">
+                                                <li>• Сравнение периодов</li>
+                                                <li>• Динамика показателей</li>
+                                                <li>• Выявление трендов</li>
+                                                <li>• Прогнозирование продаж</li>
+                                            </ul>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Призыв к действию -->
+                    <div class="row mt-5">
+                        <div class="col-12 text-center">
+                            <div class="alert alert-info border-0">
+                                <h5 class="alert-heading"><i class="fa fa-lightbulb mr-2"></i>Готовы начать?</h5>
+                                <p class="mb-3">Присоединяйтесь к тысячам продавцов, которые уже используют GlaDO System для роста своего бизнеса!</p>
+                                {% if not user.is_authenticated %}
+                                    <a href="{% url 'accounts:register' %}" class="btn btn-primary btn-lg mr-3">
+                                        <i class="fa fa-user-plus mr-2"></i>Начать сейчас
+                                    </a>
+                                    <a href="{% url 'accounts:login' %}" class="btn btn-outline-primary btn-lg">
+                                        <i class="fa fa-sign-in-alt mr-2"></i>Войти в аккаунт
+                                    </a>
+                                {% else %}
+                                    <a href="{% url 'payments:subscription_plans' %}" class="btn btn-success btn-lg mr-3">
+                                        <i class="fa fa-crown mr-2"></i>Выбрать тариф
+                                    </a>
+                                    <a href="{% url 'api_tokens:api_token_register' %}" class="btn btn-primary btn-lg">
+                                        <i class="fa fa-key mr-2"></i>Добавить токен
+                                    </a>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Видео блок -->
     <div class="row m-0">
         <div class="col-12 p-0">
-            <!-- Видео на всю ширину контейнера -->
             <div class="video-container w-100">
-                <iframe src="https://rutube.ru/play/embed/4c352ca23bebefcf8bac28fe65b1b6bb"
+                <iframe src="https://rutube.ru/play/embed/9448c656005afbdf2799efd41bf28f9e"
                         allowfullscreen
+                        loading="lazy"
                         class="video-iframe rounded border-0"
                         style="background: transparent;">
                 </iframe>
             </div>
         </div>
     </div>
+
+<style>
+.hero-section {
+    background: transparent; /* Убираем градиентный фон */
+    color: #333; /* Меняем цвет текста на темный для лучшей читаемости */
+    padding: 120px 0 100px;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    position: relative;
+}
+
+/* Удаляем стили для анимированного фона */
+.hero-background {
+    display: none;
+}
+
+.gradient-circle {
+    display: none;
+}
+
+.circle-1 {
+    width: 300px;
+    height: 300px;
+    background: linear-gradient(45deg, #ff6b6b, #feca57);
+    top: 10%;
+    left: 10%;
+    animation-delay: 0s;
+}
+
+.circle-2 {
+    width: 400px;
+    height: 400px;
+    background: linear-gradient(45deg, #48dbfb, #0abde3);
+    top: 50%;
+    right: 10%;
+    animation-delay: 2s;
+}
+
+.circle-3 {
+    width: 250px;
+    height: 250px;
+    background: linear-gradient(45deg, #1dd1a1, #10ac84);
+    bottom: 10%;
+    left: 60%;
+    animation-delay: 4s;
+}
+
+@keyframes float {
+    0%, 100% { transform: translateY(0px) scale(1); }
+    50% { transform: translateY(-20px) scale(1.05); }
+}
+
+.hero-content {
+    position: relative;
+    z-index: 2;
+}
+
+.logo-animation {
+    display: inline-block;
+}
+
+.logo-icon {
+    width: 80px;
+    height: 80px;
+    background: rgba(0, 123, 255, 0.1);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 auto 20px;
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(0, 123, 255, 0.2);
+    animation: pulse 2s ease-in-out infinite;
+}
+
+.logo-icon i {
+    font-size: 2rem;
+    color: white;
+}
+
+@keyframes pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.05); }
+}
+
+.text-gradient {
+    background: linear-gradient(45deg, #333, #666);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+}
+
+.hero-subtitle {
+    color: #666;
+}
+
+.hero-stats {
+    padding: 20px 0;
+}
+
+.stat-item {
+    padding: 0 20px;
+}
+
+.stat-number {
+    font-size: 2rem;
+    font-weight: bold;
+    color: #007bff;
+    margin-bottom: 5px;
+}
+
+.stat-label {
+    font-size: 0.9rem;
+    opacity: 0.8;
+}
+
+.welcome-user, .welcome-guest {
+    animation: slideUp 1s ease-out;
+}
+
+@keyframes slideUp {
+    from {
+        opacity: 0;
+        transform: translateY(30px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.user-avatar, .welcome-icon {
+    width: 60px;
+    height: 60px;
+    background: rgba(0, 123, 255, 0.1);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 auto 20px;
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(0, 123, 255, 0.2);
+}
+
+.username-highlight {
+    color: #007bff;
+    text-shadow: 0 0 10px rgba(254, 202, 87, 0.3);
+}
+
+.hero-description {
+    font-size: 1.1rem;
+    line-height: 1.6;
+    max-width: 600px;
+    margin: 0 auto;
+}
+
+.highlight {
+    color: #007bff;
+    font-weight: bold;
+}
+
+.btn-glow {
+    box-shadow: 0 0 20px rgba(255, 255, 255, 0.3);
+    position: relative;
+    overflow: hidden;
+}
+
+.btn-glow::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: -100%;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
+    transition: left 0.5s;
+}
+
+.btn-glow:hover::before {
+    left: 100%;
+}
+
+.trust-badges {
+    display: flex;
+    justify-content: center;
+    gap: 20px;
+    flex-wrap: wrap;
+}
+
+.badge-item {
+    background: rgba(0, 123, 255, 0.1);
+    padding: 8px 16px;
+    border-radius: 20px;
+    font-size: 0.9rem;
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(0, 123, 255, 0.2);
+    color: #333;
+}
+
+.scroll-indicator {
+    position: absolute;
+    bottom: 30px;
+    left: 50%;
+    transform: translateX(-50%);
+}
+
+.scroll-arrow {
+    width: 30px;
+    height: 30px;
+    border-right: 2px solid #333;
+    border-bottom: 2px solid #333;
+    transform: rotate(45deg);
+    animation: bounce 2s infinite;
+    opacity: 0.7;
+}
+
+@keyframes bounce {
+    0%, 100% { transform: rotate(45deg) translateY(0); }
+    50% { transform: rotate(45deg) translateY(-10px); }
+}
+
+/* Адаптивность */
+@media (max-width: 768px) {
+    .hero-section {
+        padding: 100px 0 80px;
+        min-height: 90vh;
+    }
+    
+    .display-3 {
+        font-size: 2.5rem;
+    }
+    
+    .hero-stats .row {
+        flex-direction: column;
+        gap: 15px;
+    }
+    
+    .hero-buttons .btn {
+        display: block;
+        width: 100%;
+        max-width: 280px;
+        margin: 10px auto !important;
+    }
+    
+    .trust-badges {
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+    }
+}
+
+/* Анимация появления при загрузке */
+.animate-slide-up {
+    animation: slideUp 0.8s ease-out 0.3s both;
+}
+
+@keyframes slideUp {
+    from {
+        opacity: 0;
+        transform: translateY(40px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+</style>
+
+<script>
+// Анимация счетчиков статистики
+document.addEventListener('DOMContentLoaded', function() {
+    const counters = document.querySelectorAll('.stat-number');
+    
+    const observer = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+            if (entry.isIntersecting) {
+                const counter = entry.target;
+                const target = parseInt(counter.getAttribute('data-count'));
+                const duration = 2000;
+                const step = target / (duration / 16);
+                let current = 0;
+                
+                const timer = setInterval(() => {
+                    current += step;
+                    if (current >= target) {
+                        current = target;
+                        clearInterval(timer);
+                    }
+                    counter.textContent = Math.floor(current);
+                }, 16);
+                
+                observer.unobserve(counter);
+            }
+        });
+    }, { threshold: 0.5 });
+    
+    counters.forEach(counter => {
+        observer.observe(counter);
+    });
+});
+</script>
 {% endblock %}
