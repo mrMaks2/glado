@@ -1251,3 +1251,28 @@ body.light-theme .dt-button-custom:hover {
     display: block !important;
     max-width: 250px !important;
 }
+
+/* Добавьте эти стили в конец файла main.css */
+
+.bg-card {
+    background-color: var(--bg-card) !important;
+}
+
+.text-primary {
+    color: var(--text-primary) !important;
+}
+
+.border-color {
+    border-color: var(--border-color) !important;
+}
+
+/* Специфичные стили для list-group-item в контексте темы */
+.list-group-item.bg-card {
+    background-color: var(--bg-card) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-color) !important;
+}
+
+.list-group-item.bg-card:hover {
+    background-color: var(--bg-card-light) !important;
+}

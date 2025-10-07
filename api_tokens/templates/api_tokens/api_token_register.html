@@ -1,4 +1,3 @@
-<!-- api_token_register.html -->
 {% extends 'base.html' %}
 {% block title %}Регистрация WB API токена{% endblock %}
 {% block content %}
@@ -64,7 +63,7 @@
                     <h5 class="text-primary">Ваши активные токены ({{ active_tokens.count }}/5):</h5>
                     <div class="list-group">
                         {% for token in active_tokens %}
-                        <div class="list-group-item d-flex justify-content-between align-items-center">
+                        <div class="list-group-item d-flex justify-content-between align-items-center bg-card text-primary border-color">
                             <div>
                                 <strong class="text-info">{{ token.token_name }}</strong>
                                 <br><small class="text-muted">Добавлен: {{ token.created_at|date:"d.m.Y" }}</small>
@@ -89,7 +88,7 @@
                     <h6 class="text-warning">Удаленные токены (доступны для восстановления в течение недели):</h6>
                     <div class="list-group">
                         {% for token in deleted_tokens %}
-                        <div class="list-group-item d-flex justify-content-between align-items-center">
+                        <div class="list-group-item d-flex justify-content-between align-items-center bg-card text-primary border-color">
                             <div>
                                 <strong class="text-muted">{{ token.token_name }}</strong>
                                 <br><small class="text-muted">Удален: {{ token.deleted_at|date:"d.m.Y H:i" }}</small>
