@@ -195,8 +195,8 @@ REDIS_CONNECTION_CONFIG = {
 
 FIELD_ENCRYPTION_KEY = os.getenv('FIELD_ENCRYPTION_KEY')
 
-YOOKASSA_SHOP_ID = os.getenv('YOOKASSA_SHOP_ID')
-YOOKASSA_SECRET_KEY = os.getenv('YOOKASSA_SECRET_KEY')
+TBANK_TERMINAL_KEY = os.getenv('TBANK_TERMINAL_KEY')
+TBANK_PASSWORD = os.getenv('TBANK_PASSWORD') 
 
 # URL для перенаправления после оплаты
 YOOKASSA_RETURN_URL = 'http://localhost:8000/payment/return/'

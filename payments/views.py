@@ -3,12 +3,13 @@ from django.views import View
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from django.urls import reverse
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 import json
 import uuid
-from yookassa import Payment, Configuration
+import requests
+import hashlib
 from django.conf import settings
 from django.utils import timezone
 from datetime import timedelta
@@ -16,9 +17,118 @@ from datetime import timedelta
 from .models import Payment as PaymentModel
 from accounts.models import Subscription
 
-# Настраиваем ЮKassa
-Configuration.account_id = settings.YOOKASSA_SHOP_ID
-Configuration.secret_key = settings.YOOKASSA_SECRET_KEY
+class TBankPayment:
+    """Класс для работы с API Т-Банка (Tinkoff)"""
+    
+    def __init__(self):
+        self.terminal_key = settings.TBANK_TERMINAL_KEY
+        self.password = settings.TBANK_PASSWORD
+        self.base_url = "https://securepay.tinkoff.ru/v2"  # Продакшен
+        if settings.DEBUG:
+            self.base_url = "https://rest-api-test.tinkoff.ru/v2"  # Тестовый
+    
+    def generate_token(self, params):
+        """Генерация токена для запроса согласно документации Т-Банка"""
+        # Создаем массив параметров для токена
+        token_params = []
+        
+        # Добавляем основные параметры (без вложенных объектов)
+        for key, value in params.items():
+            if key not in ['DATA', 'Receipt', 'Shops']:  # Исключаем вложенные объекты
+                token_params.append({key: str(value)})
+        
+        # Добавляем пароль
+        token_params.append({"Password": self.password})
+        
+        # Сортируем по алфавиту по ключу
+        token_params.sort(key=lambda x: list(x.keys())[0])
+        
+        # Конкатенируем значения
+        values_string = ''.join([list(item.values())[0] for item in token_params])
+        
+        # Применяем SHA-256
+        token = hashlib.sha256(values_string.encode('utf-8')).hexdigest()
+        
+        return token
+    
+    def init_payment(self, amount, order_id, description, customer_key, success_url, fail_url, notification_url):
+        """Инициализация платежа"""
+        amount_kopecks = int(amount * 100)  # Конвертация в копейки
+        
+        params = {
+            "TerminalKey": self.terminal_key,
+            "Amount": amount_kopecks,
+            "OrderId": order_id,
+            "Description": description,
+            "CustomerKey": customer_key,
+            "SuccessURL": success_url,
+            "FailURL": fail_url,
+            "NotificationURL": notification_url,
+            "PayType": "O",  # Одностадийный платеж
+            "Language": "ru",
+        }
+        
+        # Генерация токена
+        params["Token"] = self.generate_token(params)
+        
+        try:
+            response = requests.post(
+                f"{self.base_url}/Init",
+                json=params,
+                headers={'Content-Type': 'application/json'},
+                timeout=30
+            )
+            response.raise_for_status()
+            return response.json()
+        except requests.RequestException as e:
+            print(f"T-Bank API error: {e}")
+            return None
+    
+    def get_payment_status(self, payment_id):
+        """Получение статуса платежа"""
+        params = {
+            "TerminalKey": self.terminal_key,
+            "PaymentId": payment_id,
+        }
+        
+        # Генерация токена
+        params["Token"] = self.generate_token(params)
+        
+        try:
+            response = requests.post(
+                f"{self.base_url}/GetState",
+                json=params,
+                headers={'Content-Type': 'application/json'},
+                timeout=30
+            )
+            response.raise_for_status()
+            return response.json()
+        except requests.RequestException as e:
+            print(f"T-Bank status check error: {e}")
+            return None
+    
+    def cancel_payment(self, payment_id):
+        """Отмена платежа"""
+        params = {
+            "TerminalKey": self.terminal_key,
+            "PaymentId": payment_id,
+        }
+        
+        # Генерация токена
+        params["Token"] = self.generate_token(params)
+        
+        try:
+            response = requests.post(
+                f"{self.base_url}/Cancel",
+                json=params,
+                headers={'Content-Type': 'application/json'},
+                timeout=30
+            )
+            response.raise_for_status()
+            return response.json()
+        except requests.RequestException as e:
+            print(f"T-Bank cancel error: {e}")
+            return None
 
 class SubscriptionPlansView(LoginRequiredMixin, View):
     """Страница с выбором тарифов"""
@@ -27,13 +137,13 @@ class SubscriptionPlansView(LoginRequiredMixin, View):
         return render(request, 'payments/plans.html', {'plans': plans})
 
 class CreatePaymentView(LoginRequiredMixin, View):
-    """Создание платежа"""
+    """Создание платежа через Т-Банк"""
     def post(self, request):
         plan_type = request.POST.get('plan_type')
         
         if plan_type not in PaymentModel.SUBSCRIPTION_PLANS:
             messages.error(request, 'Неверный тип подписки')
-            return redirect('subscription_plans')
+            return redirect('payments:subscription_plans')
         
         plan = PaymentModel.SUBSCRIPTION_PLANS[plan_type]
         
@@ -42,61 +152,91 @@ class CreatePaymentView(LoginRequiredMixin, View):
             user=request.user,
             amount=plan['amount'],
             subscription_plan=plan_type,
-            status='pending'
+            status='NEW'
         )
         
-        # Создаем платеж в ЮKassa
-        idempotence_key = str(uuid.uuid4())
+        # Создаем платеж в Т-Банке
+        tbank = TBankPayment()
+        order_id = f"order_{payment.id}_{uuid.uuid4().hex[:8]}"
+        customer_key = str(request.user.id)
         
-        payment_response = Payment.create({
-            "amount": {
-                "value": f"{plan['amount']:.2f}",
-                "currency": "RUB"
-            },
-            "confirmation": {
-                "type": "redirect",
-                "return_url": request.build_absolute_uri(
-                    reverse('payments:payment_return', kwargs={'payment_id': payment.id})
-                )
-            },
-            "capture": True,
-            "description": f"Подписка {plan['name']} на 30 дней",
-            "metadata": {
-                "user_id": request.user.id,
-                "payment_id": payment.id,
-                "plan_type": plan_type
-            }
-        }, idempotence_key)
+        payment_data = tbank.init_payment(
+            amount=plan['amount'],
+            order_id=order_id,
+            description=f"Подписка {plan['name']} на 30 дней",
+            customer_key=customer_key,
+            success_url=request.build_absolute_uri(
+                reverse('payments:payment_return', kwargs={'payment_id': payment.id})
+            ),
+            fail_url=request.build_absolute_uri(
+                reverse('payments:payment_return', kwargs={'payment_id': payment.id})
+            ),
+            notification_url=request.build_absolute_uri(
+                reverse('payments:tbank_webhook')
+            )
+        )
         
-        # Сохраняем ID платежа из ЮKassa
-        payment.yookassa_id = payment_response.id
+        if not payment_data or not payment_data.get('Success'):
+            payment.status = 'AUTH_FAIL'
+            payment.save()
+            error_message = payment_data.get('Message', 'Ошибка при создании платежа') if payment_data else 'Не удалось подключиться к платежному шлюзу'
+            messages.error(request, f'{error_message}. Попробуйте позже.')
+            return redirect('payments:subscription_plans')
+        
+        # Сохраняем данные платежа
+        payment.tbank_payment_id = payment_data['PaymentId']
+        payment.tbank_order_id = order_id
+        payment.payment_url = payment_data.get('PaymentURL', '')
+        payment.status = payment_data.get('Status', 'NEW')
         payment.save()
         
         # Перенаправляем на страницу оплаты
-        return redirect(payment_response.confirmation.confirmation_url)
+        if payment.payment_url:
+            return redirect(payment.payment_url)
+        else:
+            messages.error(request, 'Не удалось получить ссылку для оплаты')
+            return redirect('payments:subscription_plans')
 
 class PaymentReturnView(LoginRequiredMixin, View):
     """Обработка возврата после оплаты"""
     def get(self, request, payment_id):
         payment = get_object_or_404(PaymentModel, id=payment_id, user=request.user)
         
-        # Получаем актуальный статус платежа
-        yookassa_payment = Payment.find_one(payment.yookassa_id)
+        # Проверяем статус платежа в Т-Банке
+        tbank = TBankPayment()
+        payment_status = tbank.get_payment_status(payment.tbank_payment_id)
         
         context = {'payment': payment}
         
-        if yookassa_payment.status == 'succeeded':
-            self.activate_subscription(request.user, payment)
-            messages.success(request, 'Подписка успешно активирована!')
+        if payment_status and payment_status.get('Success'):
+            status = payment_status.get('Status')
+            
+            # Обновляем статус платежа
+            payment.status = status
+            payment.save()
+            
+            if status == 'CONFIRMED':
+                self.activate_subscription(request.user, payment)
+                messages.success(request, 'Подписка успешно активирована!')
+            elif status == 'AUTHORIZED':
+                self.activate_subscription(request.user, payment)
+                messages.success(request, 'Подписка успешно активирована!')
+            elif status in ['NEW', 'FORM_SHOWED']:
+                messages.warning(request, 'Платеж ожидает оплаты')
+            elif status in ['CANCELED', 'REJECTED', 'AUTH_FAIL']:
+                messages.error(request, 'Платеж отменен или отклонен')
+            else:
+                messages.info(request, f'Статус платежа: {status}')
         else:
-            messages.warning(request, 'Платеж не завершен')
+            error_code = payment_status.get('ErrorCode', 'Unknown') if payment_status else 'ConnectionError'
+            messages.error(request, f'Не удалось проверить статус платежа. Код ошибки: {error_code}')
         
         return render(request, 'payments/payment_return.html', context)
     
     def activate_subscription(self, user, payment):
         """Активирует подписку пользователя"""
         # Обновляем статус платежа
-        payment.status = 'succeeded'
+        payment.status = 'succeeded'  # Для совместимости
         payment.save()
         
         # Получаем длительность подписки
@@ -126,58 +266,67 @@ class PaymentReturnView(LoginRequiredMixin, View):
         profile.save()
 
 @method_decorator(csrf_exempt, name='dispatch')
-class YookassaWebhookView(View):
-    """Webhook для уведомлений от ЮKassa"""
+class TBankWebhookView(View):
+    """Webhook для уведомлений от Т-Банка"""
+    
     def post(self, request):
         try:
             event_json = json.loads(request.body)
-            payment_object = event_json['object']
             
-            if event_json['event'] == 'payment.succeeded':
-                self.handle_successful_payment(payment_object)
+            # Проверяем обязательные поля
+            required_fields = ['TerminalKey', 'OrderId', 'Success', 'Status', 'PaymentId', 'Token']
+            if not all(key in event_json for key in required_fields):
+                return HttpResponse(status=400)
+            
+            # Проверяем TerminalKey
+            if event_json['TerminalKey'] != settings.TBANK_TERMINAL_KEY:
+                return HttpResponse(status=400)
+            
+            # Проверяем токен webhook
+            if not self.verify_webhook_token(event_json):
+                return HttpResponse(status=400)
+            
+            # Обрабатываем успешный платеж
+            if event_json['Success'] and event_json['Status'] in ['CONFIRMED', 'AUTHORIZED']:
+                self.handle_successful_payment(event_json)
             
             return HttpResponse(status=200)
+            
         except Exception as e:
-            print(f"Webhook error: {e}")
+            print(f"T-Bank webhook error: {e}")
             return HttpResponse(status=400)
     
-    def handle_successful_payment(self, payment_object):
+    def verify_webhook_token(self, event_data):
+        """Проверяет токен webhook уведомления"""
+        # Создаем копию данных без токена для проверки
+        verify_data = event_data.copy()
+        received_token = verify_data.pop('Token', None)
+        
+        # Генерируем ожидаемый токен по тем же правилам
+        tbank = TBankPayment()
+        expected_token = tbank.generate_token(verify_data)
+        
+        return received_token == expected_token
+    
+    def handle_successful_payment(self, event_data):
         """Обрабатывает успешный платеж"""
-        yookassa_id = payment_object['id']
-        metadata = payment_object.get('metadata', {})
+        payment_id = event_data['PaymentId']
+        order_id = event_data['OrderId']
         
         try:
-            payment = PaymentModel.objects.get(yookassa_id=yookassa_id)
-            if payment.status != 'succeeded':
+            payment = PaymentModel.objects.get(
+                tbank_payment_id=payment_id,
+                tbank_order_id=order_id
+            )
+            
+            if payment.status not in ['succeeded', 'CONFIRMED', 'AUTHORIZED']:
                 payment.status = 'succeeded'
                 payment.save()
-                
-                # Активируем подписку
                 self.activate_subscription_from_payment(payment)
-        except PaymentModel.DoesNotExist:
-            # Если платеж не найден, создаем новый
-            user_id = metadata.get('user_id')
-            plan_type = metadata.get('plan_type')
-            
-            if user_id and plan_type:
-                from django.contrib.auth import get_user_model
-                User = get_user_model()
+                print(f"Subscription activated for payment {payment_id}")
                 
-                try:
-                    user = User.objects.get(id=user_id)
-                    plan = PaymentModel.SUBSCRIPTION_PLANS.get(plan_type)
-                    
-                    if plan:
-                        payment = PaymentModel.objects.create(
-                            user=user,
-                            amount=plan['amount'],
-                            subscription_plan=plan_type,
-                            status='succeeded',
-                            yookassa_id=yookassa_id
-                        )
-                        self.activate_subscription_from_payment(payment)
-                except User.DoesNotExist:
-                    pass
+        except PaymentModel.DoesNotExist:
+            print(f"Payment not found: {payment_id}, order: {order_id}")
     
     def activate_subscription_from_payment(self, payment):
         """Активирует подписку на основе платежа"""
@@ -230,16 +379,20 @@ class DeletePaymentView(LoginRequiredMixin, View):
             return redirect('payments:user_profile')
         
         try:
-            # Если есть ID в ЮKassa, пытаемся отменить платеж там
-            if payment.yookassa_id:
+            # Если есть ID в Т-Банке, пытаемся отменить платеж там
+            if payment.tbank_payment_id:
                 try:
-                    yookassa_payment = Payment.find_one(payment.yookassa_id)
-                    if yookassa_payment.status == 'pending':
-                        # Отменяем платеж в ЮKassa
-                        Payment.cancel(payment.yookassa_id)
+                    tbank = TBankPayment()
+                    cancel_result = tbank.cancel_payment(payment.tbank_payment_id)
+                    
+                    if cancel_result and cancel_result.get('Success'):
+                        messages.info(request, 'Платеж отменен в Т-Банке')
+                    else:
+                        messages.warning(request, 'Не удалось отменить платеж в Т-Банке, но он удален локально')
+                        
                 except Exception as e:
-                    # Если не удалось отменить в ЮKassa, все равно удаляем локально
-                    print(f"Error canceling YooKassa payment: {e}")
+                    print(f"Error canceling T-Bank payment: {e}")
+                    messages.warning(request, 'Ошибка при отмене платежа в Т-Банке, но он удален локально')
             
             # Удаляем платеж из базы данных
             payment.delete()

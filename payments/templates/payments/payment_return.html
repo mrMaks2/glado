@@ -12,11 +12,18 @@
                     {% if messages %}
                         {% for message in messages %}
                             <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %}">
-                                <i class="fa fa-{% if message.tags == 'error' %}exclamation-triangle{% else %}check-circle{% endif %} mr-2"></i>
+                                <i class="fa fa-{% if message.tags == 'error' %}exclamation-triangle{% elif message.tags == 'success' %}check-circle{% elif message.tags == 'warning' %}exclamation-circle{% else %}info-circle{% endif %} mr-2"></i>
                                 {{ message }}
                             </div>
                         {% endfor %}
                     {% endif %}
+                    
+                    <div class="payment-info mt-4">
+                        <p><strong>ID платежа:</strong> {{ payment.tbank_payment_id }}</p>
+                        <p><strong>Статус:</strong> {{ payment.get_status_display }}</p>
+                        <p><strong>Сумма:</strong> {{ payment.amount }} руб.</p>
+                        <p><strong>Тариф:</strong> {{ payment.get_subscription_plan_display }}</p>
+                    </div>
                     
                     <div class="mt-4">
                         <a href="{% url 'payments:user_profile' %}" class="btn btn-primary glados-btn mr-3">
@@ -54,6 +61,14 @@
 .card {
     background: #2D2D2D;
     border: 1px solid #444;
+}
+
+.payment-info {
+    text-align: left;
+    background: #3A3A3A;
+    padding: 15px;
+    border-radius: 5px;
+    color: #FFFFFF;
 }
 </style>
 {% endblock %}
