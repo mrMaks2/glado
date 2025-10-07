@@ -9,4 +9,3 @@ django-encrypted-model-fields
 psycopg2-binary
 pandas
 aiohttp
-yookassa
