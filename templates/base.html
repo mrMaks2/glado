@@ -333,6 +333,12 @@
             document.body.classList.add('light-theme');
             themeToggle.checked = true;
         }
+
+        setTimeout(function() {
+            if (typeof applyChangeCellColoring === 'function') {
+                applyChangeCellColoring();
+            }
+        }, 500);
         
         // Обработчик переключения темы
         themeToggle.addEventListener('change', function() {
@@ -363,6 +369,13 @@
                     body: JSON.stringify({theme: 'dark'})
                 });
             }
+            
+            // Перекрашиваем ячейки после смены темы
+            setTimeout(function() {
+                if (typeof applyChangeCellColoring === 'function') {
+                    applyChangeCellColoring();
+                }
+            }, 100);
         });
         
         // Функция для получения CSRF токена

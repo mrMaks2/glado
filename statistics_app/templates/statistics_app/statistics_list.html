@@ -1609,8 +1609,12 @@
                 document.querySelectorAll('.change-cell').forEach(function(cell) {
                     const text = cell.textContent.trim();
                     
+                    // Удаляем предыдущие классы
+                    cell.classList.remove('positive', 'negative');
+                    
                     if (text === '-' || text === '0%') {
-                        cell.style.backgroundColor = '#2D2D2D';
+                        cell.style.backgroundColor = '';
+                        cell.style.color = '';
                         return;
                     }
                     
@@ -1618,21 +1622,21 @@
                     
                     if (text.includes('+')) {
                         if (isDrrCell) {
-                            cell.style.backgroundColor = 'rgba(255, 0, 0, 0.2)';
-                            cell.style.color = '#FF4444';
+                            cell.classList.add('positive');
                         } else {
-                            cell.style.backgroundColor = 'rgba(0, 180, 255, 0.2)';
-                            cell.style.color = '#00FF88';
+                            cell.classList.add('positive');
                         }
                     } else if (text.includes('-')) {
                         if (isDrrCell) {
-                            cell.style.backgroundColor = 'rgba(0, 180, 255, 0.2)';
-                            cell.style.color = '#00FF88';
+                            cell.classList.add('negative');
                         } else {
-                            cell.style.backgroundColor = 'rgba(255, 0, 0, 0.2)';
-                            cell.style.color = '#FF4444';
+                            cell.classList.add('negative');
                         }
                     }
+                    
+                    // Убираем inline стили, чтобы работали CSS классы
+                    cell.style.backgroundColor = '';
+                    cell.style.color = '';
                 });
             }
 

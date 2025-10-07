@@ -769,6 +769,16 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
     font-weight: bold;
 }
 
+.change-cell.positive {
+    background-color: rgba(0, 180, 255, 0.2) !important;
+    color: #00a86b !important;
+}
+
+.change-cell.negative {
+    background-color: rgba(255, 0, 0, 0.2) !important;
+    color: #ff4444 !important;
+}
+
 .change-cell:contains("+") {
     background-color: rgba(0, 180, 255, 0.2) !important;
     color: #00FF88;
@@ -777,6 +787,16 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
 .change-cell:contains("-") {
     background-color: rgba(255, 0, 0, 0.2) !important;
     color: #FF4444;
+}
+
+.drr-cell.positive {
+    background-color: rgba(255, 0, 0, 0.2) !important;
+    color: #ff4444 !important;
+}
+
+.drr-cell.negative {
+    background-color: rgba(0, 180, 255, 0.2) !important;
+    color: #00a86b !important;
 }
 
 .drr-cell:contains("+") {
@@ -947,6 +967,26 @@ body.light-theme .dropdown-menu .dropdown-item:hover {
 body.light-theme .theme-toggle-label {
     background: var(--bg-card-light) !important;
     border: 2px solid var(--border-color) !important;
+}
+
+body.light-theme .change-cell.positive {
+    background-color: rgba(0, 123, 255, 0.15) !important;
+    color: #198754 !important;
+}
+
+body.light-theme .change-cell.negative {
+    background-color: rgba(220, 53, 69, 0.15) !important;
+    color: #dc3545 !important;
+}
+
+body.light-theme .drr-cell.positive {
+    background-color: rgba(220, 53, 69, 0.15) !important;
+    color: #dc3545 !important;
+}
+
+body.light-theme .drr-cell.negative {
+    background-color: rgba(0, 123, 255, 0.15) !important;
+    color: #198754 !important;
 }
 
 /* АДАПТИВНОСТЬ */
