@@ -349,7 +349,7 @@ async def filter_campaigns_by_user_articles(all_campaigns_list, user_articles, h
     logger.info(f"Количество артикулов пользователя: {len(user_articles_set)}")
     
     for active_campaign in all_campaigns_list:
-        if active_campaign.get('status') == 9:  # Только активные и приостановленные кампании
+        if active_campaign.get('status') in (9, 11):  # Только активные и приостановленные кампании
             campaign_type = active_campaign.get('type')
             campaign_advert_ids = []
             
