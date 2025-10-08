@@ -18,12 +18,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: >
-      sh -c "
-        python manage.py migrate &&
-        python manage.py populate_token_hashes &&
-        python manage.py runserver 0.0.0.0:8000
-      "
+    command: sh -c "python manage.py migrate && gunicorn crm_project.wsgi:application --bind 0.0.0.0:8000"
     volumes:
       - .:/app
       - ./static:/app/static
@@ -31,6 +26,8 @@ services:
       - DJANGO_SETTINGS_MODULE=glado_project.settings
     links:
       - redis:redis
+    networks:
+      - app-network
     # deploy:
     #   resources:
     #     limits:
@@ -48,6 +45,8 @@ services:
     links:
       - redis:redis
     command: celery -A glado_project.celery worker -l info # --concurrency=12 --max-tasks-per-child=50
+    networks:
+      - app-network
     # deploy:
     #   resources:
     #     limits:
@@ -65,6 +64,8 @@ services:
     links:
       - redis:redis
     command: celery -A glado_project.celery beat -l info
+    networks:
+      - app-network
 
   redis:
     container_name: redis
@@ -79,6 +80,8 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    networks:
+      - app-network
     # deploy:
     #   resources:
     #     limits:
@@ -104,6 +107,8 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    networks:
+      - app-network
     # command: postgres -c shared_buffers=2GB -c effective_cache_size=4GB -c maintenance_work_mem=512MB
     # deploy:
     #   resources:
@@ -111,7 +116,24 @@ services:
     #       cpus: '2.5'
     #       memory: 6G
 
+  nginx:
+    image: nginx:latest
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf
+      - /etc/letsencrypt/:/etc/letsencrypt/
+      - static:/app/static
+    depends_on:
+      - web
+    networks:
+      - app-network
 
 volumes:
   postgres_data:
   static_volume:
+
+networks:
+  app-network:
+    driver: bridge

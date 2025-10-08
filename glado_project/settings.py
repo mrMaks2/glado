@@ -26,9 +26,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.getenv('SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = False
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = ['localhost', 'glado.systems', 'www.glado.systems']
 
 
 # Application definition
@@ -129,12 +129,7 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = '/static/'
-STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
-
-# Дополнительные директории со статикой
-STATICFILES_DIRS = [
-    os.path.join(BASE_DIR, 'static'),
-]
+STATIC_ROOT = os.path.join(BASE_DIR, 'static')
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -203,6 +198,11 @@ YOOKASSA_RETURN_URL = 'http://localhost:8000/payment/return/'
 
 # Цены подписок (в рублях)
 SUBSCRIPTION_PRICES = {
-    'beginner': 299.00,
-    'advanced': 799.00,
+    'beginner': 990.00,
+    'advanced': 1490.00,
 }
+
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED', 'https')
+SECURE_SSL_REDIRECT = True
+SESSION_COOKIE_SECURE = True
+CSRF_COOKIE_SECURE = True

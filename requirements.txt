@@ -9,3 +9,9 @@ django-encrypted-model-fields
 psycopg2-binary
 pandas
 aiohttp
+asgiref
+certifi
+charset-normalizer
+idna
+urllib3
+gunicorn
