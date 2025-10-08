@@ -18,7 +18,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: sh -c "python manage.py migrate && gunicorn crm_project.wsgi:application --bind 0.0.0.0:8000"
+    command: sh -c "python manage.py migrate && gunicorn glado_project.wsgi:application --bind 0.0.0.0:8000"
     volumes:
       - .:/app
       - ./static:/app/static
