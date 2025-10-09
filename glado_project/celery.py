@@ -15,7 +15,7 @@ app.conf.update(
     accept_content=['json'],
     result_serializer='json',
     timezone='Europe/Moscow',
-    enable_utc=True,
+    enable_utc=False,
 )
 
 app.autodiscover_tasks()
