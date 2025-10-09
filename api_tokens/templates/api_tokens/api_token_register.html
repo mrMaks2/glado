@@ -46,9 +46,9 @@
                     <div class="mb-3 text-left">
                         <h6><label for="{{ form.api_token_wb.id_for_label }}" class="form-label text-primary">{{ form.api_token_wb.label }}</label></h6>
                         {{ form.api_token_wb }}
-                        {% if form.api_token_wb.help_text %}
-                        <div class="form-text text-muted">{{ form.api_token_wb.help_text }}</div>
-                        {% endif %}
+                        <div class="form-text text-muted">
+				<p>Введите API токен с <strong>правами на чтение на все категории!</strong></p>
+			</div>
                     </div>
                     
                     <button type="submit" class="btn btn-primary btn-block glados-btn">

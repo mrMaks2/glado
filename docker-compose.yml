@@ -21,7 +21,7 @@ services:
     command: sh -c "python manage.py migrate && gunicorn glado_project.wsgi:application --bind 0.0.0.0:8000"
     volumes:
       - .:/app
-      - ./static:/app/static
+      - static:/app/static
     environment:
       - DJANGO_SETTINGS_MODULE=glado_project.settings
     links:
@@ -132,7 +132,7 @@ services:
 
 volumes:
   postgres_data:
-  static_volume:
+  static:
 
 networks:
   app-network:
