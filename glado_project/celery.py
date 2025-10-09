@@ -2,22 +2,8 @@ from celery import Celery
 import os
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'glado_project.settings')
-
 app = Celery('glado_project')
 app.config_from_object('django.conf:settings', namespace='CELERY')
-
-# Явно указываем настройки брокера
-app.conf.broker_url = os.getenv('REDIS_URL', 'redis://redis:6379/0')
-app.conf.result_backend = os.getenv('REDIS_URL', 'redis://redis:6379/0')
-
-app.conf.update(
-    task_serializer='json',
-    accept_content=['json'],
-    result_serializer='json',
-    timezone='Europe/Moscow',
-    enable_utc=False,
-)
-
 app.autodiscover_tasks()
 
 
