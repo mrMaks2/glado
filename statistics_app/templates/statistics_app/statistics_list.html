@@ -51,7 +51,6 @@
             <div class="row">
                 <div class="col-md-12 my-2">
                     <h6>Выберите начальную дату диапозона для сравнения статистик (Опционально)</h6>
-                    <p>Диапозон для сравнения должен быть более ранних дат, чтобы сравнительный анализ показал корректные данные</p>
                     <div class="form-group">
                         <div class="input-group date my-1" id="datetimepicker5" data-target-input="nearest">
                             {{ form.date_start_2 }}
@@ -60,6 +59,7 @@
                             </div>
                         </div>
                     </div>
+		    <p><small>Диапозон для сравнения должен быть более ранних дат, чтобы сравнительный анализ показал корректные данные</small></p>
                     <button type="submit" class="btn btn-primary">Показать статистику</button>
                 </div>
             </div>

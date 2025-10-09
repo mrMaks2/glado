@@ -203,6 +203,10 @@ SUBSCRIPTION_PRICES = {
 }
 
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED', 'https')
-SECURE_SSL_REDIRECT = True
+SECURE_SSL_REDIRECT = False
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
+CSRF_TRUSTED_ORIGINS = [
+    'https://glado.systems',
+    'https://www.glado.systems',
+]
