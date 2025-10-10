@@ -141,19 +141,19 @@ from celery.schedules import crontab
 CELERY_BEAT_SCHEDULE = {
     'process_all_users_advertising_stats-every-day': {
         'task': 'statistics_app.tasks.process_all_users_advertising_stats',
-        'schedule': crontab(hour=1, minute=0),
+        'schedule': crontab(hour=1, minute=0), # Каждый день в 4:00
     },
-    'deleter_statics-every-15-minutes': {
+    'deleter_statics-every-day': {
         'task': 'statistics_app.tasks.deleter_statics',
-        'schedule': crontab(hour=0, minute=0),
+        'schedule': crontab(hour=0, minute=0),  # Каждый день в 3:00
     },
     'check_expired_subscriptions-every-day': {
         'task': 'payments.tasks.check_expired_subscriptions',
-        'schedule': crontab(hour=0, minute=0),  # Каждый день в полночь
+        'schedule': crontab(hour=0, minute=0),  # Каждый день в 3:00
     },
     'deactivate_expired_users-every-day': {
         'task': 'payments.tasks.deactivate_expired_users',
-        'schedule': crontab(hour=1, minute=0),  # Каждый день в 1:00
+        'schedule': crontab(hour=1, minute=0),  # Каждый день в 4:00
     },
 }
 
