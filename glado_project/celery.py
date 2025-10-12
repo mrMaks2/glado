@@ -6,9 +6,22 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'glado_project.settings')
 app = Celery('glado_project')
 app.config_from_object('django.conf:settings', namespace='CELERY')
 
-# Явно указываем настройки брокера
-app.conf.broker_url = os.getenv('REDIS_URL', 'redis://redis:6379/0')
-app.conf.result_backend = os.getenv('REDIS_URL', 'redis://redis:6379/0')
+# Явно указываем настройки брокера с параметрами устойчивости
+redis_url = os.getenv('REDIS_URL', 'redis://redis:6379/0')
+app.conf.broker_url = redis_url
+app.conf.result_backend = redis_url
+
+# Критически важные настройки для устойчивости
+app.conf.broker_connection_retry_on_startup = True
+app.conf.broker_connection_retry = True
+app.conf.broker_connection_max_retries = 100
+app.conf.broker_transport_options = {
+    'visibility_timeout': 3600,  # 1 hour
+    'socket_keepalive': True,
+    'socket_timeout': 30,
+    'retry_on_timeout': True,
+    'max_connections': 20,
+}
 
 app.conf.update(
     task_serializer='json',
@@ -16,36 +29,22 @@ app.conf.update(
     result_serializer='json',
     timezone='Europe/Moscow',
     enable_utc=False,
+    # Настройки worker для лучшей устойчивости
+    worker_concurrency=8,  # Уменьшите concurrency
+    worker_max_tasks_per_child=50,
+    worker_max_memory_per_child=200000,  # ~200MB
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
+    task_soft_time_limit=1700,
+    worker_prefetch_multiplier=1,
+    task_always_eager=False,
+    task_store_errors_even_if_ignored=True,
+    result_expires=3600,
+    event_queue_expires=3600,
+    worker_send_task_events=True,
+    task_send_sent_event=True,
+    task_time_limit=1800,  # 30 minutes
+    broker_pool_limit=10,
 )
 
 app.autodiscover_tasks()
-
-
-
-# from celery import Celery
-# import os
-
-# os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'glado_project.settings')
-# app = Celery('glado_project')
-# app.config_from_object('django.conf:settings', namespace='CELERY')
-# app.autodiscover_tasks()
-# app.conf.update(
-#     timezone='UTC',
-#     enable_utc=True,
-#     worker_concurrency=32,
-#     worker_max_tasks_per_child=100,
-#     worker_max_memory_per_child=300000,
-#     task_acks_late=True,
-#     task_reject_on_worker_lost=True,
-#     task_soft_time_limit=1700,
-#     worker_prefetch_multiplier=1,
-#     worker_autoscale=[24, 8],
-#     task_always_eager=False,
-#     task_store_errors_even_if_ignored=True,
-#     result_expires=3600,
-#     event_queue_expires=3600,
-#     worker_send_task_events=True,
-#     task_send_sent_event=True,
-#     task_time_limit=3600,
-#     broker_pool_limit=None,
-# )
