@@ -34,6 +34,7 @@ services:
       timeout: 10s
       retries: 5
       start_period: 60s
+    restart: unless-stopped
     # deploy:
     #   resources:
     #     limits:
@@ -53,7 +54,7 @@ services:
     command: celery -A glado_project.celery worker -l info # --concurrency=12 --max-tasks-per-child=50
     networks:
       - app-network
-    restart: unless-stopped 
+    restart: unless-stopped
     # deploy:
     #   resources:
     #     limits:
@@ -73,24 +74,26 @@ services:
     command: celery -A glado_project.celery beat -l info
     networks:
       - app-network
+    restart: unless-stopped
 
   redis:
     container_name: redis
-    image: redis:latest
+    image: redis:7.2-alpine
     ports:  
       - "6379:6379"
     volumes:  
       - ./redis-data:/data
       - ./redis.conf:/usr/local/etc/redis/redis.conf
     command: redis-server /usr/local/etc/redis/redis.conf
+    networks:
+      - app-network
     healthcheck:
       test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
-      interval: 5s
+      interval: 10s
       timeout: 5s
       retries: 5
       start_period: 10s
-    networks:
-      - app-network
+    restart: unless-stopped
     # deploy:
     #   resources:
     #     limits:
@@ -118,6 +121,7 @@ services:
       start_period: 10s
     networks:
       - app-network
+    restart: unless-stopped
     # command: postgres -c shared_buffers=2GB -c effective_cache_size=4GB -c maintenance_work_mem=512MB
     # deploy:
     #   resources:
@@ -139,6 +143,7 @@ services:
     depends_on:
       web:
         condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   postgres_data:
