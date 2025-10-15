@@ -14,8 +14,6 @@
                     </div>
                     <h4 class="text-primary">Приветствуем Вас, {{ new_user.first_name }}!</h4>
                     <p class="text-muted">Вы успешно зарегистрировались в системе как <strong class="text-info">{{ new_user.username }}</strong>.</p>
-                    <p class="text-muted">Для полного доступа к возможностям сервиса необходимо активировать протокол тестирования.</p>
-                    <p class="text-muted">Для начала <a href="{% url 'accounts:login' %}" class="text-info">войдите в систему</a> под своими данными!</p>
                     
                     <a href="{% url 'accounts:login' %}" class="btn btn-primary glados-btn mt-3">
                         <i class="fa fa-sign-in-alt mr-2"></i>Войти в систему
