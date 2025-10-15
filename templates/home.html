@@ -53,14 +53,13 @@
                                 <i class="fa fa-user-check"></i>
                             </div>
                             <h2 class="h3 mb-3">Добро пожаловать, <span class="username-highlight">{{ username }}</span></h2>
-                            <p class="mb-4">Протокол тестирования готов к работе. Ваши данные ожидают анализа.</p>
                             
                             <div class="hero-buttons">
                                 <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary btn-lg mx-2 mb-2 glados-btn">
-                                    <i class="fa fa-rocket mr-2"></i>Начать тестирование
+                                    <i class="fa fa-rocket mr-2"></i>Активировать подписку
                                 </a>
                                 <a href="{% url 'api_tokens:api_token_register' %}" class="btn btn-outline-info btn-lg mx-2 mb-2">
-                                    <i class="fa fa-key mr-2"></i>Добавить токен
+                                    <i class="fa fa-key mr-2"></i>Добавить API токен
                                 </a>
                             </div>
                         </div>
@@ -70,31 +69,13 @@
                             <div class="welcome-icon">
                                 <i class="fa fa-flask"></i>
                             </div>
-                            <h2 class="h3 mb-3">Приветствуем, испытуемый</h2>
-                            <p class="mb-4 hero-description">
-                                Добро пожаловать в испытательную камеру аналитики Wildberries. 
-                                <span class="highlight">DATA IS NOT A LIE</span>
-                            </p>
-                            
                             <div class="hero-buttons">
                                 <a href="{% url 'accounts:register' %}" class="btn btn-primary btn-lg btn-glow mx-2 mb-2 glados-btn">
-                                    <i class="fa fa-play mr-2"></i>Начать испытание
+                                    <i class="fa fa-play mr-2"></i>Перейти к регистрации
                                 </a>
                                 <a href="{% url 'accounts:login' %}" class="btn btn-outline-light btn-lg mx-2 mb-2">
                                     <i class="fa fa-sign-in-alt mr-2"></i>Войти в систему
                                 </a>
-                            </div>
-                            
-                            <div class="trust-badges mt-4">
-                                <div class="badge-item">
-                                    <i class="fa fa-shield-alt mr-1"></i>Безопасно
-                                </div>
-                                <div class="badge-item">
-                                    <i class="fa fa-bolt mr-1"></i>Мгновенно
-                                </div>
-                                <div class="badge-item">
-                                    <i class="fa fa-chart-line mr-1"></i>Эффективно
-                                </div>
                             </div>
                         </div>
                     {% endif %}
@@ -121,7 +102,7 @@
         <div class="col-12">
             <div class="card rounded-card shadow-sm">
                 <div class="card-header text-center py-3 glados-header">
-                    <h3 class="mb-0"><i class="fa fa-graduation-cap mr-2"></i>Протокол использования GlaDO System</h3>
+                    <h3 class="mb-0"><i class="fa fa-graduation-cap mr-2"></i>Начать работу в системе GlaDO System</h3>
                 </div>
                 <div class="card-body p-4">
                     <div class="row">
@@ -132,11 +113,10 @@
                                     <strong>1</strong>
                                 </div>
                                 <div>
-                                    <h5 class="text-primary">Активация протокола</h5>
+                                    <h5 class="text-primary">Начало работы</h5>
                                     <p class="mb-2">Создайте учетные данные или войдите в систему</p>
                                     <ul class="list-unstyled small text-muted">
-                                        <li><i class="fa fa-check text-success mr-1"></i> Заполните основные параметры</li>
-                                        <li><i class="fa fa-check text-success mr-1"></i> Примите условия тестирования</li>
+                                        <li><i class="fa fa-check text-success mr-1"></i> Примите условия пользовательского соглашения</li>
                                         <li><i class="fa fa-check text-success mr-1"></i> Получите доступ к базовым функциям</li>
                                     </ul>
                                 </div>
@@ -151,9 +131,9 @@
                                 </div>
                                 <div>
                                     <h5 class="text-success">Активация подписки</h5>
-                                    <p class="mb-2">Подключите расширенный анализ данных</p>
+                                    <p class="mb-2"></p>
                                     <ul class="list-unstyled small text-muted">
-                                        <li><i class="fa fa-shield text-info mr-1"></i> Безопасная оплата через ЮKassa</li>
+                                        <li><i class="fa fa-shield text-info mr-1"></i> Безопасная оплата через Т-Банк</li>
                                         <li><i class="fa fa-bolt text-warning mr-1"></i> Мгновенная активация</li>
                                     </ul>
                                 </div>
@@ -167,12 +147,12 @@
                                     <strong>3</strong>
                                 </div>
                                 <div>
-                                    <h5 class="text-info">Добавление API ключей</h5>
+                                    <h5 class="text-info">Синхронизация по API</h5>
                                     <p class="mb-2">Подключите ваши аккаунты Wildberries</p>
                                     <ul class="list-unstyled small text-muted">
                                         <li><i class="fa fa-key text-warning mr-1"></i> Получите API токен в личном кабинете WB</li>
                                         <li><i class="fa fa-database text-info mr-1"></i> Система автоматически загрузит данные</li>
-                                        <li><i class="fa fa-history text-success mr-1"></i> До 5 активных токенов на аккаунт</li>
+                                        <li><i class="fa fa-history text-success mr-1"></i> До 5 кабинетов WB на один аккаунт</li>
                                     </ul>
                                 </div>
                             </div>
@@ -300,10 +280,10 @@
                                     </a>
                                 {% else %}
                                     <a href="{% url 'payments:subscription_plans' %}" class="btn btn-success btn-lg mr-3">
-                                        <i class="fa fa-crown mr-2"></i>Выбрать тариф
+                                        <i class="fa fa-crown mr-2"></i>Активировать подписку
                                     </a>
                                     <a href="{% url 'api_tokens:api_token_register' %}" class="btn btn-primary btn-lg glados-btn">
-                                        <i class="fa fa-key mr-2"></i>Добавить токен
+                                        <i class="fa fa-key mr-2"></i>Добавить API токен
                                     </a>
                                 {% endif %}
                             </div>
@@ -363,11 +343,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // GLaDOS-подобные сообщения
     const messages = [
-        "Аналитическая платформа для тестирования вашего бизнеса на Wildberries",
+        "Аналитическая платформа для вашего бизнеса на Wildberries",
         "DATA IS NOT A LIE",
-        "ТЕСТИРОВАНИЕ НАЧАТО", 
         "АНАЛИЗ ДАННЫХ...",
-        "ПРОТОКОЛ АКТИВИРОВАН"
     ];
     
     let messageIndex = 0;

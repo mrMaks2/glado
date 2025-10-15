@@ -32,12 +32,12 @@ class Payment(models.Model):
         'beginner': {
             'amount': 999.00,
             'duration_days': 30,
-            'name': 'Начинающий'
+            'name': 'Базовый'
         },
         'advanced': {
             'amount': 1499.00,
             'duration_days': 30,
-            'name': 'Продвинутый'
+            'name': 'Премиум'
         }
     }
     

@@ -16,7 +16,7 @@ class StatisticsForm(forms.Form):
         widget=forms.DateInput(attrs={
             'class': 'form-control datetimepicker-input',
             'data-target': '#datetimepicker3',
-            'placeholder': 'Введите дату начала фильтрации (Формат YYYY-MM-DD)'
+            'placeholder': 'Введите дату начала периода'
         })
     )
     date_end = forms.DateField(
@@ -24,7 +24,7 @@ class StatisticsForm(forms.Form):
         widget=forms.DateInput(attrs={
             'class': 'form-control datetimepicker-input',
             'data-target': '#datetimepicker4',
-            'placeholder': 'Введите дату конца фильтрации (Формат YYYY-MM-DD)'
+            'placeholder': 'Введите дату конца периода'
         })
     )
 
@@ -34,7 +34,7 @@ class StatisticsForm(forms.Form):
         widget=forms.DateInput(attrs={
             'class': 'form-control datetimepicker-input',
             'data-target': '#datetimepicker5',
-            'placeholder': 'Введите дату начала фильтрации (Формат YYYY-MM-DD)'
+            'placeholder': 'Введите дату начала периода'
         })
     )
 
@@ -81,7 +81,7 @@ class RabochkaForm(forms.Form):
         widget=forms.DateInput(attrs={
             'class': 'form-control datetimepicker-input',
             'data-target': '#datetimepicker6',
-            'placeholder': 'Введите дату начала фильтрации (Формат YYYY-MM-DD)'
+            'placeholder': 'Введите дату начала периода'
         })
     )
     date_end = forms.DateField(
@@ -89,7 +89,7 @@ class RabochkaForm(forms.Form):
         widget=forms.DateInput(attrs={
             'class': 'form-control datetimepicker-input',
             'data-target': '#datetimepicker7',
-            'placeholder': 'Введите дату конца фильтрации (Формат YYYY-MM-DD)'
+            'placeholder': 'Введите дату конца периода'
         })
     )
 

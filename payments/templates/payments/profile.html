@@ -9,19 +9,19 @@
                     <h3 class="mb-0"><i class="fa fa-user-cog mr-2"></i>Профиль пользователя</h3>
                 </div>
                 <div class="card-body">
-                    <h5 class="text-primary">Информация о протоколе</h5>
+                    <h5 class="text-primary">Информация о подписке</h5>
                     {% if subscription and subscription.is_active %}
                         <div class="alert alert-success">
-                            <p><strong><i class="fa fa-shield-alt mr-2"></i>Текущий протокол:</strong> {{ subscription.get_plan_display }}</p>
-                            <p><strong><i class="fa fa-clock mr-2"></i>Протокол активен до:</strong> {{ subscription.end_date|date:"d.m.Y H:i" }}</p>
+                            <p><strong><i class="fa fa-shield-alt mr-2"></i>Текущий тариф:</strong> {{ subscription.get_plan_display }}</p>
+                            <p><strong><i class="fa fa-clock mr-2"></i>Тариф активен до:</strong> {{ subscription.end_date|date:"d.m.Y H:i" }}</p>
                             <p><strong><i class="fa fa-circle mr-2"></i>Статус:</strong> <span class="badge badge-success">Активен</span></p>
                         </div>
                     {% else %}
                         <div class="alert alert-warning">
-                            <p><strong><i class="fa fa-exclamation-triangle mr-2"></i>Текущий протокол:</strong> Не активирован</p>
+                            <p><strong><i class="fa fa-exclamation-triangle mr-2"></i>Текущий тариф:</strong> Не подключен</p>
                             <p><strong><i class="fa fa-circle mr-2"></i>Статус:</strong> <span class="badge badge-warning">Неактивен</span></p>
                             <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary glados-btn">
-                                <i class="fa fa-rocket mr-2"></i>Активировать протокол
+                                <i class="fa fa-rocket mr-2"></i>Тарифы
                             </a>
                         </div>
                     {% endif %}
@@ -34,7 +34,7 @@
                                     <tr>
                                         <th>Дата</th>
                                         <th>Сумма</th>
-                                        <th>Протокол</th>
+                                        <th>Тариф</th>
                                         <th>Статус</th>
                                         <th>Действия</th>
                                     </tr>
