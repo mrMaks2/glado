@@ -1,13 +1,37 @@
 from django import forms
 from datetime import timedelta
+from api_tokens.models import UserWBToken
 
 class StatisticsForm(forms.Form):
+    CHOICE_TYPE = [
+        ('article', 'По артикулу'),
+        ('token', 'По токену (все артикулы)'),
+    ]
+    
+    choice_type = forms.ChoiceField(
+        choices=CHOICE_TYPE,
+        initial='article',
+        widget=forms.RadioSelect(attrs={
+            'class': 'form-check-input',
+        })
+    )
 
     article = forms.CharField(
         label='Артикул товара',
+        required=False,
         widget=forms.TextInput(attrs={
             'class': 'form-control',
             'placeholder': 'Введите артикул товара'
+        })
+    )
+
+    token = forms.ModelChoiceField(
+        queryset=UserWBToken.objects.none(),
+        required=False,
+        empty_label="Выберите токен",
+        label='Токен',
+        widget=forms.Select(attrs={
+            'class': 'form-control',
         })
     )
 
@@ -48,12 +72,33 @@ class StatisticsForm(forms.Form):
         })
     )
 
+    def __init__(self, *args, **kwargs):
+        self.user = kwargs.pop('user', None)
+        super().__init__(*args, **kwargs)
+        
+        if self.user:
+            # Фильтруем токены только для текущего пользователя
+            self.fields['token'].queryset = UserWBToken.objects.filter(
+                user=self.user, 
+                is_active=True,
+                deleted_at__isnull=True
+            )
+
     def clean(self):
         cleaned_data = super().clean()
+        choice_type = cleaned_data.get('choice_type')
+        article = cleaned_data.get('article')
+        token = cleaned_data.get('token')
         date_start = cleaned_data.get('date_start')
         date_end = cleaned_data.get('date_end')
         date_start_2 = cleaned_data.get('date_start_2')
-        date_end_2 = cleaned_data.get('date_end_2')  # ИСПРАВЛЕНИЕ: получаем значение
+        date_end_2 = cleaned_data.get('date_end_2')
+
+        # Проверка выбора типа
+        if choice_type == 'article' and not article:
+            self.add_error('article', 'Для поиска по артикулу необходимо указать артикул')
+        elif choice_type == 'token' and not token:
+            self.add_error('token', 'Для поиска по токену необходимо выбрать токен')
 
         # Автоматически устанавливаем date_end_2, если заполнены date_start, date_end и date_start_2
         if date_start and date_end and date_start_2 and not date_end_2:
@@ -61,7 +106,7 @@ class StatisticsForm(forms.Form):
             delta_days = (date_end - date_start).days
             
             # Устанавливаем date_end_2 как date_start_2 + delta_days дней
-            cleaned_data['date_end_2'] = date_start_2 + timedelta(days=delta_days)  # ИСПРАВЛЕНИЕ: сохраняем в cleaned_data
+            cleaned_data['date_end_2'] = date_start_2 + timedelta(days=delta_days)
 
         return cleaned_data
     

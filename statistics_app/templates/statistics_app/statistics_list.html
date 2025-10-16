@@ -19,11 +19,53 @@
     <div class="container">
         <form method="post" action="">
             {% csrf_token %}
+            <!-- Выбор типа поиска -->
             <div class="row">
+                <div class="col-md-12 my-2">
+                    <h6>Выберите тип поиска</h6>
+                    <div class="form-group">
+                        {% for choice in form.choice_type %}
+                            <div class="form-check form-check-inline">
+                                {{ choice.tag }}
+                                <label class="form-check-label" for="{{ choice.id_for_label }}">
+                                    {{ choice.choice_label }}
+                                </label>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- Поле для артикула -->
+            <div class="row" id="article-field">
                 <div class="col-md-12 my-2">
                     <h6>Введите артикул товара</h6>
                     <div class="form-group">
                         {{ form.article }}
+                        {% if form.article.errors %}
+                            <div class="text-danger">
+                                {% for error in form.article.errors %}
+                                    {{ error }}
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- Поле для выбора токена -->
+            <div class="row" id="token-field" style="display: none;">
+                <div class="col-md-12 my-2">
+                    <h6>Выберите токен</h6>
+                    <div class="form-group">
+                        {{ form.token }}
+                        {% if form.token.errors %}
+                            <div class="text-danger">
+                                {% for error in form.token.errors %}
+                                    {{ error }}
+                                {% endfor %}
+                            </div>
+                        {% endif %}
                     </div>
                 </div>
             </div>
@@ -74,7 +116,12 @@
             <div style="width: 100vw; margin-left: calc(-50vw + 50%);" class="mb-5">
                 <div class="table-responsive">
                     <div style="text-align: center; padding: 10px 0;">
-                        <h4>Статистика рекламы для {{product_name}} за период: {{ total_interval }}</h4>
+                        {% if choice_type == 'article' %}
+                            <h4>Статистика рекламы для {{product_name}} ({{article_number}}) за период: {{ total_interval }}</h4>
+                        {% elif choice_type == 'token' %}
+                            <h4>Статистика рекламы для токена "{{token_name}}" ({{articles_count}} артикулов) за период: {{ total_interval }}</h4>
+                        {% endif %}
+                        
                         {% if stats_data_2 %}
                             <h5>Сравнительная статистика с периодом: {{ comparison_interval }}</h5>
                         {% endif %}
@@ -1372,6 +1419,36 @@
             </div>
 
             <script>
+            document.addEventListener('DOMContentLoaded', function() {
+                const choiceTypeRadios = document.querySelectorAll('input[name="choice_type"]');
+                const articleField = document.getElementById('article-field');
+                const tokenField = document.getElementById('token-field');
+                
+                function toggleFields() {
+                    const selectedValue = document.querySelector('input[name="choice_type"]:checked').value;
+                    
+                    if (selectedValue === 'article') {
+                        articleField.style.display = 'block';
+                        tokenField.style.display = 'none';
+                        // Очищаем поле токена при переключении
+                        document.getElementById('id_token').value = '';
+                    } else {
+                        articleField.style.display = 'none';
+                        tokenField.style.display = 'block';
+                        // Очищаем поле артикула при переключении
+                        document.getElementById('id_article').value = '';
+                    }
+                }
+                
+                // Инициализация при загрузке
+                toggleFields();
+                
+                // Обработка изменений
+                choiceTypeRadios.forEach(radio => {
+                    radio.addEventListener('change', toggleFields);
+                });
+            });
+
             $(document).ready(function() {
                 // Функция для обработки раскрытия/скрытия строк
                 function setupRowExpansion(tableId) {

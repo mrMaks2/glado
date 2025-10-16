@@ -44,11 +44,13 @@ def statistics_list_view(request):
         return redirect('accounts:login')
     
     context = {}
-    form = StatisticsForm(request.POST or None)
+    form = StatisticsForm(request.POST or None, user=user)
     context['form'] = form
 
     if request.method == 'POST' and form.is_valid():
-        article_number = form.cleaned_data.get('article').strip()
+        choice_type = form.cleaned_data.get('choice_type')
+        article_number = form.cleaned_data.get('article', '').strip()
+        token = form.cleaned_data.get('token')
         date_start = form.cleaned_data.get('date_start')
         date_end = form.cleaned_data.get('date_end')
         date_start_2 = form.cleaned_data.get('date_start_2')
@@ -57,22 +59,61 @@ def statistics_list_view(request):
         date_start_str = date_start.strftime('%Y-%m-%d')
         date_end_str = date_end.strftime('%Y-%m-%d')
 
-        data_range_1 = Statics.objects.filter(user=user, article_number_WB=article_number, date__range=(date_start_str, date_end_str))
-        if not data_range_1.exists():
-            context['error'] = f'Данные для артикула {article_number} за указанный период не найден'
+        # Базовый запрос с фильтрами по пользователю и дате
+        base_query = Statics.objects.filter(
+            user=user, 
+            date__range=(date_start_str, date_end_str)
+        )
 
-        product_name = data_range_1.first().product_name
-        context['product_name'] = product_name
-        context['article_number'] = article_number
-        context['total_interval'] = f"{date_start.strftime('%d.%m.%Y')} - {date_end.strftime('%d.%m.%Y')}"
+        # В зависимости от выбранного типа формируем запрос
+        if choice_type == 'article' and article_number:
+            # Поиск по конкретному артикулу
+            data_range_1 = base_query.filter(article_number_WB=article_number)
+            if not data_range_1.exists():
+                context['error'] = f'Данные для артикула {article_number} за указанный период не найдены'
+            else:
+                product_name = data_range_1.first().product_name
+                context['product_name'] = product_name
+                context['article_number'] = article_number
+                context['total_interval'] = f"{date_start.strftime('%d.%m.%Y')} - {date_end.strftime('%d.%m.%Y')}"
+                context['choice_type'] = 'article'
 
-        stats_data = prepare_statistics_data(data_range_1, date_start, date_end)
-        context['stats_data'] = stats_data
+                stats_data = prepare_statistics_data(data_range_1, date_start, date_end)
+                context['stats_data'] = stats_data
 
-        if date_start_2 and date_end_2:
+        elif choice_type == 'token' and token:
+            # Поиск по токену (все артикулы этого токена)
+            data_range_1 = base_query.filter(token=token)
+            if not data_range_1.exists():
+                context['error'] = f'Данные для токена {token.token_name} за указанный период не найдены'
+            else:
+                # Получаем все уникальные артикулы для этого токена
+                articles = data_range_1.values_list('article_number_WB', flat=True).distinct()
+                context['token_name'] = token.token_name
+                context['articles_count'] = len(articles)
+                context['total_interval'] = f"{date_start.strftime('%d.%m.%Y')} - {date_end.strftime('%d.%m.%Y')}"
+                context['choice_type'] = 'token'
+
+                stats_data = prepare_statistics_data(data_range_1, date_start, date_end)
+                context['stats_data'] = stats_data
+
+        # Обработка второго периода для сравнения
+        if date_start_2 and date_end_2 and 'error' not in context:
             date_start_str_2 = date_start_2.strftime('%Y-%m-%d')
             date_end_str_2 = date_end_2.strftime('%Y-%m-%d')
-            data_range_2 = Statics.objects.filter(user=user, article_number_WB=article_number, date__range=(date_start_str_2, date_end_str_2))
+            
+            base_query_2 = Statics.objects.filter(
+                user=user, 
+                date__range=(date_start_str_2, date_end_str_2)
+            )
+            
+            if choice_type == 'article' and article_number:
+                data_range_2 = base_query_2.filter(article_number_WB=article_number)
+            elif choice_type == 'token' and token:
+                data_range_2 = base_query_2.filter(token=token)
+            else:
+                data_range_2 = Statics.objects.none()
+            
             if data_range_2.exists():
                 stats_data_2 = prepare_statistics_data(data_range_2, date_start_2, date_end_2)
                 context['stats_data_2'] = stats_data_2
