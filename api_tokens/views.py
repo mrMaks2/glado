@@ -12,6 +12,8 @@ from django.core.exceptions import ValidationError
 import hashlib
 from django.contrib.auth.decorators import login_required
 from statistics_app.models import User
+from api_tokens.forms import UserWbAPITokenEditForm
+from statistics_app.models import Statics
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('api_tokens.views')
@@ -277,3 +279,52 @@ def check_redis_connection():
         return True
     except redis.ConnectionError:
         return False
+    
+@login_required
+@check_subscription_required
+def update_token(request, token_id):
+    """Обновление существующего токена с сохранением существующей статистики"""
+    try:
+        user = User.objects.get(id=request.user.id)
+    except User.DoesNotExist:
+        messages.error(request, 'Пользователь не найден.')
+        return redirect('accounts:login')
+    
+    token = get_object_or_404(UserWBToken, id=token_id, user=user)
+    
+    if request.method == 'POST':
+        form = UserWbAPITokenEditForm(request.POST, token_instance=token)
+        
+        if form.is_valid():
+            api_token_wb = form.cleaned_data.get('api_token_wb')
+            
+            # Простая проверка формата токена (минимальная валидация)
+            if not api_token_wb or len(api_token_wb.strip()) < 10:
+                messages.error(request, 'Токен слишком короткий. Проверьте правильность ввода.')
+                return render(request, 'api_tokens/update_token.html', {
+                    'form': form,
+                    'token': token
+                })
+            
+            try:
+
+                # Обновляем только значение токена
+                token.wb_api_token = api_token_wb
+                token.save()
+                
+                logger.info(f"Токен {token.token_name} обновлен. Статистические данные сохранены.")
+                
+                messages.success(request, f'Токен "{token.token_name}" успешно обновлен! Все статистические данные сохранены и привязаны к новому токену.')
+                return redirect('api_tokens:api_token_register')
+                
+            except Exception as e:
+                logger.error(f"Ошибка при обновлении токена {token.id}: {e}")
+                messages.error(request, f'Произошла ошибка при обновлении токена: {e}')
+    
+    else:
+        form = UserWbAPITokenEditForm(token_instance=token)
+    
+    return render(request, 'api_tokens/update_token.html', {
+        'form': form,
+        'token': token
+    })

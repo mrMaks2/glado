@@ -6,10 +6,10 @@
 {% if user|requires_subscription %}
     <div class="container mt-5">
         <div class="alert alert-warning text-center">
-            <h4>Требуется активация протокола</h4>
+            <h4>Требуется активация подписки</h4>
             <p>Для доступа к функциям необходимо активировать подписку.</p>
             <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary">
-                Активировать протокол
+                Активировать подписку
             </a>
         </div>
     </div>
@@ -68,13 +68,20 @@
                                 <strong class="text-info">{{ token.token_name }}</strong>
                                 <br><small class="text-muted">Добавлен: {{ token.created_at|date:"d.m.Y" }}</small>
                             </div>
-                            <form method="post" action="{% url 'api_tokens:delete_token' token.id %}" class="d-inline">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-sm btn-outline-danger" 
-                                        onclick="return confirm('Вы уверены, что хотите удалить токен {{ token.token_name }}?')">
-                                    <i class="fa fa-trash"></i>
-                                </button>
-                            </form>
+                            <div class="btn-group btn-group-sm">
+                                <a href="{% url 'api_tokens:update_token' token.id %}" class="btn btn-outline-warning" 
+                                title="Обновить токен">
+                                    <i class="fa fa-edit"></i>
+                                </a>
+                                <form method="post" action="{% url 'api_tokens:delete_token' token.id %}" class="d-inline">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-outline-danger" 
+                                            onclick="return confirm('Вы уверены, что хотите удалить токен {{ token.token_name }}?')"
+                                            title="Удалить токен">
+                                        <i class="fa fa-trash"></i>
+                                    </button>
+                                </form>
+                            </div>
                         </div>
                         {% endfor %}
                     </div>

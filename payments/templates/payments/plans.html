@@ -10,14 +10,15 @@
                 </div>
                 <div class="card-body">
                     <div class="row">
-                        <div class="col-md-12">
-                            <div class="card mb-4">
+                        <!-- Базовый тариф -->
+                        <div class="col-md-6">
+                            <div class="card mb-4 h-100">
                                 <div class="card-header bg-primary text-white text-center">
                                     <h4 class="mb-0">Базовый тариф</h4>
                                 </div>
-                                <div class="card-body text-center">
+                                <div class="card-body text-center d-flex flex-column">
                                     <h2 class="text-primary">990 руб/месяц</h2>
-                                    <ul class="list-unstyled my-4">
+                                    <ul class="list-unstyled my-4 flex-grow-1">
                                         <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> Полный доступ к аналитике</li>
                                         <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> Воронка продаж и рабочка</li>
                                         <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> Сравнительная аналитика</li>
@@ -27,10 +28,33 @@
                                     <form method="post" action="{% url 'payments:create_payment' %}">
                                         {% csrf_token %}
                                         <input type="hidden" name="plan_type" value="beginner">
-                                        <button type="submit" class="btn btn-primary btn-lg glados-btn">
+                                        <button type="submit" class="btn btn-primary btn-lg glados-btn w-100">
                                             <i class="fa fa-rocket mr-2"></i>Активировать подписку
                                         </button>
                                     </form>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Премиум тариф -->
+                        <div class="col-md-6">
+                            <div class="card mb-4 h-100">
+                                <div class="card-header bg-warning text-dark text-center">
+                                    <h4 class="mb-0">Премиум тариф</h4>
+                                </div>
+                                <div class="card-body text-center d-flex flex-column">
+                                    <h2 class="text-warning">{% comment %} 1490 руб/месяц {% endcomment %}</h2>
+                                    <ul class="list-unstyled my-4 flex-grow-1">
+                                        <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> {% comment %} Все возможности Базового тарифа {% endcomment %}</li>
+                                        <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> {% comment %} Расширенная аналитика {% endcomment %}</li>
+                                        <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> {% comment %} Приоритетная поддержка {% endcomment %}</li>
+                                        <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> {% comment %} Неограниченное количество API токенов {% endcomment %}</li>
+                                        <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> {% comment %} Персональный менеджер {% endcomment %}</li>
+                                        <li class="mb-2"><i class="fa fa-check text-success mr-2"></i> {% comment %} Кастомные отчеты {% endcomment %}</li>
+                                    </ul>
+                                    <button type="button" class="btn btn-secondary btn-lg w-100" disabled>
+                                        <i class="fa fa-clock mr-2"></i>Скоро
+                                    </button>
                                 </div>
                             </div>
                         </div>

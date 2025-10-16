@@ -30,12 +30,12 @@ class Payment(models.Model):
     
     SUBSCRIPTION_PLANS = {
         'beginner': {
-            'amount': 999.00,
+            'amount': 990.00,
             'duration_days': 30,
             'name': 'Базовый'
         },
         'advanced': {
-            'amount': 1499.00,
+            'amount': 1490.00,
             'duration_days': 30,
             'name': 'Премиум'
         }
