@@ -79,6 +79,17 @@ class StatisticsForm(forms.Form):
             cleaned_data['date_end_2'] = date_start_2 + timedelta(days=delta_days)
         return cleaned_data
     
+    def get_choice_type(self):
+        cleaned_data = self.cleaned_data if hasattr(self, 'cleaned_data') else {}
+        article = (cleaned_data.get('article') or '').strip()
+        token = cleaned_data.get('token')
+        
+        if article:
+            return 'article'
+        elif token:
+            return 'token'
+        return None
+    
 
 class RabochkaForm(forms.Form):
 
