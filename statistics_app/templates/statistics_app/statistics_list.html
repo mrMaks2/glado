@@ -181,8 +181,9 @@
                             </tr>
                         </thead>
                         <tbody>
-                            {% for article_number, article_data in stats_data.articles_data.items %}
-                                {% for date in stats_data.dates %}
+                        {% for article_number, article_data in stats_data.articles_data.items %}
+                            {% for date in stats_data.dates %}
+                                {% if article_data|get_item:date %}
                                     {% with day_stats=article_data|get_item:date %}
                                     {% with day_name=stats_data.dates_data|get_item:date|get_item:'day_name' %}
                                     {% if day_stats.all %}
