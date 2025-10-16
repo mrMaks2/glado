@@ -268,7 +268,6 @@ def prepare_statistics_data(queryset, date_start, date_end):
         stats_data['articles_data'][article_number][date_str]['rack'] = calculate_detailed_metrics(stat, 'rack')
         
         # Также сохраняем в старую структуру для обратной совместимости
-        # (если она используется в шаблонах)
         if article_number not in stats_data['daily_stats'][date_str]:
             stats_data['daily_stats'][date_str][article_number] = {}
         
@@ -306,8 +305,8 @@ def prepare_statistics_data(queryset, date_start, date_end):
         else:
             total['ad_ctr'] = 0
 
-        if total['ad_views'] > 0:
-            total['ctr'] = round((total['ad_clicks'] / total['ad_views']) * 100, 2)
+        if total['views'] > 0:
+            total['ctr'] = round((total['clicks'] / total['views']) * 100, 2)
         else:
             total['ctr'] = 0
         
@@ -336,8 +335,8 @@ def prepare_statistics_data(queryset, date_start, date_end):
             total['cr2'] = 0
         
         # CV = заказы / показы * 100
-        if total['ad_views'] > 0:
-            total['cv'] = round((total['ad_orders_count'] / total['ad_views']) * 100, 2)
+        if total['views'] > 0:
+            total['cv'] = round((total['orders_count'] / total['views']) * 100, 2)
         else:
             total['cv'] = 0
         
