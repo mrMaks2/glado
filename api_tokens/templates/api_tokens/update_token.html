@@ -1,0 +1,74 @@
+<!-- templates/api_tokens/update_token.html -->
+{% extends 'base.html' %}
+{% block title %}Обновление WB API токена{% endblock %}
+{% block content %}
+{% load subscription_tags %}
+{% if user|requires_subscription %}
+    <div class="container mt-5">
+        <div class="alert alert-warning text-center">
+            <h4>Требуется активация подписки</h4>
+            <p>Для доступа к функциям необходимо активировать подписку.</p>
+            <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary">
+                Активировать подписку
+            </a>
+        </div>
+    </div>
+{% else %}
+<div class="row d-flex justify-content-center align-items-center m-0" style="min-height: 80vh;">
+    <div class="text-center w-100" style="max-width: 500px;">
+        <div class="card rounded-card shadow">
+            <div class="card-header glados-header">
+                <h3 class="mb-0"><i class="fa fa-edit mr-2"></i>Обновление токена</h3>
+            </div>
+            <div class="card-body">
+                <div class="alert alert-info mb-4">
+                    <strong><i class="fa fa-info-circle mr-2"></i>Важно:</strong> 
+                    При обновлении токена все ваши существующие статистические данные сохранятся и будут привязаны к новому токену.
+                </div>
+                
+                <div class="mb-4 p-3 bg-card border-color rounded">
+                    <h5 class="text-info">{{ token.token_name }}</h5>
+                    <p class="text-muted">Добавлен: {{ token.created_at|date:"d.m.Y" }}</p>
+                    {% with stats_count=token.stats.count %}
+                        <p class="text-success">
+                            <i class="fa fa-database mr-1"></i>
+                            Сохранится записей статистики: {{ stats_count }}
+                        </p>
+                    {% endwith %}
+                </div>
+                
+                {% if messages %}
+                    {% for message in messages %}
+                        <div class="alert alert-{{ message.tags }}">{{ message }}</div>
+                    {% endfor %}
+                {% endif %}
+                
+                <form method="post">
+                    {% csrf_token %}
+                    
+                    <div class="mb-3 text-left">
+                        <h6><label for="{{ form.api_token_wb.id_for_label }}" class="form-label text-primary">{{ form.api_token_wb.label }}</label></h6>
+                        {{ form.api_token_wb }}
+                        {% if form.api_token_wb.help_text %}
+                        <div class="form-text text-muted">{{ form.api_token_wb.help_text }}</div>
+                        {% endif %}
+                        {% if form.api_token_wb.errors %}
+                        <div class="text-danger small">{{ form.api_token_wb.errors }}</div>
+                        {% endif %}
+                    </div>
+                    
+                    <div class="d-flex gap-2 justify-content-center">
+                        <button type="submit" class="btn btn-primary glados-btn">
+                            <i class="fa fa-save mr-2"></i>Обновить токен
+                        </button>
+                        <a href="{% url 'api_tokens:api_token_register' %}" class="btn btn-outline-secondary">
+                            <i class="fa fa-times mr-2"></i>Отмена
+                        </a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

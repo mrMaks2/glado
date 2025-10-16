@@ -37,3 +37,35 @@ class UserWbAPITokenForm(forms.Form):
         if hasattr(self, 'user'):
             return self.user
         return None
+    
+class UserWbAPITokenEditForm(forms.Form):
+    api_token_wb = forms.CharField(
+        label='WB API токен',
+        help_text='Введите новый API токен с правами на чтение на все категории!',
+        widget=forms.TextInput(attrs={
+            'class': 'form-control',
+            'placeholder': 'Введите новый WB API токен'
+        })
+    )
+
+    def __init__(self, *args, **kwargs):
+        self.token_instance = kwargs.pop('token_instance', None)
+        super().__init__(*args, **kwargs)
+
+    def clean_api_token_wb(self):
+        api_token_wb = self.cleaned_data.get('api_token_wb')
+        
+        if self.token_instance and self.token_instance.user:
+            # Проверяем, не используется ли уже этот токен у других активных токенов пользователя
+            import hashlib
+            token_hash = hashlib.sha256(api_token_wb.encode()).hexdigest()
+            
+            existing_tokens = UserWBToken.objects.filter(
+                user=self.token_instance.user,
+                deleted_at__isnull=True
+            ).exclude(id=self.token_instance.id)
+            
+            if existing_tokens.filter(token_hash=token_hash).exists():
+                raise ValidationError('Токен с таким значением уже существует среди ваших активных токенов.')
+        
+        return api_token_wb
