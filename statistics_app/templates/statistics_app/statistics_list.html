@@ -25,9 +25,10 @@
                     <h6>Выберите тип поиска</h6>
                     <div class="form-group">
                         {% for choice in form.choice_type %}
-                            <div class="form-check form-check-inline">
+                            <div class="form-check form-check-inline custom-radio">
                                 {{ choice.tag }}
                                 <label class="form-check-label" for="{{ choice.id_for_label }}">
+                                    <span class="radio-custom"></span>
                                     {{ choice.choice_label }}
                                 </label>
                             </div>
@@ -1424,6 +1425,10 @@
                 const articleField = document.getElementById('article-field');
                 const tokenField = document.getElementById('token-field');
                 
+                // Добавляем классы для анимации
+                articleField.classList.add('field-transition');
+                tokenField.classList.add('field-transition');
+                
                 function toggleFields() {
                     const selectedValue = document.querySelector('input[name="choice_type"]:checked').value;
                     
@@ -1431,12 +1436,16 @@
                         articleField.style.display = 'block';
                         tokenField.style.display = 'none';
                         // Очищаем поле токена при переключении
-                        document.getElementById('id_token').value = '';
+                        if (document.getElementById('id_token')) {
+                            document.getElementById('id_token').value = '';
+                        }
                     } else {
                         articleField.style.display = 'none';
                         tokenField.style.display = 'block';
                         // Очищаем поле артикула при переключении
-                        document.getElementById('id_article').value = '';
+                        if (document.getElementById('id_article')) {
+                            document.getElementById('id_article').value = '';
+                        }
                     }
                 }
                 
@@ -1446,6 +1455,17 @@
                 // Обработка изменений
                 choiceTypeRadios.forEach(radio => {
                     radio.addEventListener('change', toggleFields);
+                });
+
+                // Добавляем обработчики для улучшения UX
+                choiceTypeRadios.forEach(radio => {
+                    radio.addEventListener('focus', function() {
+                        this.parentElement.classList.add('focused');
+                    });
+                    
+                    radio.addEventListener('blur', function() {
+                        this.parentElement.classList.remove('focused');
+                    });
                 });
             });
 
