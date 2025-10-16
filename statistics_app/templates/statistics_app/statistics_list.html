@@ -19,77 +19,23 @@
     <div class="container">
         <form method="post" action="">
             {% csrf_token %}
-            <!-- Выбор типа поиска -->
             <div class="row">
-                <div class="col-md-12 my-2">
-                    <h6>Выберите тип поиска</h6>
-                    <div class="form-group">
-                        <div class="radio-group">
-                            <div class="radio-item">
-                                <input type="radio" id="choice_type_0" name="choice_type" value="article" 
-                                       {% if form.choice_type.value == 'article' %}checked{% endif %}>
-                                <label for="choice_type_0" class="radio-label">
-                                    <span class="radio-custom"></span>
-                                    По артикулу
-                                </label>
-                            </div>
-                            <div class="radio-item">
-                                <input type="radio" id="choice_type_1" name="choice_type" value="token"
-                                       {% if form.choice_type.value == 'token' %}checked{% endif %}>
-                                <label for="choice_type_1" class="radio-label">
-                                    <span class="radio-custom"></span>
-                                    По токену
-                                </label>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Поле для артикула -->
-            <div class="row" id="article-field">
-                <div class="col-md-12 my-2">
+                <div class="col-md-6 my-2">
                     <h6>Введите артикул товара</h6>
                     <div class="form-group">
-                        <input type="text" name="article" id="id_article" class="form-control" 
-                               value="{{ form.article.value|default:'' }}" 
-                               placeholder="Введите артикул WB">
-                        {% if form.article.errors %}
-                            <div class="text-danger">
-                                {% for error in form.article.errors %}
-                                    {{ error }}
-                                {% endfor %}
-                            </div>
-                        {% endif %}
+                    {{ form.article }}
+                    <small class="text-muted">Оставьте пустым, если выбираете токен</small>
                     </div>
                 </div>
-            </div>
-
-            <!-- Поле для выбора токена -->
-            <div class="row" id="token-field" style="display: none;">
-                <div class="col-md-12 my-2">
-                    <h6>Выберите токен</h6>
+                <div class="col-md-6 my-2">
+                    <h6>Или выберите кабинет (токен)</h6>
                     <div class="form-group">
-                        <select name="token" id="id_token" class="form-control">
-                            <option value="">Выберите токен</option>
-                            {% for token in form.fields.token.choices %}
-                                <option value="{{ token.0 }}" {% if form.token.value == token.0 %}selected{% endif %}>
-                                    {{ token.1 }}
-                                </option>
-                            {% endfor %}
-                        </select>
-                        {% if form.token.errors %}
-                            <div class="text-danger">
-                                {% for error in form.token.errors %}
-                                    {{ error }}
-                                {% endfor %}
-                            </div>
-                        {% endif %}
+                    {{ form.token }}
+                    <small class="text-muted">Оставьте пустым, если вводите артикул</small>
                     </div>
                 </div>
             </div>
 
-            <!-- Остальная часть формы -->
             <div class="row">
                 <div class="col-md-12 my-2">
                     <h6>Выберите диапозон дат для статистики</h6>
@@ -1445,64 +1391,20 @@
             </div>
 
             <script>
-            document.addEventListener('DOMContentLoaded', function() {
-                const choiceTypeRadios = document.querySelectorAll('input[name="choice_type"]');
-                const articleField = document.getElementById('article-field');
-                const tokenField = document.getElementById('token-field');
-                
-                function toggleFields() {
-                    const selectedValue = document.querySelector('input[name="choice_type"]:checked').value;
-                    
-                    console.log('Selected value:', selectedValue); // Для отладки
-                    
-                    if (selectedValue === 'article') {
-                        articleField.style.display = 'block';
-                        tokenField.style.display = 'none';
-                        // Очищаем поле токена при переключении
-                        if (document.getElementById('id_token')) {
-                            document.getElementById('id_token').value = '';
-                        }
-                    } else {
-                        articleField.style.display = 'none';
-                        tokenField.style.display = 'block';
-                        // Очищаем поле артикула при переключении
-                        if (document.getElementById('id_article')) {
-                            document.getElementById('id_article').value = '';
-                        }
-                    }
-                }
-                
-                // Инициализация при загрузке
-                toggleFields();
-                
-                // Обработка изменений
-                choiceTypeRadios.forEach(radio => {
-                    radio.addEventListener('change', toggleFields);
-                    console.log('Added change listener to radio:', radio.value); // Для отладки
-                });
+            (function () {
+                const article = document.getElementById("id_article");
+                const token = document.getElementById("id_token");
 
-                // Добавляем обработчики для улучшения UX
-                choiceTypeRadios.forEach(radio => {
-                    radio.addEventListener('focus', function() {
-                        this.parentElement.classList.add('focused');
-                    });
-                    
-                    radio.addEventListener('blur', function() {
-                        this.parentElement.classList.remove('focused');
-                    });
-                });
-
-                // Проверяем, есть ли сохраненное значение в форме
-                const urlParams = new URLSearchParams(window.location.search);
-                const choiceTypeParam = urlParams.get('choice_type');
-                if (choiceTypeParam) {
-                    const radioToSelect = document.querySelector(`input[name="choice_type"][value="${choiceTypeParam}"]`);
-                    if (radioToSelect) {
-                        radioToSelect.checked = true;
-                        toggleFields();
-                    }
+                if (article && token) {
+                const sync = () => {
+                    token.disabled = article.value.trim().length > 0;
+                    article.disabled = token.value !== "";
+                };
+                article.addEventListener("input", sync);
+                token.addEventListener("change", sync);
+                sync();
                 }
-            });
+            })();
 
             $(document).ready(function() {
                 // Функция для обработки раскрытия/скрытия строк
