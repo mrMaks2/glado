@@ -48,7 +48,7 @@ def statistics_list_view(request):
     context['form'] = form
 
     if request.method == 'POST' and form.is_valid():
-        choice_type = form.cleaned_data.get('choice_type')
+        choice_type = form.get_choice_type()
         article_number = form.cleaned_data.get('article', '').strip()
         token = form.cleaned_data.get('token')
         date_start = form.cleaned_data.get('date_start')
