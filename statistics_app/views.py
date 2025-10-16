@@ -229,7 +229,7 @@ def rabochka_list_view(request):
     return render(request, 'statistics_app/rabochka_list.html', context)
 
 def prepare_statistics_data(queryset, date_start, date_end):
-    """Подготовка данных статистики для отображения"""
+    """Подготовка данных статистики для отображения без агрегации"""
     stats_data = {
         'dates': [],
         'daily_stats': defaultdict(dict),
@@ -238,7 +238,8 @@ def prepare_statistics_data(queryset, date_start, date_end):
             'all': defaultdict(float),
             'search': defaultdict(float),
             'rack': defaultdict(float)
-        }
+        },
+        'articles_data': defaultdict(lambda: defaultdict(dict))  # Новый словарь для хранения данных по артикулам
     }
     
     # Собираем все даты в диапазоне
@@ -251,18 +252,29 @@ def prepare_statistics_data(queryset, date_start, date_end):
         }
         current_date += timedelta(days=1)
     
-    # Агрегируем данные по дням
+    # Собираем данные без агрегации - для каждой пары артикул-дата
     for stat in queryset:
         date_str = stat.date.strftime('%Y-%m-%d')
+        article_number = stat.article_number_WB
         
+        # Сохраняем данные для конкретного артикула и даты
         # Данные для всех типов (общие)
-        stats_data['daily_stats'][date_str]['all'] = calculate_detailed_metrics(stat, 'all')
+        stats_data['articles_data'][article_number][date_str]['all'] = calculate_detailed_metrics(stat, 'all')
         
         # Данные для поиска (АУК)
-        stats_data['daily_stats'][date_str]['search'] = calculate_detailed_metrics(stat, 'search')
+        stats_data['articles_data'][article_number][date_str]['search'] = calculate_detailed_metrics(stat, 'search')
         
         # Данные для размещения (АРК)
-        stats_data['daily_stats'][date_str]['rack'] = calculate_detailed_metrics(stat, 'rack')
+        stats_data['articles_data'][article_number][date_str]['rack'] = calculate_detailed_metrics(stat, 'rack')
+        
+        # Также сохраняем в старую структуру для обратной совместимости
+        # (если она используется в шаблонах)
+        if article_number not in stats_data['daily_stats'][date_str]:
+            stats_data['daily_stats'][date_str][article_number] = {}
+        
+        stats_data['daily_stats'][date_str][article_number]['all'] = calculate_detailed_metrics(stat, 'all')
+        stats_data['daily_stats'][date_str][article_number]['search'] = calculate_detailed_metrics(stat, 'search')
+        stats_data['daily_stats'][date_str][article_number]['rack'] = calculate_detailed_metrics(stat, 'rack')
         
         # Суммируем только базовые показатели для итогов (не проценты!)
         for metric_type in ['all', 'search', 'rack']:
@@ -274,7 +286,7 @@ def prepare_statistics_data(queryset, date_start, date_end):
             stats_data['totals'][metric_type]['ad_orders_count'] += metrics.get('ad_orders_count', 0)
             stats_data['totals'][metric_type]['ad_orders_sum'] += metrics.get('ad_orders_sum', 0)
             stats_data['totals'][metric_type]['ad_cost'] += metrics.get('ad_cost', 0)
-            stats_data['totals'][metric_type]['views'] += metrics.get('ad_views', 0) # Когдая появятся views от воронки надо заменить на "views"
+            stats_data['totals'][metric_type]['views'] += metrics.get('ad_views', 0) # Когда появятся views от воронки надо заменить на "views"
             stats_data['totals'][metric_type]['clicks'] += metrics.get('clicks', 0)
             stats_data['totals'][metric_type]['basket'] += metrics.get('basket', 0)
             stats_data['totals'][metric_type]['orders_count'] += metrics.get('orders_count', 0)
@@ -324,11 +336,6 @@ def prepare_statistics_data(queryset, date_start, date_end):
             total['cr2'] = 0
         
         # CV = заказы / показы * 100
-        # if total['ad_views'] > 0:
-        #     total['ad_cv'] = round((total['ad_orders_count'] / total['ad_views']) * 100, 2)
-        # else:
-        #     total['ad_cv'] = 0
-
         if total['ad_views'] > 0:
             total['cv'] = round((total['ad_orders_count'] / total['ad_views']) * 100, 2)
         else:
