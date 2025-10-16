@@ -24,15 +24,24 @@
                 <div class="col-md-12 my-2">
                     <h6>Выберите тип поиска</h6>
                     <div class="form-group">
-                        {% for choice in form.choice_type %}
-                            <div class="form-check form-check-inline custom-radio">
-                                {{ choice.tag }}
-                                <label class="form-check-label" for="{{ choice.id_for_label }}">
+                        <div class="radio-group">
+                            <div class="radio-item">
+                                <input type="radio" id="choice_type_0" name="choice_type" value="article" 
+                                       {% if form.choice_type.value == 'article' %}checked{% endif %}>
+                                <label for="choice_type_0" class="radio-label">
                                     <span class="radio-custom"></span>
-                                    {{ choice.choice_label }}
+                                    По артикулу
                                 </label>
                             </div>
-                        {% endfor %}
+                            <div class="radio-item">
+                                <input type="radio" id="choice_type_1" name="choice_type" value="token"
+                                       {% if form.choice_type.value == 'token' %}checked{% endif %}>
+                                <label for="choice_type_1" class="radio-label">
+                                    <span class="radio-custom"></span>
+                                    По токену
+                                </label>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -42,7 +51,9 @@
                 <div class="col-md-12 my-2">
                     <h6>Введите артикул товара</h6>
                     <div class="form-group">
-                        {{ form.article }}
+                        <input type="text" name="article" id="id_article" class="form-control" 
+                               value="{{ form.article.value|default:'' }}" 
+                               placeholder="Введите артикул WB">
                         {% if form.article.errors %}
                             <div class="text-danger">
                                 {% for error in form.article.errors %}
@@ -59,7 +70,14 @@
                 <div class="col-md-12 my-2">
                     <h6>Выберите токен</h6>
                     <div class="form-group">
-                        {{ form.token }}
+                        <select name="token" id="id_token" class="form-control">
+                            <option value="">Выберите токен</option>
+                            {% for token in form.fields.token.choices %}
+                                <option value="{{ token.0 }}" {% if form.token.value == token.0 %}selected{% endif %}>
+                                    {{ token.1 }}
+                                </option>
+                            {% endfor %}
+                        </select>
                         {% if form.token.errors %}
                             <div class="text-danger">
                                 {% for error in form.token.errors %}
@@ -70,19 +88,24 @@
                     </div>
                 </div>
             </div>
-            <!-- Форма фильтрации по дате -->
+
+            <!-- Остальная часть формы -->
             <div class="row">
                 <div class="col-md-12 my-2">
                     <h6>Выберите диапозон дат для статистики</h6>
                     <div class="form-group">
                         <div class="input-group date my-1" id="datetimepicker3" data-target-input="nearest">
-                            {{ form.date_start }}
+                            <input type="text" name="date_start" class="form-control datetimepicker-input" 
+                                   value="{{ form.date_start.value|default:'' }}"
+                                   data-target="#datetimepicker3" placeholder="Дата начала">
                             <div class="input-group-append" data-target="#datetimepicker3" data-toggle="datetimepicker">
                                 <div class="input-group-text"><i class="fa fa-calendar"></i></div>
                             </div>
                         </div>
                         <div class="input-group date my-1" id="datetimepicker4" data-target-input="nearest">
-                            {{ form.date_end }}
+                            <input type="text" name="date_end" class="form-control datetimepicker-input" 
+                                   value="{{ form.date_end.value|default:'' }}"
+                                   data-target="#datetimepicker4" placeholder="Дата окончания">
                             <div class="input-group-append" data-target="#datetimepicker4" data-toggle="datetimepicker">
                                 <div class="input-group-text"><i class="fa fa-calendar"></i></div>
                             </div>
@@ -96,13 +119,15 @@
                     <h6>Выберите начальную дату диапозона для сравнения данных (Опционально)</h6>
                     <div class="form-group">
                         <div class="input-group date my-1" id="datetimepicker5" data-target-input="nearest">
-                            {{ form.date_start_2 }}
+                            <input type="text" name="date_start_2" class="form-control datetimepicker-input" 
+                                   value="{{ form.date_start_2.value|default:'' }}"
+                                   data-target="#datetimepicker5" placeholder="Дата начала для сравнения">
                             <div class="input-group-append" data-target="#datetimepicker5" data-toggle="datetimepicker">
                                 <div class="input-group-text"><i class="fa fa-calendar"></i></div>
                             </div>
                         </div>
                     </div>
-		    <p><small>Диапозон для сравнения должен быть более ранних дат, чтобы сравнительный анализ показал корректные данные</small></p>
+                    <p><small>Диапозон для сравнения должен быть более ранних дат, чтобы сравнительный анализ показал корректные данные</small></p>
                     <button type="submit" class="btn btn-primary">Показать статистику</button>
                 </div>
             </div>
@@ -1425,12 +1450,10 @@
                 const articleField = document.getElementById('article-field');
                 const tokenField = document.getElementById('token-field');
                 
-                // Добавляем классы для анимации
-                articleField.classList.add('field-transition');
-                tokenField.classList.add('field-transition');
-                
                 function toggleFields() {
                     const selectedValue = document.querySelector('input[name="choice_type"]:checked').value;
+                    
+                    console.log('Selected value:', selectedValue); // Для отладки
                     
                     if (selectedValue === 'article') {
                         articleField.style.display = 'block';
@@ -1455,6 +1478,7 @@
                 // Обработка изменений
                 choiceTypeRadios.forEach(radio => {
                     radio.addEventListener('change', toggleFields);
+                    console.log('Added change listener to radio:', radio.value); // Для отладки
                 });
 
                 // Добавляем обработчики для улучшения UX
@@ -1467,6 +1491,17 @@
                         this.parentElement.classList.remove('focused');
                     });
                 });
+
+                // Проверяем, есть ли сохраненное значение в форме
+                const urlParams = new URLSearchParams(window.location.search);
+                const choiceTypeParam = urlParams.get('choice_type');
+                if (choiceTypeParam) {
+                    const radioToSelect = document.querySelector(`input[name="choice_type"][value="${choiceTypeParam}"]`);
+                    if (radioToSelect) {
+                        radioToSelect.checked = true;
+                        toggleFields();
+                    }
+                }
             });
 
             $(document).ready(function() {
