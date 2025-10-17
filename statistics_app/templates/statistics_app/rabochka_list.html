@@ -126,13 +126,13 @@
                             <td>Показы с РК</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.ad_views|default:0 }}
+                                    {{ article_stats.totals.all.ad_views|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.ad_views|default:0 }}</td>
+                                        <td>{{ daily_stats.ad_views|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -143,13 +143,13 @@
                             <td>Переходы в карточку с РК</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.ad_clicks|default:0 }}
+                                    {{ article_stats.totals.all.ad_clicks|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.ad_clicks|default:0 }}</td>
+                                        <td>{{ daily_stats.ad_clicks|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -160,13 +160,13 @@
                             <td>Добавления в корзину с РК</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.ad_basket|default:0 }}
+                                    {{ article_stats.totals.all.ad_basket|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.ad_basket|default:0 }}</td>
+                                        <td>{{ daily_stats.ad_basket|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -177,13 +177,13 @@
                             <td>Заказано с РК</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.ad_orders_count|default:0 }}
+                                    {{ article_stats.totals.all.ad_orders_count|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.ad_orders_count|default:0 }}</td>
+                                        <td>{{ daily_stats.ad_orders_count|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -194,13 +194,13 @@
                             <td>Сумма заказов с РК</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.ad_orders_sum|default:0 }}
+                                    {{ article_stats.totals.all.ad_orders_sum|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.ad_orders_sum|default:0 }}</td>
+                                        <td>{{ daily_stats.ad_orders_sum|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -211,13 +211,13 @@
                             <td>CTR по РК</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.ad_ctr|default:0 }}
+                                    {{ article_stats.totals.all.ad_ctr|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.ad_ctr|default:0 }}</td>
+                                        <td>{{ daily_stats.ad_ctr|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -228,13 +228,13 @@
                             <td>CR1 по РК</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.ad_cr1|default:0 }}
+                                    {{ article_stats.totals.all.ad_cr1|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.ad_cr1|default:0 }}</td>
+                                        <td>{{ daily_stats.ad_cr1|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -245,13 +245,13 @@
                             <td>CR2 по РК</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.ad_cr2|default:0 }}
+                                    {{ article_stats.totals.all.ad_cr2|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.ad_cr2|default:0 }}</td>
+                                        <td>{{ daily_stats.ad_cr2|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -262,13 +262,13 @@
                             <td>Потрачено за день на РК</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.ad_cost|default:0 }}
+                                    {{ article_stats.totals.all.ad_cost|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.ad_cost|default:0 }}</td>
+                                        <td>{{ daily_stats.ad_cost|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -279,13 +279,13 @@
                             <td>CR1 по воронке</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.cr1|default:0 }}
+                                    {{ article_stats.totals.all.cr1|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.cr1|default:0 }}</td>
+                                        <td>{{ daily_stats.cr1|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -296,13 +296,13 @@
                             <td>CR2 по воронке</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.cr2|default:0 }}
+                                    {{ article_stats.totals.all.cr2|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.cr2|default:0 }}</td>
+                                        <td>{{ daily_stats.cr2|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -313,13 +313,13 @@
                             <td>CPC по РК</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.cpc|default:0 }}
+                                    {{ article_stats.totals.all.cpc|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.cpc|default:0 }}</td>
+                                        <td>{{ daily_stats.cpc|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -330,13 +330,13 @@
                             <td>ДРР РК</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.drr_ad_orders|default:0 }}
+                                    {{ article_stats.totals.all.drr_ad_orders|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.drr_ad_orders|default:0 }}</td>
+                                        <td>{{ daily_stats.drr_ad_orders|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -347,13 +347,13 @@
                             <td>Заказано по РК</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.orders_count|default:0 }}
+                                    {{ article_stats.totals.all.orders_count|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.orders_count|default:0 }}</td>
+                                        <td>{{ daily_stats.orders_count|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -364,13 +364,13 @@
                             <td>Сумма заказов по воронке</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.orders_sum|default:0 }}
+                                    {{ article_stats.totals.all.orders_sum|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.orders_sum|default:0 }}</td>
+                                        <td>{{ daily_stats.orders_sum|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
@@ -381,13 +381,13 @@
                             <td>ДРР общий (от заказов)</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
-                                    {{ article_stats.totals.all.drr_orders|default:0 }}
+                                    {{ article_stats.totals.all.drr_orders|default:0|floatformat:2 }}
                                 {% endwith %}
                             </td>
                             {% for date in stats_data.dates %}
                                 {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                     {% if daily_stats %}
-                                        <td>{{ daily_stats.drr_orders|default:0 }}</td>
+                                        <td>{{ daily_stats.drr_orders|default:0|floatformat:2 }}</td>
                                     {% else %}
                                         <td>0</td>
                                     {% endif %}
