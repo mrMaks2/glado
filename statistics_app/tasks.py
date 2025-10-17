@@ -12,6 +12,7 @@ from django.db import transaction
 import asyncio
 import aiohttp
 from asgiref.sync import sync_to_async
+from celery.exceptions import MaxRetriesExceededError
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.tasks')
@@ -67,7 +68,17 @@ def process_all_users_advertising_stats(interval=1, token_id=None):
         
         for token in active_tokens:
             try:
-                process_single_user_token.delay(token.id, interval)
+                # Запускаем задачу с поддержкой повторных попыток
+                process_single_user_token.apply_async(
+                    args=[token.id, interval],
+                    retry=True,
+                    retry_policy={
+                        'max_retries': 5,
+                        'interval_start': 3600,  # 1 час
+                        'interval_step': 3600,   # +1 час каждый раз
+                        'interval_max': 3600,    # максимум 1 час между попытками
+                    }
+                )
                 logger.info(f"Задача для токена {token.token_name} пользователя {token.user.username} поставлена в очередь")
             except Exception as e:
                 logger.error(f"Ошибка при постановке задачи для токена {token.id}: {e}")
@@ -75,10 +86,10 @@ def process_all_users_advertising_stats(interval=1, token_id=None):
     except Exception as e:
         logger.error(f"Ошибка в process_all_users_advertising_stats: {e}")
 
-@shared_task
-def process_single_user_token(token_id, interval):
+@shared_task(bind=True, max_retries=5, default_retry_delay=3600)  # 3600 секунд = 1 час
+def process_single_user_token(self, token_id, interval):
     """
-    Обрабатывает статистику для одного токена пользователя
+    Обрабатывает статистику для одного токена пользователя с повторными попытками
     """
     try:
         token = UserWBToken.objects.get(id=token_id, is_active=True)
@@ -104,19 +115,130 @@ def process_single_user_token(token_id, interval):
                 logger.info(f"Успешно обработана статистика для пользователя {user.username}")
             else:
                 logger.error(f"Ошибка при обработке статистики для пользователя {user.username}")
+                # Повторный запуск при ошибке
+                raise Exception(f"Ошибка обработки данных для пользователя {user.username}")
                 
         except RuntimeError as e:
             if "asyncio.run() cannot be called from a running event loop" in str(e):
                 # Если уже в event loop, используем существующий
                 loop = asyncio.get_event_loop()
                 success = loop.run_until_complete(process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token.token_name, interval))
+                
+                if not success:
+                    raise Exception(f"Ошибка обработки данных для пользователя {user.username}")
             else:
-                raise e
+                # Повторный запуск при других ошибках asyncio
+                raise self.retry(exc=e, countdown=3600)
             
     except UserWBToken.DoesNotExist:
         logger.warning(f"Токен с ID {token_id} не найден или не активен")
+        # Не повторяем для несуществующих токенов
+        return
+        
     except Exception as e:
-        logger.error(f"Ошибка в process_single_user_token: {e}")
+        logger.error(f"Ошибка в process_single_user_token для токена {token_id}: {e}")
+        
+        # Пытаемся повторить задачу
+        try:
+            # Проверяем, нужно ли повторять для этой ошибки
+            if should_retry_for_error(e):
+                logger.warning(f"Повторный запуск задачи для токена {token_id} через 1 час (попытка {self.request.retries + 1}/5)")
+                raise self.retry(exc=e, countdown=3600)
+            else:
+                logger.error(f"Критическая ошибка для токена {token_id}, повтор не требуется: {e}")
+                return
+                
+        except MaxRetriesExceededError:
+            logger.error(f"Превышено максимальное количество попыток для токена {token_id}")
+            # Здесь можно отправить уведомление администратору
+            send_admin_notification(token_id, str(e))
+            return
+        
+def should_retry_for_error(exception):
+    """
+    Определяет, нужно ли повторять задачу для данной ошибки на основе кодов и типов ошибок WB API
+    """
+    error_message = str(exception).lower()
+    
+    # Ошибки, для которых НЕ нужно повторять (критические)
+    non_retry_errors = [
+        # Коды ошибок
+        '400', '401', '403', '404', '422',
+        # Текстовые описания
+        'invalid token',
+        'unauthorized',
+        'authentication failed',
+        'token not found',
+        'user not found',
+        'не найдено',
+        'не найден',
+        'не активен',
+        'malformed',
+        'base64 decode',
+        'signature',
+        # Структурные ошибки токена
+        'token problem',
+        'could not base64 decode',
+        'illegal base64 data'
+    ]
+    
+    # Ошибки, для которых нужно повторять (временные)
+    retry_errors = [
+        # Коды ошибок
+        '429', '500', '502', '503', '504',
+        # Текстовые описания
+        'timeout',
+        'connection error',
+        'server error',
+        'gateway error',
+        'rate limit',
+        'too many requests',
+        'limited by',
+        'временная ошибка',
+        'network error',
+        'service unavailable',
+        'internal server error'
+    ]
+    
+    # Проверяем HTTP коды ошибок в сообщении
+    import re
+    http_codes = re.findall(r'\b(\d{3})\b', error_message)
+    for code in http_codes:
+        if code in ['429', '500', '502', '503', '504']:
+            return True
+        if code in ['400', '401', '403', '404', '422']:
+            return False
+    
+    # Проверяем, является ли ошибка не повторяемой
+    for non_retry in non_retry_errors:
+        if non_retry in error_message:
+            logger.warning(f"Критическая ошибка, повтор не требуется: {error_message}")
+            return False
+    
+    # Проверяем, является ли ошибка повторяемой
+    for retry in retry_errors:
+        if retry in error_message:
+            logger.info(f"Временная ошибка, требуется повтор: {error_message}")
+            return True
+    
+    # По умолчанию повторяем для неизвестных ошибок (на случай временных проблем)
+    logger.warning(f"Неизвестная ошибка, повтор по умолчанию: {error_message}")
+    return True
+
+def send_admin_notification(token_id, error_message):
+    """
+    Отправляет уведомление администратору о критической ошибке
+    """
+    try:
+        # Логируем критическую ошибку
+        logger.critical(f"КРИТИЧЕСКАЯ ОШИБКА: Превышено количество попыток для токена {token_id}. Ошибка: {error_message}")
+        
+        # Здесь можно добавить отправку email, сообщения в телеграм и т.д.
+        # Например:
+        # send_email_to_admin(f"Ошибка обработки токена {token_id}", error_message)
+        
+    except Exception as e:
+        logger.error(f"Ошибка при отправке уведомления администратору: {e}")
 
 async def process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token_name, interval=1):
     """Асинхронная версия обработки данных"""
