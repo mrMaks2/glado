@@ -103,13 +103,24 @@
                     <tbody>
                         <tr>
                             <td rowspan="18" style="width: 350px;">
-                                {% with img_url=img_urls|index:article_index %}
-                                {% if img_url %}
-                                    <img src="{{ img_url }}" alt="product img" 
-                                        style="max-width: 100%; height: auto; display: block; margin: 0 auto;">
-                                {% else %}
-                                    <div style="text-align: center; color: #666;">Нет изображения</div>
-                                {% endif %}
+                                {% with first_date=stats_data.dates|first %}
+                                    {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:first_date|get_item:'all' %}
+                                        {% if daily_stats.img_url %}
+                                            <img src="{{ daily_stats.img_url }}" alt="product img" 
+                                                style="max-width: 100%; height: auto; display: block; margin: 0 auto;">
+                                        {% else %}
+                                            {% with img_url=img_urls|index:article_index %}
+                                                {% if img_url %}
+                                                    <img src="{{ img_url }}" alt="product img" 
+                                                        style="max-width: 100%; height: auto; display: block; margin: 0 auto;">
+                                                {% else %}
+                                                    <div style="text-align: center; color: #666; padding: 20px;">
+                                                        Нет изображения
+                                                    </div>
+                                                {% endif %}
+                                            {% endwith %}
+                                        {% endif %}
+                                    {% endwith %}
                                 {% endwith %}
                             </td>
                             <td>Показы с РК</td>
