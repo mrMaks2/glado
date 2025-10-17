@@ -182,10 +182,10 @@
                         </thead>
                         <tbody>
                         {% for date in stats_data.dates %}
-                            {% for article_number, article_data in stats_data.daily_stats|get_item:date|default:{}|items %}
+                            {% for article_number, article_data in stats_data.daily_stats|get_item:date|default_if_none:{}|items %}
                                 {% if article_data.all %}
-                                {% with day_stats=article_data %}
-                                {% with day_name=stats_data.dates_data|get_item:date|get_item:'day_name' %}
+                                    {% with day_stats=article_data %}
+                                    {% with day_name=stats_data.dates_data|get_item:date|get_item:'day_name'|default:'' %}
                                     <!-- Основная строка: Воронка продаж -->
                                     <tr class="parent-row" data-id="main-{{ article_number }}-{{ forloop.parentloop.counter }}-{{ forloop.counter }}">
                                         <td class="details-control">
