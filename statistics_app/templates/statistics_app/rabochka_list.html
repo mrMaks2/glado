@@ -88,7 +88,7 @@
                         {% endif %}
                     </div>
 
-                    <table id="statsTable" class="table" style="min-width: {% if stats_data_2 %}1800px{% else %}1200px{% endif %};">
+                    <table id="statsTable" class="table" style="min-width: 1200px;">
                         <thead class="my-custom-header">
                             <tr>
                                 <th style="min-width: 100px;">Артикул</th>
@@ -103,7 +103,53 @@
                         </thead>
                         <tbody>
                             {% for article_number, article_data in stats_data.articles_data.items %}
-                                {% with product_info=stats_data.articles_data|get_item:article_number|get_item:stats_data.dates|first|get_item:'all' %}
+                                <!-- Вычисляем общие суммы для этого артикула -->
+                                {% with total_ad_views=0 total_ad_clicks=0 total_ad_basket=0 total_ad_orders_count=0 total_ad_orders_sum=0 total_ad_cost=0 total_orders_count=0 total_orders_sum=0 %}
+                                {% for date in stats_data.dates %}
+                                    {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                        {% if day_data %}
+                                            {% with ad_views=day_data.ad_views|default:0 %}
+                                                {% widthratio ad_views 1 1 as ad_views_int %}
+                                                {{ ad_views_int|add:total_ad_views }}
+                                            {% endwith %}
+                                            {% with ad_clicks=day_data.ad_clicks|default:0 %}
+                                                {% widthratio ad_clicks 1 1 as ad_clicks_int %}
+                                                {{ ad_clicks_int|add:total_ad_clicks }}
+                                            {% endwith %}
+                                            {% with ad_basket=day_data.ad_basket|default:0 %}
+                                                {% widthratio ad_basket 1 1 as ad_basket_int %}
+                                                {{ ad_basket_int|add:total_ad_basket }}
+                                            {% endwith %}
+                                            {% with ad_orders_count=day_data.ad_orders_count|default:0 %}
+                                                {% widthratio ad_orders_count 1 1 as ad_orders_count_int %}
+                                                {{ ad_orders_count_int|add:total_ad_orders_count }}
+                                            {% endwith %}
+                                            {% with ad_orders_sum=day_data.ad_orders_sum|default:0 %}
+                                                {% widthratio ad_orders_sum 1 1 as ad_orders_sum_int %}
+                                                {{ ad_orders_sum_int|add:total_ad_orders_sum }}
+                                            {% endwith %}
+                                            {% with ad_cost=day_data.ad_cost|default:0 %}
+                                                {% widthratio ad_cost 1 1 as ad_cost_int %}
+                                                {{ ad_cost_int|add:total_ad_cost }}
+                                            {% endwith %}
+                                            {% with orders_count=day_data.orders_count|default:0 %}
+                                                {% widthratio orders_count 1 1 as orders_count_int %}
+                                                {{ orders_count_int|add:total_orders_count }}
+                                            {% endwith %}
+                                            {% with orders_sum=day_data.orders_sum|default:0 %}
+                                                {% widthratio orders_sum 1 1 as orders_sum_int %}
+                                                {{ orders_sum_int|add:total_orders_sum }}
+                                            {% endwith %}
+                                        {% endif %}
+                                    {% endwith %}
+                                {% endfor %}
+                                
+                                <!-- Получаем информацию о товаре из первой доступной даты -->
+                                {% for date in stats_data.dates %}
+                                    {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                        {% if day_data %}
+                                            {% with product_info=day_data %}
+                                            
                                 <tr>
                                     <td rowspan="18" style="width: 100px; vertical-align: top;">
                                         {{ article_number }}
@@ -120,18 +166,7 @@
                                         {% endif %}
                                     </td>
                                     <td>Показы с РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_ad_views=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {% widthratio day_data.ad_views 1 1 as ad_views %}
-                                                        {{ ad_views|add:total_ad_views }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
+                                    <td style="font-weight: bold;">{{ total_ad_views }}</td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                             {% if day_data %}
@@ -144,18 +179,7 @@
                                 </tr>
                                 <tr>
                                     <td>Переходы в карточку с РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_ad_clicks=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {% widthratio day_data.ad_clicks 1 1 as ad_clicks %}
-                                                        {{ ad_clicks|add:total_ad_clicks }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
+                                    <td style="font-weight: bold;">{{ total_ad_clicks }}</td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                             {% if day_data %}
@@ -168,18 +192,7 @@
                                 </tr>
                                 <tr>
                                     <td>Добавления в корзину с РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_ad_basket=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {% widthratio day_data.ad_basket 1 1 as ad_basket %}
-                                                        {{ ad_basket|add:total_ad_basket }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
+                                    <td style="font-weight: bold;">{{ total_ad_basket }}</td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                             {% if day_data %}
@@ -192,18 +205,7 @@
                                 </tr>
                                 <tr>
                                     <td>Заказано с РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_ad_orders_count=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {% widthratio day_data.ad_orders_count 1 1 as ad_orders_count %}
-                                                        {{ ad_orders_count|add:total_ad_orders_count }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
+                                    <td style="font-weight: bold;">{{ total_ad_orders_count }}</td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                             {% if day_data %}
@@ -216,18 +218,7 @@
                                 </tr>
                                 <tr>
                                     <td>Сумма заказов с РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_ad_orders_sum=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {% widthratio day_data.ad_orders_sum 1 1 as ad_orders_sum %}
-                                                        {{ ad_orders_sum|add:total_ad_orders_sum }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
+                                    <td style="font-weight: bold;">{{ total_ad_orders_sum }}</td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                             {% if day_data %}
@@ -241,21 +232,11 @@
                                 <tr>
                                     <td>CTR по РК</td>
                                     <td style="font-weight: bold;">
-                                        {% with total_ad_ctr=0 count=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data and day_data.ad_ctr %}
-                                                        {{ day_data.ad_ctr|add:total_ad_ctr }}
-                                                        {% widthratio 1 1 count|add:1 as count %}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if count > 0 %}
-                                                {{ total_ad_ctr|floatformat:2 }}
-                                            {% else %}
-                                                0
-                                            {% endif %}
-                                        {% endwith %}
+                                        {% if total_ad_views > 0 %}
+                                            {{ total_ad_clicks|floatformat:2|div:total_ad_views|mul:100|floatformat:2 }}
+                                        {% else %}
+                                            0
+                                        {% endif %}
                                     </td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
@@ -270,21 +251,11 @@
                                 <tr>
                                     <td>CR1 по РК</td>
                                     <td style="font-weight: bold;">
-                                        {% with total_ad_cr1=0 count=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data and day_data.ad_cr1 %}
-                                                        {{ day_data.ad_cr1|add:total_ad_cr1 }}
-                                                        {% widthratio 1 1 count|add:1 as count %}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if count > 0 %}
-                                                {{ total_ad_cr1|floatformat:2 }}
-                                            {% else %}
-                                                0
-                                            {% endif %}
-                                        {% endwith %}
+                                        {% if total_ad_clicks > 0 %}
+                                            {{ total_ad_basket|floatformat:2|div:total_ad_clicks|mul:100|floatformat:2 }}
+                                        {% else %}
+                                            0
+                                        {% endif %}
                                     </td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
@@ -299,21 +270,11 @@
                                 <tr>
                                     <td>CR2 по РК</td>
                                     <td style="font-weight: bold;">
-                                        {% with total_ad_cr2=0 count=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data and day_data.ad_cr2 %}
-                                                        {{ day_data.ad_cr2|add:total_ad_cr2 }}
-                                                        {% widthratio 1 1 count|add:1 as count %}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if count > 0 %}
-                                                {{ total_ad_cr2|floatformat:2 }}
-                                            {% else %}
-                                                0
-                                            {% endif %}
-                                        {% endwith %}
+                                        {% if total_ad_basket > 0 %}
+                                            {{ total_ad_orders_count|floatformat:2|div:total_ad_basket|mul:100|floatformat:2 }}
+                                        {% else %}
+                                            0
+                                        {% endif %}
                                     </td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
@@ -327,18 +288,7 @@
                                 </tr>
                                 <tr>
                                     <td>Потрачено за день на РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_ad_cost=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {% widthratio day_data.ad_cost 1 1 as ad_cost %}
-                                                        {{ ad_cost|add:total_ad_cost }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
+                                    <td style="font-weight: bold;">{{ total_ad_cost }}</td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                             {% if day_data %}
@@ -352,21 +302,11 @@
                                 <tr>
                                     <td>CR1 по воронке</td>
                                     <td style="font-weight: bold;">
-                                        {% with total_cr1=0 count=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data and day_data.cr1 %}
-                                                        {{ day_data.cr1|add:total_cr1 }}
-                                                        {% widthratio 1 1 count|add:1 as count %}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if count > 0 %}
-                                                {{ total_cr1|floatformat:2 }}
-                                            {% else %}
-                                                0
-                                            {% endif %}
-                                        {% endwith %}
+                                        {% if total_ad_clicks > 0 %}
+                                            {{ total_ad_basket|floatformat:2|div:total_ad_clicks|mul:100|floatformat:2 }}
+                                        {% else %}
+                                            0
+                                        {% endif %}
                                     </td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
@@ -381,21 +321,11 @@
                                 <tr>
                                     <td>CR2 по воронке</td>
                                     <td style="font-weight: bold;">
-                                        {% with total_cr2=0 count=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data and day_data.cr2 %}
-                                                        {{ day_data.cr2|add:total_cr2 }}
-                                                        {% widthratio 1 1 count|add:1 as count %}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if count > 0 %}
-                                                {{ total_cr2|floatformat:2 }}
-                                            {% else %}
-                                                0
-                                            {% endif %}
-                                        {% endwith %}
+                                        {% if total_ad_basket > 0 %}
+                                            {{ total_ad_orders_count|floatformat:2|div:total_ad_basket|mul:100|floatformat:2 }}
+                                        {% else %}
+                                            0
+                                        {% endif %}
                                     </td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
@@ -410,21 +340,11 @@
                                 <tr>
                                     <td>CPC по РК</td>
                                     <td style="font-weight: bold;">
-                                        {% with total_cpc=0 count=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data and day_data.cpc %}
-                                                        {{ day_data.cpc|add:total_cpc }}
-                                                        {% widthratio 1 1 count|add:1 as count %}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if count > 0 %}
-                                                {{ total_cpc|floatformat:2 }}
-                                            {% else %}
-                                                0
-                                            {% endif %}
-                                        {% endwith %}
+                                        {% if total_ad_clicks > 0 %}
+                                            {{ total_ad_cost|floatformat:2|div:total_ad_clicks|floatformat:2 }}
+                                        {% else %}
+                                            0
+                                        {% endif %}
                                     </td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
@@ -439,21 +359,11 @@
                                 <tr>
                                     <td>ДРР РК</td>
                                     <td style="font-weight: bold;">
-                                        {% with total_drr_ad_orders=0 count=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data and day_data.drr_ad_orders %}
-                                                        {{ day_data.drr_ad_orders|add:total_drr_ad_orders }}
-                                                        {% widthratio 1 1 count|add:1 as count %}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if count > 0 %}
-                                                {{ total_drr_ad_orders|floatformat:2 }}
-                                            {% else %}
-                                                0
-                                            {% endif %}
-                                        {% endwith %}
+                                        {% if total_ad_orders_sum > 0 %}
+                                            {{ total_ad_cost|floatformat:2|div:total_ad_orders_sum|mul:100|floatformat:2 }}
+                                        {% else %}
+                                            0
+                                        {% endif %}
                                     </td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
@@ -467,18 +377,7 @@
                                 </tr>
                                 <tr>
                                     <td>Заказано по РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_orders_count=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {% widthratio day_data.orders_count 1 1 as orders_count %}
-                                                        {{ orders_count|add:total_orders_count }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
+                                    <td style="font-weight: bold;">{{ total_orders_count }}</td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                             {% if day_data %}
@@ -491,18 +390,7 @@
                                 </tr>
                                 <tr>
                                     <td>Сумма заказов по воронке</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_orders_sum=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {% widthratio day_data.orders_sum 1 1 as orders_sum %}
-                                                        {{ orders_sum|add:total_orders_sum }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
+                                    <td style="font-weight: bold;">{{ total_orders_sum }}</td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
                                             {% if day_data %}
@@ -516,21 +404,11 @@
                                 <tr>
                                     <td>ДРР общий (от заказов)</td>
                                     <td style="font-weight: bold;">
-                                        {% with total_drr_orders=0 count=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data and day_data.drr_orders %}
-                                                        {{ day_data.drr_orders|add:total_drr_orders }}
-                                                        {% widthratio 1 1 count|add:1 as count %}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if count > 0 %}
-                                                {{ total_drr_orders|floatformat:2 }}
-                                            {% else %}
-                                                0
-                                            {% endif %}
-                                        {% endwith %}
+                                        {% if total_orders_sum > 0 %}
+                                            {{ total_ad_cost|floatformat:2|div:total_orders_sum|mul:100|floatformat:2 }}
+                                        {% else %}
+                                            0
+                                        {% endif %}
                                     </td>
                                     {% for date in stats_data.dates %}
                                         {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
@@ -605,6 +483,11 @@
                                         </td>
                                     {% endfor %}
                                 </tr>
+                                            
+                                            {% endwith %}
+                                        {% endif %}
+                                    {% endwith %}
+                                {% endfor %}
                                 {% endwith %}
                             {% endfor %}
                         </tbody>
