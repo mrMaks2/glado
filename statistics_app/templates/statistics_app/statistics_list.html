@@ -201,7 +201,6 @@
                                                 {% if comparison_dates|length > comparison_index %}
                                                     {% with comparison_date=comparison_dates|index:comparison_index %}
                                                         {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date|get_item:article_number %}
-                                                        {% with comparison_stats=stats_data_2.daily_stats|get_item:comparison_date|get_item:article_number %}
                                                             {% if comparison_stats.all %}
                                                                 {% with comparison_day_name=stats_data_2.dates_data|get_item:comparison_date|get_item:'day_name' %}
                                                                     <td style="font-weight: bold;">{{ comparison_date|format_date_string }}<br><small>{{ comparison_day_name }}</small></td>
