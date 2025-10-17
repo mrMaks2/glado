@@ -215,11 +215,14 @@ def rabochka_list_view(request):
         else:
             # Получаем информацию о товарах
             product_names = []
+            img_urls = []
             for article in article_numbers:
                 article_data = data_range.filter(article_number_WB=article).first()
-                if article_data and article_data.product_name:
+                if article_data and article_data.product_name and article_data.img_url:
                     product_names.append(article_data.product_name)
+                    img_urls.append(article_data.img_url)
             
+            context['img_url'] = img_urls
             context['product_names'] = product_names
             context['article_numbers'] = article_numbers
             context['total_interval'] = f"{date_start.strftime('%d.%m.%Y')} - {date_end.strftime('%d.%m.%Y')}"
