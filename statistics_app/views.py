@@ -137,7 +137,7 @@ def rabochka_list_view(request):
     context['form'] = form
 
     # Определяем параметры для загрузки данных
-    article_number = None
+    article_numbers = []
     date_start = None
     date_end = None
     load_data = False
@@ -174,7 +174,7 @@ def rabochka_list_view(request):
                 context['comment_error'] = 'Запись для комментария не найдена'
 
         if comment_article:
-            article_number = comment_article
+            article_numbers = [comment_article]
             
             if preserved_date_start and preserved_date_end:
                 try:
@@ -192,36 +192,43 @@ def rabochka_list_view(request):
                     pass
 
     elif request.method == 'POST' and form.is_valid():
-        article_number = form.cleaned_data.get('article').strip()
+        article_input = form.cleaned_data.get('article', '').strip()
+        # Разделяем артикулы по запятой и очищаем от пробелов
+        article_numbers = [art.strip() for art in article_input.split(',') if art.strip()]
         date_start = form.cleaned_data.get('date_start')
         date_end = form.cleaned_data.get('date_end')
         load_data = True
 
-    if load_data and article_number and date_start and date_end:
+    if load_data and article_numbers and date_start and date_end:
         date_start_str = date_start.strftime('%Y-%m-%d')
         date_end_str = date_end.strftime('%Y-%m-%d')
 
+        # Получаем данные для всех артикулов
         data_range = Statics.objects.filter(
             user=user, 
-            article_number_WB=article_number, 
+            article_number_WB__in=article_numbers, 
             date__range=(date_start_str, date_end_str)
         ).order_by('-date')
         
         if not data_range.exists():
-            context['error'] = f'Данные для артикула {article_number} за указанный период не найден'
+            context['error'] = f'Данные для артикулов {", ".join(article_numbers)} за указанный период не найдены'
         else:
-            product_name = data_range.first().product_name
-            img_url = data_range.first().img_url
-            context['product_name'] = product_name
-            context['img_url'] = img_url
-            context['article_number'] = article_number
+            # Получаем информацию о товарах
+            product_names = []
+            for article in article_numbers:
+                article_data = data_range.filter(article_number_WB=article).first()
+                if article_data and article_data.product_name:
+                    product_names.append(article_data.product_name)
+            
+            context['product_names'] = product_names
+            context['article_numbers'] = article_numbers
             context['total_interval'] = f"{date_start.strftime('%d.%m.%Y')} - {date_end.strftime('%d.%m.%Y')}"
 
             stats_data = prepare_statistics_data(data_range, date_start, date_end)
             context['stats_data'] = stats_data
             
             form.initial = {
-                'article': article_number,
+                'article': ', '.join(article_numbers),
                 'date_start': date_start,
                 'date_end': date_end
             }
