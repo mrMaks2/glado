@@ -104,7 +104,7 @@ class UserWBToken(models.Model):
         return cls.objects.filter(token_hash=token_hash).first()
 
     def __str__(self):
-        return f"{self.token_name} ({self.user.username})"
+        return f"{self.token_name}"
 
 
 # Менеджер для удобной работы с активными токенами
