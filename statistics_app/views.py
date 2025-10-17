@@ -401,6 +401,24 @@ def prepare_statistics_data(queryset, date_start, date_end):
             total['organic_avg_order_price'] = round(total['organic_orders_sum'] / total['organic_orders_count'], 2)
         else:
             total['organic_avg_order_price'] = 0
+
+    for article_number in stats_data['articles_data']:
+        article_totals = {
+            'all': defaultdict(float),
+            'search': defaultdict(float),
+            'rack': defaultdict(float)
+        }
+        
+        for date_str in stats_data['dates']:
+            daily_data = stats_data['articles_data'][article_number].get(date_str, {})
+            for metric_type in ['all', 'search', 'rack']:
+                metrics = daily_data.get(metric_type, {})
+                for key, value in metrics.items():
+                    if isinstance(value, (int, float)):
+                        article_totals[metric_type][key] += value
+        
+        # Сохраняем итоги для артикула
+        stats_data['articles_data'][article_number]['totals'] = article_totals
     
     return stats_data
 
@@ -421,6 +439,7 @@ def calculate_detailed_metrics(stat, metric_type):
         metrics['clicks'] = stat.total_clicks or 0
         metrics['basket'] = stat.total_basket or 0
         metrics['comments'] = stat.comments or ''
+        metrics['img_url'] = stat.img_url
         
         # Рекламные метрики
         metrics['ad_cost'] = stat.adv_expenses or 0
