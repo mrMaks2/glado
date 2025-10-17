@@ -75,557 +75,386 @@
                 <div class="alert alert-danger mt-3">{{ error }}</div>
             {% endif %}
         </div>
+
         {% if total_interval %}
+        <div style="width: 100vw; margin-left: calc(-50vw + 50%);" class="mb-5">
+            <div class="table-responsive">
+                <div style="text-align: center; padding: 10px 0;">
+                    <h4>Статистика для артикулов: {{ article_numbers|join:", " }} за период: {{ total_interval }}</h4>
+                </div>
 
-            <div style="width: 100vw; margin-left: calc(-50vw + 50%);" class="mb-5">
-                <div class="table-responsive">
-                    <div style="text-align: center; padding: 10px 0;">
-                        <h4>Статистика рекламы за период: {{ total_interval }}</h4>
-                        {% if product_names %}
-                            <h5>Товары: {{ product_names|join:", " }}</h5>
-                        {% elif product_name %}
-                            <h5>Товар: {{ product_name }}</h5>
-                        {% endif %}
-                    </div>
-
-                    <div style="background: #f8f9fa; padding: 10px; margin: 10px 0;">
-                        <h6>Отладочная информация:</h6>
-                        <p>Статьи: {{ stats_data.articles_data.keys|join:", " }}</p>
-                        <p>Даты: {{ stats_data.dates|join:", " }}</p>
-                        {% for article, data in stats_data.articles_data.items %}
-                            <p>Артикул {{ article }}: {{ data.keys|join:", " }}</p>
-                        {% endfor %}
-                    </div>
-
-                    <table id="statsTable" class="table" style="min-width: 1200px;">
-                        <thead class="my-custom-header">
-                            <tr>
-                                <th style="min-width: 100px;">Артикул</th>
-                                <th style="min-width: 200px;">Товар</th>
-                                <th style="font-weight: bold; min-width: 100px;">Итого</th>
-                                {% for date in stats_data.dates %}
-                                    {% with day_name=stats_data.dates_data|get_item:date|get_item:'day_name' %}
-                                        <th style="font-weight: bold; min-width: 100px;">{{ date|format_date_string }}<br><small>{{ day_name }}</small></th>
-                                    {% endwith %}
-                                {% endfor %}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for article_number, article_data in stats_data.articles_data.items %}
-                                <!-- Получаем информацию о товаре -->
-                                {% with first_date_data=stats_data.articles_data|get_item:article_number %}
-                                    {% for date_key, date_data in first_date_data.items %}
-                                        {% if date_data.all %}
-                                            {% with product_info=date_data.all %}
-                                            
-                                <tr>
-                                    <td rowspan="18" style="width: 100px; vertical-align: top;">
-                                        {{ article_number }}
-                                    </td>
-                                    <td rowspan="18" style="width: 200px; vertical-align: top;">
-                                        {% if product_info.product_name %}
-                                            {{ product_info.product_name }}
-                                        {% else %}
-                                            Неизвестный товар
-                                        {% endif %}
-                                        {% if product_info.img_url %}
-                                            <img src="{{ product_info.img_url }}" alt="product img" 
-                                                style="max-width: 100%; height: auto; display: block; margin: 10px 0;">
-                                        {% endif %}
-                                    </td>
-                                    <td>Показы с РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.ad_views|default:0|add:total }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.ad_views|default:0 }}</td>
-                                            {% else %}
-                                                <td>0</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>Переходы в карточку с РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.ad_clicks|default:0|add:total }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.ad_clicks|default:0 }}</td>
-                                            {% else %}
-                                                <td>0</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>Добавления в корзину с РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.ad_basket|default:0|add:total }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.ad_basket|default:0 }}</td>
-                                            {% else %}
-                                                <td>0</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>Заказано с РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.ad_orders_count|default:0|add:total }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.ad_orders_count|default:0 }}</td>
-                                            {% else %}
-                                                <td>0</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>Сумма заказов с РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.ad_orders_sum|default:0|add:total }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.ad_orders_sum|default:0 }}</td>
-                                            {% else %}
-                                                <td>0</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>CTR по РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_views=0 total_clicks=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.ad_views|default:0|add:total_views }}
-                                                        {{ day_data.ad_clicks|default:0|add:total_clicks }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if total_views > 0 %}
-                                                {{ total_clicks|floatformat:2|div:total_views|mul:100|floatformat:2 }}%
-                                            {% else %}
-                                                0%
-                                            {% endif %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.ad_ctr|default:0 }}%</td>
-                                            {% else %}
-                                                <td>0%</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>CR1 по РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_clicks=0 total_basket=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.ad_clicks|default:0|add:total_clicks }}
-                                                        {{ day_data.ad_basket|default:0|add:total_basket }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if total_clicks > 0 %}
-                                                {{ total_basket|floatformat:2|div:total_clicks|mul:100|floatformat:2 }}%
-                                            {% else %}
-                                                0%
-                                            {% endif %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.ad_cr1|default:0 }}%</td>
-                                            {% else %}
-                                                <td>0%</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>CR2 по РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_basket=0 total_orders=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.ad_basket|default:0|add:total_basket }}
-                                                        {{ day_data.ad_orders_count|default:0|add:total_orders }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if total_basket > 0 %}
-                                                {{ total_orders|floatformat:2|div:total_basket|mul:100|floatformat:2 }}%
-                                            {% else %}
-                                                0%
-                                            {% endif %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.ad_cr2|default:0 }}%</td>
-                                            {% else %}
-                                                <td>0%</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>Потрачено за день на РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.ad_cost|default:0|add:total }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.ad_cost|default:0 }}</td>
-                                            {% else %}
-                                                <td>0</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>CR1 по воронке</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_clicks=0 total_basket=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.clicks|default:0|add:total_clicks }}
-                                                        {{ day_data.basket|default:0|add:total_basket }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if total_clicks > 0 %}
-                                                {{ total_basket|floatformat:2|div:total_clicks|mul:100|floatformat:2 }}%
-                                            {% else %}
-                                                0%
-                                            {% endif %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.cr1|default:0 }}%</td>
-                                            {% else %}
-                                                <td>0%</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>CR2 по воронке</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_basket=0 total_orders=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.basket|default:0|add:total_basket }}
-                                                        {{ day_data.orders_count|default:0|add:total_orders }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if total_basket > 0 %}
-                                                {{ total_orders|floatformat:2|div:total_basket|mul:100|floatformat:2 }}%
-                                            {% else %}
-                                                0%
-                                            {% endif %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.cr2|default:0 }}%</td>
-                                            {% else %}
-                                                <td>0%</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>CPC по РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_cost=0 total_clicks=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.ad_cost|default:0|add:total_cost }}
-                                                        {{ day_data.ad_clicks|default:0|add:total_clicks }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if total_clicks > 0 %}
-                                                {{ total_cost|floatformat:2|div:total_clicks|floatformat:2 }}
-                                            {% else %}
-                                                0
-                                            {% endif %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.cpc|default:0 }}</td>
-                                            {% else %}
-                                                <td>0</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>ДРР РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_cost=0 total_orders_sum=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.ad_cost|default:0|add:total_cost }}
-                                                        {{ day_data.ad_orders_sum|default:0|add:total_orders_sum }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if total_orders_sum > 0 %}
-                                                {{ total_cost|floatformat:2|div:total_orders_sum|mul:100|floatformat:2 }}%
-                                            {% else %}
-                                                0%
-                                            {% endif %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.drr_ad_orders|default:0 }}%</td>
-                                            {% else %}
-                                                <td>0%</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>Заказано по РК</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.orders_count|default:0|add:total }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.orders_count|default:0 }}</td>
-                                            {% else %}
-                                                <td>0</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>Сумма заказов по воронке</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.orders_sum|default:0|add:total }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.orders_sum|default:0 }}</td>
-                                            {% else %}
-                                                <td>0</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr>
-                                    <td>ДРР общий (от заказов)</td>
-                                    <td style="font-weight: bold;">
-                                        {% with total_cost=0 total_orders_sum=0 %}
-                                            {% for date in stats_data.dates %}
-                                                {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                                    {% if day_data %}
-                                                        {{ day_data.ad_cost|default:0|add:total_cost }}
-                                                        {{ day_data.orders_sum|default:0|add:total_orders_sum }}
-                                                    {% endif %}
-                                                {% endwith %}
-                                            {% endfor %}
-                                            {% if total_orders_sum > 0 %}
-                                                {{ total_cost|floatformat:2|div:total_orders_sum|mul:100|floatformat:2 }}%
-                                            {% else %}
-                                                0%
-                                            {% endif %}
-                                        {% endwith %}
-                                    </td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            {% if day_data %}
-                                                <td>{{ day_data.drr_orders|default:0 }}%</td>
-                                            {% else %}
-                                                <td>0%</td>
-                                            {% endif %}
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-                                <tr class="table-info">
-                                    <td><strong>Комментарии</strong></td>
-                                    <td style="font-weight: bold;"></td>
-                                    {% for date in stats_data.dates %}
-                                        {% with day_data=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
-                                            <td>
-                                                {% if day_data %}
-                                                    {% if day_data.comments %}
-                                                        <div class="comment-container">
-                                                            <div class="comment-text small" 
-                                                                style="max-height: 60px; background: rgba(0, 180, 255, 0.1); padding: 5px; border-radius: 3px; color: #FFFFFF;">
-                                                                {{ day_data.comments }}
-                                                            </div>
-                                                            <form method="post" class="mt-1">
-                                                                {% csrf_token %}
-                                                                <input type="hidden" name="article_number" value="{{ article_number }}">
-                                                                <input type="hidden" name="comment_date" value="{{ date }}">
-                                                                <input type="hidden" name="preserved_date_start" value="{{ stats_data.dates|first }}">
-                                                                <input type="hidden" name="preserved_date_end" value="{{ stats_data.dates|last }}">
-                                                                <button type="submit" name="delete_comment" class="btn btn-sm btn-outline-danger" style="padding: 0.06rem 0.15rem; font-size: 0.7rem;">
-                                                                    ✕
-                                                                </button>
-                                                            </form>
-                                                        </div>
-                                                    {% else %}
-                                                        <span class="text-muted small">нет комментария</span>
-                                                    {% endif %}
-                                                {% else %}
-                                                    <span class="text-muted small">нет данных</span>
-                                                {% endif %}
-                                            </td>
-                                        {% endwith %}
-                                    {% endfor %}
-                                </tr>
-
-                                <!-- Строка с формой добавления комментариев -->
-                                <tr class="table-warning">
-                                    <td><strong>Добавить комментарий</strong></td>
-                                    <td style="font-weight: bold;"></td>
-                                    {% for date in stats_data.dates %}
-                                        <td>
-                                            <form method="post" class="comment-form">
-                                                {% csrf_token %}
-                                                <input type="hidden" name="article_number" value="{{ article_number }}">
-                                                <input type="hidden" name="comment_date" value="{{ date }}">
-                                                <input type="hidden" name="preserved_date_start" value="{{ stats_data.dates|first }}">
-                                                <input type="hidden" name="preserved_date_end" value="{{ stats_data.dates|last }}">
-                                                <div class="form-group mb-2">
-                                                    <textarea name="comment_text" 
-                                                            class="form-control form-control-sm" 
-                                                            rows="2" 
-                                                            placeholder="Введите комментарий..."
-                                                            style="font-size: 0.8rem; width: 100%; background: #3A3A3A; color: #FFFFFF; border: 1px solid #444;"></textarea>
-                                                </div>
-                                                <button type="submit" name="add_comment" class="btn btn-sm btn-success" style="padding: 0.06rem 0.15rem; font-size: 0.7rem; background-color: transparent; border: none; outline: none;">
-                                                    <img src="{% static 'images/save.png' %}" alt="Save Img" width="20" height="20">
-                                                </button>
-                                            </form>
-                                        </td>
-                                    {% endfor %}
-                                </tr>
-                                            
-                                            {% endwith %}
-                                        {% endif %}
-                                    {% endfor %}
+                {% for article_number in article_numbers %}
+                {% with article_index=forloop.counter0 %}
+                <h5 class="mt-4">Артикул: {{ article_number }} - {{ product_names|index:article_index|default:"Название не найдено" }}</h5>
+                
+                <table id="statsTable{{ article_index }}" class="table" style="min-width: 1200px;">
+                    <thead class="my-custom-header">
+                        <tr>
+                            <th style="min-width: 350px;">{{ article_number }}</th>
+                            <th style="min-width: 150px;">{{ product_names|index:article_index|default:"Название не найдено" }}</th>
+                            <th style="font-weight: bold; min-width: 100px;">Итого</th>
+                            {% for date in stats_data.dates %}
+                                {% with day_name=stats_data.dates_data|get_item:date|get_item:'day_name' %}
+                                    <th style="font-weight: bold; min-width: 100px;">{{ date|format_date_string }}<br><small>{{ day_name }}</small></th>
                                 {% endwith %}
                             {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td rowspan="18" style="width: 350px;">
+                                {% with img_url=img_urls|index:article_index %}
+                                {% if img_url %}
+                                    <img src="{{ img_url }}" alt="product img" 
+                                        style="max-width: 100%; height: auto; display: block; margin: 0 auto;">
+                                {% else %}
+                                    <div style="text-align: center; color: #666;">Нет изображения</div>
+                                {% endif %}
+                                {% endwith %}
+                            </td>
+                            <td>Показы с РК</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.ad_views|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.ad_views|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>Переходы в карточку с РК</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.ad_clicks|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.ad_clicks|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>Добавления в корзину с РК</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.ad_basket|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.ad_basket|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>Заказано с РК</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.ad_orders_count|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.ad_orders_count|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>Сумма заказов с РК</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.ad_orders_sum|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.ad_orders_sum|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>CTR по РК</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.ad_ctr|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.ad_ctr|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>CR1 по РК</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.ad_cr1|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.ad_cr1|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>CR2 по РК</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.ad_cr2|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.ad_cr2|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>Потрачено за день на РК</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.ad_cost|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.ad_cost|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>CR1 по воронке</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.cr1|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.cr1|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>CR2 по воронке</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.cr2|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.cr2|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>CPC по РК</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.cpc|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.cpc|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>ДРР РК</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.drr_ad_orders|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.drr_ad_orders|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>Заказано по РК</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.orders_count|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.orders_count|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>Сумма заказов по воронке</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.orders_sum|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.orders_sum|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+                        <tr>
+                            <td>ДРР общий (от заказов)</td>
+                            <td style="font-weight: bold;">
+                                {% with article_stats=stats_data.articles_data|get_item:article_number %}
+                                    {{ article_stats.totals.all.drr_orders|default:0 }}
+                                {% endwith %}
+                            </td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    {% if daily_stats %}
+                                        <td>{{ daily_stats.drr_orders|default:0 }}</td>
+                                    {% else %}
+                                        <td>0</td>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+
+                        <!-- Комментарии -->
+                        <tr class="table-info">
+                            <td><strong>Комментарии</strong></td>
+                            <td style="font-weight: bold;"></td>
+                            {% for date in stats_data.dates %}
+                                {% with daily_stats=stats_data.articles_data|get_item:article_number|get_item:date|get_item:'all' %}
+                                    <td>
+                                        {% if daily_stats and daily_stats.comments %}
+                                            <div class="comment-container">
+                                                <div class="comment-text small" 
+                                                    style="max-height: 60px; background: rgba(0, 180, 255, 0.1); padding: 5px; border-radius: 3px; color: #FFFFFF;">
+                                                    {{ daily_stats.comments }}
+                                                </div>
+                                                <form method="post" class="mt-1">
+                                                    {% csrf_token %}
+                                                    <input type="hidden" name="article_number" value="{{ article_number }}">
+                                                    <input type="hidden" name="comment_date" value="{{ date }}">
+                                                    <input type="hidden" name="preserved_date_start" value="{{ stats_data.dates|first }}">
+                                                    <input type="hidden" name="preserved_date_end" value="{{ stats_data.dates|last }}">
+                                                    <button type="submit" name="delete_comment" class="btn btn-sm btn-outline-danger" style="padding: 0.06rem 0.15rem; font-size: 0.7rem;">
+                                                        ✕
+                                                    </button>
+                                                </form>
+                                            </div>
+                                        {% else %}
+                                            <span class="text-muted small">нет комментария</span>
+                                        {% endif %}
+                                    </td>
+                                {% endwith %}
+                            {% endfor %}
+                        </tr>
+
+                        <!-- Форма добавления комментариев -->
+                        <tr class="table-warning">
+                            <td><strong>Добавить комментарий</strong></td>
+                            <td style="font-weight: bold;"></td>
+                            {% for date in stats_data.dates %}
+                                <td>
+                                    <form method="post" class="comment-form">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="article_number" value="{{ article_number }}">
+                                        <input type="hidden" name="comment_date" value="{{ date }}">
+                                        <input type="hidden" name="preserved_date_start" value="{{ stats_data.dates|first }}">
+                                        <input type="hidden" name="preserved_date_end" value="{{ stats_data.dates|last }}">
+                                        <div class="form-group mb-2">
+                                            <textarea name="comment_text" 
+                                                    class="form-control form-control-sm" 
+                                                    rows="2" 
+                                                    placeholder="Введите комментарий..."
+                                                    style="font-size: 0.8rem; width: 100%; background: #3A3A3A; color: #FFFFFF; border: 1px solid #444;"></textarea>
+                                        </div>
+                                        <button type="submit" name="add_comment" class="btn btn-sm btn-success" style="padding: 0.06rem 0.15rem; font-size: 0.7rem; background-color: transparent; border: none; outline: none;">
+                                            <img src="{% static 'images/save.png' %}" alt="Save Img" width="20" height="20">
+                                        </button>
+                                    </form>
+                                </td>
+                            {% endfor %}
+                        </tr>
+                    </tbody>
+                </table>
+                {% endwith %}
+                {% endfor %}
             </div>
+        </div>
         {% endif %}
     {% endif %} 
 {% else %}
     <div class="row container-fluid vh-100 d-flex justify-content-center align-items-center">
         <div class="col-md-10 col-lg-8 text-center">
-            <h4 class="text-primary">Требуется авторизация!</h4>
-            <p class="text-muted">Пожалуйста, <a href="{% url 'accounts:login' %}" class="text-info">авторизуйтесь</a> для доступа к возможностям сервиса.</p>
+            <h4 class="text-primary">Требуется авторизация, испытуемый</h4>
+            <p class="text-muted">Пожалуйста, <a href="{% url 'accounts:login' %}" class="text-info">авторизуйтесь</a> для доступа к протоколам тестирования.</p>
         </div>
     </div>
 {% endif %}
