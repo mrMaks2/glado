@@ -5,6 +5,11 @@ register = template.Library()
 
 @register.filter
 def get_item(dictionary, key):
+    """
+    Safe dictionary item access with None handling
+    """
+    if dictionary is None:
+        return None
     return dictionary.get(key)
 
 @register.filter
