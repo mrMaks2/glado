@@ -183,6 +183,7 @@
                         <tbody>
                         {% for date in stats_data.dates %}
                             {% with daily_stats_for_date=stats_data.daily_stats|get_item:date %}
+                            {% if daily_stats_for_date %}
                             {% for article_number, article_data in daily_stats_for_date.items %}
                                 {% if article_data.all %}
                                 {% with day_stats=article_data %}
@@ -1132,6 +1133,7 @@
                                     {% endwith %}
                                 {% endif %}
                             {% endfor %}
+                            {% endif %}
                             {% endwith %}
                         {% endfor %}
                             
