@@ -84,6 +84,23 @@
         {% endif %}
     </div>
 
+    <script>
+        (function () {
+            const article = document.getElementById("id_article");
+            const token = document.getElementById("id_token");
+
+            if (article && token) {
+                const sync = () => {
+                    token.disabled = article.value.trim().length > 0;
+                    article.disabled = token.value !== "";
+                };
+                article.addEventListener("input", sync);
+                token.addEventListener("change", sync);
+                sync(); // Вызываем сразу для установки начального состояния
+            }
+        })();
+    </script>
+
         {% if total_interval %}
             <div style="width: 100vw; margin-left: calc(-50vw + 50%);" class="mb-5">
                 <div class="table-responsive">
@@ -1254,20 +1271,6 @@
             </div>
 
             <script>
-            (function () {
-                const article = document.getElementById("id_article");
-                const token = document.getElementById("id_token");
-
-                if (article && token) {
-                const sync = () => {
-                    token.disabled = article.value.trim().length > 0;
-                    article.disabled = token.value !== "";
-                };
-                article.addEventListener("input", sync);
-                token.addEventListener("change", sync);
-                sync();
-                }
-            })();
 
             $(document).ready(function() {
                 // Функция для обработки раскрытия/скрытия строк
