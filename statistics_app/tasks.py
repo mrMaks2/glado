@@ -13,6 +13,9 @@ import asyncio
 import aiohttp
 from asgiref.sync import sync_to_async
 from celery.exceptions import MaxRetriesExceededError
+import time
+from django.core.cache import cache
+from django.utils import timezone
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.tasks')
@@ -42,6 +45,183 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
     except Exception as e:
         logger.error(f"Async request error to {url}: {e}")
         return None
+    
+def get_optimal_batch_size(total_tokens):
+    """Определяет оптимальный размер батча"""
+    if total_tokens <= 5:
+        return 1
+    elif total_tokens <= 20:
+        return 3
+    elif total_tokens <= 50:
+        return 5
+    elif total_tokens <= 100:
+        return 8
+    else:
+        return 10
+
+def get_batch_processing_status():
+    """Получает статус обработки батчей"""
+    return cache.get('batch_processing_status', {})
+
+def update_batch_processing_status(data):
+    """Обновляет статус обработки батчей"""
+    current_status = get_batch_processing_status()
+    current_status.update(data)
+    cache.set('batch_processing_status', current_status, 7200)  # 2 часа
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=300)
+def process_users_in_batches(self, interval=1):
+    """
+    Улучшенная версия обработки пользователей батчами
+    """
+    try:
+        # Проверяем, не запущена ли уже обработка
+        current_status = get_batch_processing_status()
+        if current_status.get('is_running'):
+            logger.warning("Обработка батчей уже запущена, пропускаем")
+            return "Already running"
+
+        # Получаем активные токены
+        active_token_ids = list(UserWBToken.objects.filter(
+            is_active=True
+        ).values_list('id', flat=True))
+        
+        if not active_token_ids:
+            logger.info("Нет активных токенов для обработки")
+            return "No active tokens"
+        
+        # Инициализируем статус обработки
+        total_tokens = len(active_token_ids)
+        batch_size = get_optimal_batch_size(total_tokens)
+        total_batches = (total_tokens + batch_size - 1) // batch_size
+        
+        update_batch_processing_status({
+            'is_running': True,
+            'started_at': timezone.now().isoformat(),
+            'total_tokens': total_tokens,
+            'total_batches': total_batches,
+            'processed_batches': 0,
+            'processed_tokens': 0,
+            'current_batch': 0,
+            'last_update': timezone.now().isoformat()
+        })
+        
+        logger.info(f"Обработка {total_tokens} токенов в {total_batches} батчах по {batch_size}")
+        
+        # Обрабатываем батчи
+        successful_batches = 0
+        failed_batches = 0
+        
+        for batch_num, i in enumerate(range(0, total_tokens, batch_size), 1):
+            batch = active_token_ids[i:i + batch_size]
+            current_batch_size = len(batch)
+            
+            logger.info(f"Батч {batch_num}/{total_batches}: {current_batch_size} токенов")
+            
+            try:
+                # Запускаем задачи для токенов в батче
+                batch_results = []
+                for token_id in batch:
+                    result = process_single_user_token.apply_async(
+                        args=[token_id, interval],
+                        countdown=min(60, batch_num * 5),  # Уменьшенные задержки
+                        retry=True,
+                        retry_policy={
+                            'max_retries': 3,
+                            'interval_start': 60,  # 1 минута вместо часа
+                            'interval_step': 60,
+                            'interval_max': 300,   # 5 минут максимум
+                        }
+                    )
+                    batch_results.append(result)
+                
+                # Обновляем статус
+                update_batch_processing_status({
+                    'current_batch': batch_num,
+                    'processed_batches': batch_num,
+                    'processed_tokens': min(i + batch_size, total_tokens),
+                    'last_update': timezone.now().isoformat()
+                })
+                
+                successful_batches += 1
+                logger.info(f"Батч {batch_num} успешно поставлен в очередь")
+                
+            except Exception as e:
+                failed_batches += 1
+                logger.error(f"Ошибка в батче {batch_num}: {e}")
+                # Продолжаем обработку следующих батчей
+            
+            # Динамическая задержка между батчами (уменьшенная)
+            if i + batch_size < total_tokens:
+                delay = min(30, 3 * batch_num)  # От 3 до 30 секунд
+                time.sleep(delay)
+        
+        # Финальный статус
+        final_status = {
+            'is_running': False,
+            'completed_at': timezone.now().isoformat(),
+            'successful_batches': successful_batches,
+            'failed_batches': failed_batches,
+            'success_rate': (successful_batches / total_batches * 100) if total_batches > 0 else 0
+        }
+        update_batch_processing_status(final_status)
+        
+        logger.info(f"Обработка завершена: {successful_batches}/{total_batches} батчей успешно")
+        return f"Processed {successful_batches}/{total_batches} batches"
+        
+    except Exception as e:
+        logger.error(f"Критическая ошибка в process_users_in_batches: {e}")
+        
+        # Сбрасываем статус при ошибке
+        update_batch_processing_status({
+            'is_running': False,
+            'error': str(e),
+            'failed_at': timezone.now().isoformat()
+        })
+        
+        raise self.retry(exc=e, countdown=300)
+
+@shared_task
+def get_batch_processing_metrics():
+    """
+    Задача для получения метрик обработки батчей
+    """
+    status = get_batch_processing_status()
+    
+    metrics = {
+        'is_running': status.get('is_running', False),
+        'total_tokens': status.get('total_tokens', 0),
+        'processed_tokens': status.get('processed_tokens', 0),
+        'total_batches': status.get('total_batches', 0),
+        'processed_batches': status.get('processed_batches', 0),
+        'progress_percentage': 0,
+        'success_rate': status.get('success_rate', 0),
+        'last_update': status.get('last_update'),
+    }
+    
+    if metrics['total_tokens'] > 0:
+        metrics['progress_percentage'] = round(
+            (metrics['processed_tokens'] / metrics['total_tokens']) * 100, 2
+        )
+    
+    return metrics
+
+@shared_task
+def cleanup_stale_batch_status():
+    """
+    Очистка устаревших статусов обработки
+    """
+    status = get_batch_processing_status()
+    if status.get('is_running'):
+        last_update = status.get('last_update')
+        if last_update:
+            last_update_dt = timezone.datetime.fromisoformat(last_update)
+            if timezone.now() - last_update_dt > timezone.timedelta(hours=2):
+                logger.warning("Обнаружен зависший статус обработки, сбрасываем")
+                update_batch_processing_status({
+                    'is_running': False,
+                    'stale_cleaned_at': timezone.now().isoformat()
+                })
 
 @shared_task
 def process_all_users_advertising_stats(interval=1, token_id=None):
@@ -138,21 +318,35 @@ def process_single_user_token(self, token_id, interval):
     except Exception as e:
         logger.error(f"Ошибка в process_single_user_token для токена {token_id}: {e}")
         
-        # Пытаемся повторить задачу
+        # Улучшенная логика повторных попыток
         try:
-            # Проверяем, нужно ли повторять для этой ошибки
             if should_retry_for_error(e):
-                logger.warning(f"Повторный запуск задачи для токена {token_id} через 1 час (попытка {self.request.retries + 1}/5)")
-                raise self.retry(exc=e, countdown=3600)
+                retry_delay = min(600, 60 * (2 ** self.request.retries))  # Экспоненциальная задержка
+                logger.warning(f"Повторный запуск через {retry_delay} сек (попытка {self.request.retries + 1}/5)")
+                raise self.retry(exc=e, countdown=retry_delay)
             else:
                 logger.error(f"Критическая ошибка для токена {token_id}, повтор не требуется: {e}")
+                # Записываем в метрики
+                update_failed_token_metric(token_id)
                 return
                 
         except MaxRetriesExceededError:
             logger.error(f"Превышено максимальное количество попыток для токена {token_id}")
-            # Здесь можно отправить уведомление администратору
+            update_failed_token_metric(token_id, max_retries=True)
             send_admin_notification(token_id, str(e))
             return
+        
+def update_failed_token_metric(token_id, max_retries=False):
+    """Обновляет метрики неудачных обработок"""
+    try:
+        metric_key = f'token_failure_{token_id}'
+        failures = cache.get(metric_key, 0) + 1
+        cache.set(metric_key, failures, 86400)  # Храним сутки
+        
+        if max_retries:
+            logger.error(f"Токен {token_id} достиг лимита повторных попыток. Всего failures: {failures}")
+    except Exception as e:
+        logger.error(f"Ошибка при обновлении метрик токена: {e}")
         
 def should_retry_for_error(exception):
     """
