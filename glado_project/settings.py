@@ -139,21 +139,29 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 from celery.schedules import crontab
 
 CELERY_BEAT_SCHEDULE = {
-    'process_all_users_advertising_stats-every-day': {
-        'task': 'statistics_app.tasks.process_all_users_advertising_stats',
-        'schedule': crontab(hour=1, minute=0), # Каждый день в 4:00
+    'process_users_in_batches-every-day': {
+        'task': 'statistics_app.tasks.process_users_in_batches',
+        'schedule': crontab(hour=1, minute=0),  # В 01:00 МСК
     },
     'deleter_statics-every-day': {
         'task': 'statistics_app.tasks.deleter_statics',
-        'schedule': crontab(hour=0, minute=0),  # Каждый день в 3:00
+        'schedule': crontab(hour=0, minute=0),  # Каждый день в 00:00
     },
     'check_expired_subscriptions-every-day': {
         'task': 'payments.tasks.check_expired_subscriptions',
-        'schedule': crontab(hour=0, minute=0),  # Каждый день в 3:00
+        'schedule': crontab(hour=0, minute=0),  # Каждый день в 00:00
     },
     'deactivate_expired_users-every-day': {
         'task': 'payments.tasks.deactivate_expired_users',
-        'schedule': crontab(hour=1, minute=0),  # Каждый день в 4:00
+        'schedule': crontab(hour=1, minute=0),  # Каждый день в 01:00
+    },
+    'cleanup-stale-batch-status-every-hour': {
+        'task': 'statistics_app.tasks.cleanup_stale_batch_status',
+        'schedule': crontab(minute=0),  # Каждый час
+    },
+    'get-batch-metrics-every-10-min': {
+        'task': 'statistics_app.tasks.get_batch_processing_metrics', 
+        'schedule': crontab(minute='*/10'), # Каждые 10 минут
     },
 }
 

@@ -16,11 +16,11 @@ app.conf.broker_connection_retry_on_startup = True
 app.conf.broker_connection_retry = True
 app.conf.broker_connection_max_retries = 100
 app.conf.broker_transport_options = {
-    'visibility_timeout': 3600,  # 1 hour
+    'visibility_timeout': 7200,  # 1 hour
     'socket_keepalive': True,
-    'socket_timeout': 30,
+    'socket_timeout': 60,
     'retry_on_timeout': True,
-    'max_connections': 20,
+    'max_connections': 10,
 }
 
 app.conf.update(
@@ -45,6 +45,7 @@ app.conf.update(
     task_send_sent_event=True,
     task_time_limit=1800,  # 30 minutes
     broker_pool_limit=10,
+    broker_heartbeat=0,
 )
 
 app.autodiscover_tasks()
