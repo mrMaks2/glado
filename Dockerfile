@@ -14,8 +14,7 @@ RUN apt-get update && apt-get install -y \
 # Копируем requirements первыми для лучшего кэширования
 COPY requirements.txt .
 
-# Устанавливаем CPU-версию PyTorch для экономии места
-RUN pip install --no-cache-dir --upgrade pip &&
+RUN pip install --no-cache-dir --upgrade pip
 
 # Устанавливаем остальные зависимости
 RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
