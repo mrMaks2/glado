@@ -83,14 +83,14 @@
         </div>
     </div>
 
+    <!-- Контейнер для алертов -->
+    <div id="alertsContainer"></div>
+
     <div id="reportTableContainer" class="mt-4">
         {% if report_data and report_data.report_data %}
             {% include 'leftovers/stocks_orders_report_table.html' %}
         {% endif %}
     </div>
-
-    <!-- Контейнер для алертов -->
-    <div id="alertsContainer"></div>
 
     <script>
         document.addEventListener('DOMContentLoaded', function() {
@@ -217,11 +217,11 @@
                         $('#reportTable').DataTable().destroy();
                     }
                     
-                    $('#reportTable').DataTable({
+                    const dataTable = $('#reportTable').DataTable({
                         "language": {
                             "url": "//cdn.datatables.net/plug-ins/1.13.4/i18n/ru.json"
                         },
-                        "paging": true,
+                        "paging": false,
                         "pageLength": 25,
                         "searching": true,
                         "ordering": true,
@@ -265,12 +265,122 @@
                                     }
                                 ]
                             }
-                        ]
+                        ],
+                        "initComplete": function() {
+                            // Перемещаем элементы управления в верхний контейнер
+                            moveDataTableControls();
+                            
+                            // Синхронизируем ширины колонок
+                            setTimeout(syncColumnWidths, 100);
+                            
+                            // Инициализируем синхронизацию прокрутки
+                            initScrollSync();
+                        },
+                        "drawCallback": function() {
+                            // Обновляем синхронизацию после перерисовки таблицы
+                            setTimeout(syncColumnWidths, 50);
+                        }
                     });
                     
-                    console.log('DataTable инициализирована успешно');
+                    console.log('DataTable инициализирована успешно с синхронизацией');
+                    return dataTable;
                 }
             }
+
+            // Функция перемещения элементов управления DataTable
+            function moveDataTableControls() {
+                const controlsContainer = document.getElementById('dataTableControls');
+                const tableWrapper = document.querySelector('.dataTables_wrapper');
+                
+                if (controlsContainer && tableWrapper) {
+                    // Находим элементы управления
+                    const buttons = tableWrapper.querySelector('.dt-buttons');
+                    const search = tableWrapper.querySelector('.dataTables_filter');
+                    
+                    if (buttons || search) {
+                        controlsContainer.style.display = 'block';
+                        controlsContainer.innerHTML = '';
+                        
+                        // Создаем строку для элементов
+                        const row = document.createElement('div');
+                        row.className = 'row align-items-center';
+                        
+                        // Добавляем кнопки
+                        if (buttons) {
+                            const buttonsCol = document.createElement('div');
+                            buttonsCol.className = 'col-sm-12 col-md-6';
+                            buttonsCol.appendChild(buttons);
+                            row.appendChild(buttonsCol);
+                        }
+                        
+                        // Добавляем поиск
+                        if (search) {
+                            const searchCol = document.createElement('div');
+                            searchCol.className = 'col-sm-12 col-md-6 text-md-end';
+                            searchCol.appendChild(search);
+                            row.appendChild(searchCol);
+                        }
+                        
+                        controlsContainer.appendChild(row);
+                    }
+                }
+            }
+
+            // Функция синхронизации ширины колонок
+            function syncColumnWidths() {
+                const headerTable = document.querySelector('.sync-scroll-header table');
+                const dataTable = document.getElementById('reportTable');
+                
+                if (headerTable && dataTable) {
+                    // Получаем колонки из обеих таблиц
+                    const headerCols = headerTable.querySelectorAll('thead th');
+                    const dataCols = dataTable.querySelectorAll('thead tr:last-child th');
+                    
+                    // Синхронизируем ширину соответствующих колонок
+                    headerCols.forEach((headerCol, index) => {
+                        if (dataCols[index]) {
+                            const width = dataCols[index].offsetWidth;
+                            headerCol.style.width = width + 'px';
+                            headerCol.style.minWidth = width + 'px';
+                            headerCol.style.maxWidth = width + 'px';
+                        }
+                    });
+                    
+                    // Устанавливаем одинаковую общую ширину
+                    const totalWidth = dataTable.offsetWidth;
+                    headerTable.style.width = totalWidth + 'px';
+                }
+            }
+
+            // Функция синхронизации горизонтальной прокрутки
+            function initScrollSync() {
+                const headerContainer = document.querySelector('.sync-scroll-header .table-responsive');
+                const bodyContainer = document.querySelector('.sync-scroll-body .table-responsive');
+                
+                if (headerContainer && bodyContainer) {
+                    // Синхронизация прокрутки от тела к заголовку
+                    bodyContainer.addEventListener('scroll', function() {
+                        headerContainer.scrollLeft = this.scrollLeft;
+                    });
+                    
+                    // Синхронизация прокрутки от заголовка к телу
+                    headerContainer.addEventListener('scroll', function() {
+                        bodyContainer.scrollLeft = this.scrollLeft;
+                    });
+                }
+            }
+
+            // Инициализация при загрузке
+            if (document.getElementById('reportTable')) {
+                setTimeout(() => {
+                    initializeDataTable();
+                }, 100);
+            }
+
+            // Пересинхронизация при изменении размера окна
+            window.addEventListener('resize', function() {
+                setTimeout(syncColumnWidths, 100);
+            });
 
             // Вспомогательные функции
             function showAlert(type, message) {

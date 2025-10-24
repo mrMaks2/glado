@@ -1332,3 +1332,63 @@ body.light-theme .dt-button-custom:hover {
 .parent-row.shown + .child-row {
     display: none !important;
 }
+
+.sync-scroll-container {
+    width: 100vw;
+    margin-left: calc(-50vw + 50%);
+    position: relative;
+}
+
+.sync-scroll-header {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: white;
+    border-bottom: 1px solid #dee2e6;
+}
+
+.sync-scroll-body {
+    max-height: 70vh;
+    overflow-y: auto;
+    overflow-x: auto;
+}
+
+.sync-table {
+    margin-bottom: 0 !important;
+}
+
+/* Стили для синхронизации ширины колонок */
+.sync-table thead th,
+.sync-table tbody td {
+    box-sizing: border-box;
+}
+
+/* Обеспечиваем одинаковую ширину для соответствующих колонок */
+.sync-scroll-header table,
+.sync-scroll-body table {
+    table-layout: fixed;
+    width: 100% !important;
+}
+
+/* Контейнер для элементов управления DataTable */
+#dataTableControls {
+    width: 100vw;
+    margin-left: calc(-50vw + 50%);
+    padding: 0 15px;
+    background: #f8f9fa;
+    border-bottom: 1px solid #dee2e6;
+}
+
+/* Стили для элементов управления DataTable */
+#dataTableControls .dt-buttons,
+#dataTableControls .dataTables_filter {
+    margin: 10px 0;
+}
+
+#dataTableControls .dt-button {
+    margin-right: 5px;
+}
+
+#dataTableControls .dataTables_filter input {
+    margin-left: 10px;
+}
