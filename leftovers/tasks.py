@@ -4,7 +4,7 @@ from celery import shared_task
 from dotenv import load_dotenv
 import logging
 import time
-from advertisings.tasks import make_request_with_retry
+from statistics_app.tasks import make_async_request
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('leftovers.tasks')
@@ -156,12 +156,12 @@ def get_stocks_data(cab_num, date_from_str):
             
             logger.info(f"Запрос остатков {request_count} с dateFrom: {date_from}")
             
-            response = make_request_with_retry(
+            response = make_async_request(
                 url_stocks,
                 method='GET',
                 headers=headers,
                 params=params,
-                api_retry_delay=10
+                max_retries=10
             )
             
             if response.status_code != 200:
@@ -225,12 +225,12 @@ def get_orders_data(cab_num, date_from_str):
             
             logger.info(f"Запрос заказов {request_count} с dateFrom: {last_change_date}")
             
-            response = make_request_with_retry(
-                url_orders,
+            response = make_async_request(
+                url=url_orders,
                 method='GET',
                 headers=headers,
                 params=params,
-                api_retry_delay=10
+                max_retries=10
             )
             
             if response.status_code != 200:
