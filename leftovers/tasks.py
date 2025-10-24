@@ -1,12 +1,10 @@
-import os
 import datetime
 from celery import shared_task
-from dotenv import load_dotenv
 import logging
-import time
 from statistics_app.tasks import make_async_request
 from api_tokens.models import UserWBToken
 import aiohttp
+import asyncio
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('leftovers.tasks')
@@ -39,8 +37,8 @@ def get_turnover_data_async(self, cab_num):
         logger.info(f"Асинхронное получение данных для оборачиваемости кабинета {cab_num}")
         
         # Получаем оба типа данных
-        stocks_data = get_stocks_data(cab_num, date_from_str)
-        orders_data = get_orders_data(cab_num, date_from_str)
+        stocks_data = asyncio.run(get_stocks_data(cab_num, date_from_str))
+        orders_data = asyncio.run(get_orders_data(cab_num, date_from_str))
         
         logger.info(f"Для оборачиваемости получено: {len(stocks_data)} остатков, {len(orders_data)} заказов")
         
@@ -68,7 +66,7 @@ def get_stocks_data_async(self, cab_num):
         
         logger.info(f"Асинхронное получение остатков для кабинета {cab_num} с {date_from_str}")
         
-        stocks_data = get_stocks_data(cab_num, date_from_str)
+        stocks_data = asyncio.run(get_stocks_data(cab_num, date_from_str))
         logger.info(f"Успешно получено {len(stocks_data)} записей об остатках")
         return stocks_data
         
@@ -91,7 +89,7 @@ def get_orders_data_async(self, cab_num):
         
         logger.info(f"Асинхронное получение заказов для кабинета {cab_num} с {date_from_str}")
         
-        orders_data = get_orders_data(cab_num, date_from_str)
+        orders_data = asyncio.run(get_orders_data(cab_num, date_from_str))
         logger.info(f"Успешно получено {len(orders_data)} записей о заказах")
         return orders_data
         
@@ -115,8 +113,8 @@ def get_needs_data_async(self, cab_num):
         logger.info(f"Асинхронное получение данных для потребностей кабинета {cab_num}")
         
         # Получаем оба типа данных
-        stocks_data = get_stocks_data(cab_num, date_from_str)
-        orders_data = get_orders_data(cab_num, date_from_str)
+        stocks_data = asyncio.run(get_stocks_data(cab_num, date_from_str))
+        orders_data = asyncio.run(get_orders_data(cab_num, date_from_str))
         
         logger.info(f"Для потребностей получено: {len(stocks_data)} остатков, {len(orders_data)} заказов")
         
@@ -131,7 +129,7 @@ def get_needs_data_async(self, cab_num):
             raise self.retry(exc=exc)
         return {'stocks_data': [], 'orders_data': []}
 
-
+# Остальной код функций get_stocks_data и get_orders_data остается без изменений
 async def get_stocks_data(cab_num, date_from_str):
     """
     Асинхронная версия получения остатков
@@ -162,7 +160,7 @@ async def get_stocks_data(cab_num, date_from_str):
                 
                 logger.info(f"Запрос остатков {request_count} с dateFrom: {date_from}")
                 
-                response = make_async_request(
+                response = await make_async_request(
                     session,
                     url_stocks,
                     method='GET',
@@ -194,7 +192,7 @@ async def get_stocks_data(cab_num, date_from_str):
                     break
                 
                 # Задержка между запросами
-                time.sleep(1)
+                await asyncio.sleep(1)  # Используем асинхронный sleep
         
         logger.info(f"Всего получено {len(all_stocks_data)} записей об остатках для кабинета {cab_num}")
         return all_stocks_data
@@ -233,7 +231,7 @@ async def get_orders_data(cab_num, date_from_str):
                 
                 logger.info(f"Запрос заказов {request_count} с dateFrom: {last_change_date}")
                 
-                response = make_async_request(
+                response = await make_async_request(
                     session,
                     url=url_orders,
                     method='GET',
@@ -275,7 +273,7 @@ async def get_orders_data(cab_num, date_from_str):
                 logger.info(f"Следующий запрос с lastChangeDate: {last_change_date}")
                 
                 # Задержка между запросами
-                time.sleep(1)
+                await asyncio.sleep(1)  # Используем асинхронный sleep
         
         logger.info(f"Всего получено {len(all_orders_data)} записей о заказах для кабинета {cab_num}")
         return all_orders_data
