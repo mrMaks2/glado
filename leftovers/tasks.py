@@ -162,7 +162,8 @@ async def get_stocks_data(cab_num, date_from_str):
                 
                 logger.info(f"Запрос остатков {request_count} с dateFrom: {date_from}")
                 
-                response = await make_async_request(
+                # Получаем данные напрямую, без проверки status_code
+                stocks_batch = await make_async_request(
                     session,
                     url_stocks,
                     method='GET',
@@ -171,11 +172,10 @@ async def get_stocks_data(cab_num, date_from_str):
                     max_retries=10
                 )
                 
-                if response is None or response.status_code != 200:
-                    logger.warning(f"Ошибка при получении остатков: {response.status_code if response else 'No response'}")
+                # make_async_request возвращает данные напрямую или None при ошибке
+                if stocks_batch is None:
+                    logger.warning(f"Ошибка при получении остатков (запрос {request_count})")
                     break
-                
-                stocks_batch = response.json()
                 
                 if not stocks_batch:
                     logger.info("Получен пустой ответ - все данные выгружены")
@@ -233,7 +233,8 @@ async def get_orders_data(cab_num, date_from_str):
                 
                 logger.info(f"Запрос заказов {request_count} с dateFrom: {last_change_date}")
                 
-                response = await make_async_request(
+                # Получаем данные напрямую, без проверки status_code
+                orders_batch = await make_async_request(
                     session,
                     url=url_orders,
                     method='GET',
@@ -242,11 +243,10 @@ async def get_orders_data(cab_num, date_from_str):
                     max_retries=10
                 )
                 
-                if response is None or response.status_code != 200:
-                    logger.warning(f"Ошибка при получении заказов: {response.status_code if response else 'No response'}")
+                # make_async_request возвращает данные напрямую или None при ошибке
+                if orders_batch is None:
+                    logger.warning(f"Ошибка при получении заказов (запрос {request_count})")
                     break
-                
-                orders_batch = response.json()
                 
                 if not orders_batch or not isinstance(orders_batch, list):
                     logger.info("Получен пустой ответ или все данные выгружены")
