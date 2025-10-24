@@ -1345,12 +1345,16 @@ body.light-theme .dt-button-custom:hover {
     z-index: 100;
     background: white;
     border-bottom: 1px solid #dee2e6;
+    width: 100vw;
+    margin-left: calc(-50vw + 50%);
 }
 
 .sync-scroll-body {
     max-height: 70vh;
     overflow-y: auto;
     overflow-x: auto;
+    width: 100vw;
+    margin-left: calc(-50vw + 50%);
 }
 
 .sync-table {
