@@ -21,7 +21,7 @@ def stocks_orders_report_async(request):
     Асинхронная версия с автоматическим обновлением данных на одной странице
     """
     if request.method == 'POST':
-        form = StocksOrdersForm(request.POST)
+        form = StocksOrdersForm(request.POST, user=request.user)
         if form.is_valid():
             report_type = form.cleaned_data.get('report_type')
             cab_num = int(form.cleaned_data.get('cab_num'))
@@ -80,7 +80,7 @@ def stocks_orders_report_async(request):
     
     else:
         # GET запрос - просто показываем форму
-        form = StocksOrdersForm()
+        form = StocksOrdersForm(user=request.user)
         context = {'form': form}
         
         # Если есть данные в сессии от предыдущего успешного запроса, показываем их

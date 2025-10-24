@@ -50,17 +50,10 @@
                         </div>
 
                         <div class="col-md-6 my-2">
-                            <h6 class="text-primary">Кабинет:</h6>
+                            <h6 class="text-primary">Кабинет (токен):</h6>
                             <div class="form-group">
-                                <select name="{{ form.cab_num.name }}" class="form-control" required>
-                                    <option value="" disabled selected hidden>Выберите кабинет</option>
-                                    {% for choice in form.cab_num.field.choices %}
-                                        <option value="{{ choice.0 }}" 
-                                                {% if choice.0 == form.cab_num.value %}selected{% endif %}>
-                                            {{ choice.1 }}
-                                        </option>
-                                    {% endfor %}
-                                </select>
+                                <option value="" disabled selected hidden>Выберите кабинет</option>
+                                {{ form.token }}
                                 {% if form.cab_num.errors %}
                                     <div class="text-danger small">
                                         {% for error in form.cab_num.errors %}
