@@ -50,17 +50,10 @@
                         </div>
 
                         <div class="col-md-6 my-2">
-                            <h6 class="text-primary">Кабинет:</h6>
+                            <h6 class="text-primary">Кабинет (токен):</h6>
                             <div class="form-group">
-                                <select name="{{ form.cab_num.name }}" class="form-control" required>
-                                    <option value="" disabled selected hidden>Выберите кабинет</option>
-                                    {% for choice in form.cab_num.field.choices %}
-                                        <option value="{{ choice.0 }}" 
-                                                {% if choice.0 == form.cab_num.value %}selected{% endif %}>
-                                            {{ choice.1 }}
-                                        </option>
-                                    {% endfor %}
-                                </select>
+                                <option value="" disabled selected hidden>Выберите кабинет</option>
+                                {{ form.cab_num }}
                                 {% if form.cab_num.errors %}
                                     <div class="text-danger small">
                                         {% for error in form.cab_num.errors %}
@@ -228,7 +221,8 @@
                         "language": {
                             "url": "//cdn.datatables.net/plug-ins/1.13.4/i18n/ru.json"
                         },
-                        "paging": false,
+                        "paging": true,
+                        "pageLength": 25,
                         "searching": true,
                         "ordering": true,
                         "order": [[0, "asc"]],
@@ -274,7 +268,7 @@
                         ]
                     });
                     
-                    console.log('DataTable инициализирована успешно (упрощенная версия)');
+                    console.log('DataTable инициализирована успешно');
                 }
             }
 
@@ -328,6 +322,35 @@
                 }, 1000);
             {% endif %}
         });
+
+        // Синхронизация ширины колонок между таблицами
+        function syncTableWidths() {
+            const headerTable = document.querySelector('.table-responsive.mb-0 table');
+            const dataTable = document.getElementById('reportTable');
+            
+            if (headerTable && dataTable) {
+                // Получаем ширину колонок из таблицы данных
+                const dataCols = dataTable.querySelectorAll('thead tr:last-child th');
+                const headerCols = headerTable.querySelectorAll('thead tr:last-child th');
+                
+                // Синхронизируем ширину колонок
+                dataCols.forEach((col, index) => {
+                    if (headerCols[index]) {
+                        const width = col.offsetWidth;
+                        headerCols[index].style.width = width + 'px';
+                        headerCols[index].style.minWidth = width + 'px';
+                    }
+                });
+            }
+        }
+
+        // Ждем инициализации DataTable и синхронизируем ширины
+        setTimeout(() => {
+            syncTableWidths();
+            
+            // Пересинхронизация при изменении размера окна
+            window.addEventListener('resize', syncTableWidths);
+        }, 500);
     </script>
     {% endif %}
 {% else %}
