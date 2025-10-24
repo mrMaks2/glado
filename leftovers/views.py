@@ -24,7 +24,18 @@ def stocks_orders_report_async(request):
         form = StocksOrdersForm(request.POST, user=request.user)
         if form.is_valid():
             report_type = form.cleaned_data.get('report_type')
-            cab_num = int(form.cleaned_data.get('cab_num'))
+            cab_token = form.cleaned_data.get('cab_num')
+            
+            # Получаем ID токена, а не сам объект
+            cab_num = cab_token.id if cab_token else None
+            
+            if not cab_num:
+                error_msg = 'Не выбран кабинет (токен)'
+                if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                    return JsonResponse({'status': 'error', 'error': error_msg})
+                else:
+                    context = {'form': form, 'error': error_msg}
+                    return render(request, 'leftovers/stocks_orders_report.html', context)
             
             # Автоматически рассчитываем даты
             today = datetime.datetime.now().date()
