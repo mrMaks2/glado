@@ -1316,3 +1316,109 @@ body.light-theme .dt-button-custom:hover {
 .list-group-item.bg-card:hover {
     background-color: var(--bg-card-light) !important;
 }
+
+/* УБРАТЬ СТИЛИ РАСКРЫВАЮЩИХСЯ СТРОК */
+.hidden { display: none !important; }
+.details-control { display: none !important; }
+
+.parent-row {
+    background-color: var(--bg-card) !important;
+}
+
+.child-row {
+    display: none !important;
+}
+
+.parent-row.shown + .child-row {
+    display: none !important;
+}
+
+/* УПРОЩЕННЫЕ СТИЛИ ДЛЯ ТАБЛИЦ */
+.table-simple {
+    background-color: var(--bg-card);
+    border-radius: 15px;
+    overflow: hidden;
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
+    font-size: 11px;
+    line-height: 1.1;
+    width: 100% !important;
+    margin: 0 auto;
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+}
+
+.table-simple th,
+.table-simple td {
+    text-align: center !important;
+    vertical-align: middle !important;
+    padding: 8px 4px;
+    border-color: var(--border-color);
+}
+
+.table-simple thead th {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: linear-gradient(135deg, var(--bg-card), var(--bg-card-light));
+    color: var(--accent-blue);
+    border-bottom: 2px solid var(--accent-blue);
+    font-weight: bold;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.table-simple tbody tr {
+    background-color: var(--bg-card);
+}
+
+.table-simple tbody tr:hover {
+    background-color: rgba(0, 180, 255, 0.1) !important;
+}
+
+.table-simple .total-row {
+    background: linear-gradient(135deg, var(--bg-card), var(--bg-card-light)) !important;
+    font-weight: bold;
+    border-top: 2px solid var(--accent-blue);
+}
+
+.table-simple .total-row:hover {
+    background: rgba(0, 180, 255, 0.2) !important;
+}
+
+/* СТИЛИ ДЛЯ ЗАГОЛОВКОВ ГРУПП */
+.group-header th {
+    background: linear-gradient(135deg, var(--bg-card-light), var(--bg-card)) !important;
+    color: var(--text-primary);
+    font-weight: bold;
+    border-bottom: 1px solid var(--border-color);
+}
+
+/* СВЕТЛАЯ ТЕМА ДЛЯ УПРОЩЕННЫХ ТАБЛИЦ */
+body.light-theme .table-simple {
+    background-color: var(--bg-card) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-color) !important;
+}
+
+body.light-theme .table-simple th {
+    background: linear-gradient(135deg, var(--bg-card-light), var(--bg-card)) !important;
+    color: var(--accent-blue) !important;
+}
+
+body.light-theme .table-simple td {
+    background-color: var(--bg-card) !important;
+    color: var(--text-primary) !important;
+}
+
+body.light-theme .table-simple tbody tr {
+    background-color: var(--bg-card) !important;
+}
+
+body.light-theme .table-simple tbody tr:hover {
+    background-color: rgba(0, 123, 255, 0.1) !important;
+}
+
+body.light-theme .table-simple .total-row {
+    background: linear-gradient(135deg, var(--bg-card-light), var(--bg-card)) !important;
+}
