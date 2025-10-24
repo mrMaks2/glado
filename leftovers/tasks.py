@@ -5,6 +5,7 @@ from statistics_app.tasks import make_async_request
 from api_tokens.models import UserWBToken
 import aiohttp
 import asyncio
+from asgiref.sync import sync_to_async
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('leftovers.tasks')
@@ -12,6 +13,7 @@ logger = logging.getLogger('leftovers.tasks')
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders'
 url_stocks = 'https://statistics-api.wildberries.ru/api/v1/supplier/stocks'
 
+@sync_to_async
 def get_jwt_token_by_cab_num(cab_num):
     """
     Получает JWT токен по ID токена из базы данных
