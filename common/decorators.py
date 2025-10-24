@@ -1,5 +1,5 @@
 from django.shortcuts import redirect
-from django.contrib.auth import get_user_model
+from accounts.models import User
 from django.contrib import messages
 
 def subscription_required(view_func):
@@ -7,10 +7,7 @@ def subscription_required(view_func):
     def wrapper(request, *args, **kwargs):
         if not request.user.is_authenticated:
             return redirect('accounts:login')
-        
-        # Получаем модель пользователя динамически
-        User = get_user_model()
-        
+                
         try:
             user = User.objects.get(id=request.user.id)
         except User.DoesNotExist:
