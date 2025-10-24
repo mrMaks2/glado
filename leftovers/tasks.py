@@ -13,10 +13,11 @@ logger = logging.getLogger('leftovers.tasks')
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders'
 url_stocks = 'https://statistics-api.wildberries.ru/api/v1/supplier/stocks'
 
+# Асинхронная версия функции получения токена
 @sync_to_async
-def get_jwt_token_by_cab_num(cab_num):
+def get_jwt_token_by_cab_num_async(cab_num):
     """
-    Получает JWT токен по ID токена из базы данных
+    Асинхронно получает JWT токен по ID токена из базы данных
     """
     try:
         token_obj = UserWBToken.objects.get(id=cab_num, is_active=True)
@@ -131,7 +132,6 @@ def get_needs_data_async(self, cab_num):
             raise self.retry(exc=exc)
         return {'stocks_data': [], 'orders_data': []}
 
-# Остальной код функций get_stocks_data и get_orders_data остается без изменений
 async def get_stocks_data(cab_num, date_from_str):
     """
     Асинхронная версия получения остатков
@@ -139,8 +139,8 @@ async def get_stocks_data(cab_num, date_from_str):
     try:
         logger.info(f"Получение остатков для кабинета {cab_num}")
         
-        # Получаем JWT токен из базы данных
-        jwt_token = get_jwt_token_by_cab_num(cab_num)
+        # Получаем JWT токен из базы данных асинхронно
+        jwt_token = await get_jwt_token_by_cab_num_async(cab_num)
         if not jwt_token:
             logger.error(f"Не удалось получить JWT токен для кабинета {cab_num}")
             return []
@@ -171,8 +171,8 @@ async def get_stocks_data(cab_num, date_from_str):
                     max_retries=10
                 )
                 
-                if response.status_code != 200:
-                    logger.warning(f"Ошибка при получении остатков: {response.status_code} - {response.text}")
+                if response is None or response.status_code != 200:
+                    logger.warning(f"Ошибка при получении остатков: {response.status_code if response else 'No response'}")
                     break
                 
                 stocks_batch = response.json()
@@ -194,7 +194,7 @@ async def get_stocks_data(cab_num, date_from_str):
                     break
                 
                 # Задержка между запросами
-                await asyncio.sleep(1)  # Используем асинхронный sleep
+                await asyncio.sleep(1)
         
         logger.info(f"Всего получено {len(all_stocks_data)} записей об остатках для кабинета {cab_num}")
         return all_stocks_data
@@ -210,8 +210,8 @@ async def get_orders_data(cab_num, date_from_str):
     try:
         logger.info(f"Получение заказов для кабинета {cab_num}")
 
-        # Получаем JWT токен из базы данных
-        jwt_token = get_jwt_token_by_cab_num(cab_num)
+        # Получаем JWT токен из базы данных асинхронно
+        jwt_token = await get_jwt_token_by_cab_num_async(cab_num)
         if not jwt_token:
             logger.error(f"Не удалось получить JWT токен для кабинета {cab_num}")
             return []
@@ -242,8 +242,8 @@ async def get_orders_data(cab_num, date_from_str):
                     max_retries=10
                 )
                 
-                if response.status_code != 200:
-                    logger.warning(f"Ошибка при получении заказов: {response.status_code} - {response.text}")
+                if response is None or response.status_code != 200:
+                    logger.warning(f"Ошибка при получении заказов: {response.status_code if response else 'No response'}")
                     break
                 
                 orders_batch = response.json()
@@ -275,7 +275,7 @@ async def get_orders_data(cab_num, date_from_str):
                 logger.info(f"Следующий запрос с lastChangeDate: {last_change_date}")
                 
                 # Задержка между запросами
-                await asyncio.sleep(1)  # Используем асинхронный sleep
+                await asyncio.sleep(1)
         
         logger.info(f"Всего получено {len(all_orders_data)} записей о заказах для кабинета {cab_num}")
         return all_orders_data
