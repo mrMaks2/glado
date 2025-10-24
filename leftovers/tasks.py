@@ -5,19 +5,24 @@ from dotenv import load_dotenv
 import logging
 import time
 from statistics_app.tasks import make_async_request
+from api_tokens.models import UserWBToken
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('leftovers.tasks')
 
-load_dotenv()
-jwt_advertisings_cab1 = os.getenv('jwt_advertisings_cab1')
-jwt_advertisings_cab2 = os.getenv('jwt_advertisings_cab2')
-jwt_advertisings_cab3 = os.getenv('jwt_advertisings_cab3')
-
-jwts_advertisings = [jwt_advertisings_cab1, jwt_advertisings_cab2, jwt_advertisings_cab3]
-
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders'
 url_stocks = 'https://statistics-api.wildberries.ru/api/v1/supplier/stocks'
+
+def get_jwt_token_by_cab_num(cab_num):
+    """
+    Получает JWT токен по ID токена из базы данных
+    """
+    try:
+        token_obj = UserWBToken.objects.get(id=cab_num, is_active=True)
+        return token_obj.wb_api_token
+    except UserWBToken.DoesNotExist:
+        logger.error(f"Токен с ID {cab_num} не найден или не активен")
+        return None
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=300)
 def get_turnover_data_async(self, cab_num):
@@ -133,12 +138,11 @@ def get_stocks_data(cab_num, date_from_str):
     try:
         logger.info(f"Получение остатков для кабинета {cab_num}")
         
-        # Проверяем валидность JWT токена
-        if cab_num > len(jwts_advertisings) or not jwts_advertisings[cab_num - 1]:
-            logger.error(f"Неверный кабинет или JWT токен для кабинета {cab_num}")
+        # Получаем JWT токен из базы данных
+        jwt_token = get_jwt_token_by_cab_num(cab_num)
+        if not jwt_token:
+            logger.error(f"Не удалось получить JWT токен для кабинета {cab_num}")
             return []
-            
-        jwt_token = jwts_advertisings[cab_num - 1]
         
         headers = {'Authorization': jwt_token}
         
@@ -203,11 +207,11 @@ def get_orders_data(cab_num, date_from_str):
     try:
         logger.info(f"Получение заказов для кабинета {cab_num}")
         
-        if cab_num > len(jwts_advertisings) or not jwts_advertisings[cab_num - 1]:
-            logger.error(f"Неверный кабинет или JWT токен для кабинета {cab_num}")
+        # Получаем JWT токен из базы данных
+        jwt_token = get_jwt_token_by_cab_num(cab_num)
+        if not jwt_token:
+            logger.error(f"Не удалось получить JWT токен для кабинета {cab_num}")
             return []
-            
-        jwt_token = jwts_advertisings[cab_num - 1]
         
         headers = {'Authorization': jwt_token}
         
