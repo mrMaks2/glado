@@ -462,6 +462,30 @@
             window.addEventListener('resize', syncTableWidths);
         }, 500);
     </script>
+    <style>
+        /* Убираем все стили связанные с раскрытием/скрытием строк */
+        .data-row {
+            background-color: var(--bg-card) !important;
+        }
+
+        .data-row:hover {
+            background-color: rgba(0, 180, 255, 0.1) !important;
+        }
+
+        /* Убираем классы для родительских и дочерних строк */
+        .parent-row, .child-row {
+            display: table-row !important;
+        }
+
+        .parent-row.shown + .child-row {
+            display: table-row !important;
+        }
+
+        /* Убираем курсор для деталей */
+        .details-control {
+            cursor: default !important;
+        }
+    </style>
     {% endif %}
 {% else %}
     <div class="row container-fluid vh-100 d-flex justify-content-center align-items-center">
