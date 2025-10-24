@@ -6,6 +6,7 @@ import logging
 import time
 from statistics_app.tasks import make_async_request
 from api_tokens.models import UserWBToken
+import aiohttp
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('leftovers.tasks')
@@ -130,10 +131,10 @@ def get_needs_data_async(self, cab_num):
             raise self.retry(exc=exc)
         return {'stocks_data': [], 'orders_data': []}
 
-# Синхронные функции остаются без изменений
-def get_stocks_data(cab_num, date_from_str):
+
+async def get_stocks_data(cab_num, date_from_str):
     """
-    Синхронная функция для получения данных об остатках
+    Асинхронная версия получения остатков
     """
     try:
         logger.info(f"Получение остатков для кабинета {cab_num}")
@@ -151,47 +152,49 @@ def get_stocks_data(cab_num, date_from_str):
         request_count = 0
         max_requests = 10
         
-        while request_count < max_requests:
-            request_count += 1
-            
-            params = {
-                "dateFrom": date_from,
-            }
-            
-            logger.info(f"Запрос остатков {request_count} с dateFrom: {date_from}")
-            
-            response = make_async_request(
-                url_stocks,
-                method='GET',
-                headers=headers,
-                params=params,
-                max_retries=10
-            )
-            
-            if response.status_code != 200:
-                logger.warning(f"Ошибка при получении остатков: {response.status_code} - {response.text}")
-                break
-            
-            stocks_batch = response.json()
-            
-            if not stocks_batch:
-                logger.info("Получен пустой ответ - все данные выгружены")
-                break
-            
-            if len(stocks_batch) == 0:
-                logger.info("Получен пустой массив - все остатки выгружены")
-                break
-            
-            logger.info(f"Получено {len(stocks_batch)} записей об остатках в батче {request_count}")
-            all_stocks_data.extend(stocks_batch)
-            
-            # Если получено меньше записей, значит это последний батч
-            if len(stocks_batch) < 50000:
-                logger.info(f"Получен последний батч ({len(stocks_batch)} записей)")
-                break
-            
-            # Задержка между запросами
-            time.sleep(1)
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
+            while request_count < max_requests:
+                request_count += 1
+                
+                params = {
+                    "dateFrom": date_from,
+                }
+                
+                logger.info(f"Запрос остатков {request_count} с dateFrom: {date_from}")
+                
+                response = make_async_request(
+                    session,
+                    url_stocks,
+                    method='GET',
+                    headers=headers,
+                    params=params,
+                    max_retries=10
+                )
+                
+                if response.status_code != 200:
+                    logger.warning(f"Ошибка при получении остатков: {response.status_code} - {response.text}")
+                    break
+                
+                stocks_batch = response.json()
+                
+                if not stocks_batch:
+                    logger.info("Получен пустой ответ - все данные выгружены")
+                    break
+                
+                if len(stocks_batch) == 0:
+                    logger.info("Получен пустой массив - все остатки выгружены")
+                    break
+                
+                logger.info(f"Получено {len(stocks_batch)} записей об остатках в батче {request_count}")
+                all_stocks_data.extend(stocks_batch)
+                
+                # Если получено меньше записей, значит это последний батч
+                if len(stocks_batch) < 50000:
+                    logger.info(f"Получен последний батч ({len(stocks_batch)} записей)")
+                    break
+                
+                # Задержка между запросами
+                time.sleep(1)
         
         logger.info(f"Всего получено {len(all_stocks_data)} записей об остатках для кабинета {cab_num}")
         return all_stocks_data
@@ -200,13 +203,13 @@ def get_stocks_data(cab_num, date_from_str):
         logger.error(f"Ошибка при получении остатков: {exc}")
         return []
 
-def get_orders_data(cab_num, date_from_str):
+async def get_orders_data(cab_num, date_from_str):
     """
-    Синхронная функция для получения данных о заказах
+    Асинхронная функция для получения данных о заказах
     """
     try:
         logger.info(f"Получение заказов для кабинета {cab_num}")
-        
+
         # Получаем JWT токен из базы данных
         jwt_token = get_jwt_token_by_cab_num(cab_num)
         if not jwt_token:
@@ -220,57 +223,59 @@ def get_orders_data(cab_num, date_from_str):
         request_count = 0
         max_requests = 10
         
-        while request_count < max_requests:
-            request_count += 1
-            
-            params = {
-                "dateFrom": last_change_date,
-            }
-            
-            logger.info(f"Запрос заказов {request_count} с dateFrom: {last_change_date}")
-            
-            response = make_async_request(
-                url=url_orders,
-                method='GET',
-                headers=headers,
-                params=params,
-                max_retries=10
-            )
-            
-            if response.status_code != 200:
-                logger.warning(f"Ошибка при получении заказов: {response.status_code} - {response.text}")
-                break
-            
-            orders_batch = response.json()
-            
-            if not orders_batch or not isinstance(orders_batch, list):
-                logger.info("Получен пустой ответ или все данные выгружены")
-                break
-            
-            if len(orders_batch) == 0:
-                logger.info("Получен пустой массив - все заказы выгружены")
-                break
-            
-            logger.info(f"Получено {len(orders_batch)} записей о заказах в батче {request_count}")
-            all_orders_data.extend(orders_batch)
-            
-            # Если получено меньше записей, значит это последний батч
-            if len(orders_batch) < 50000:
-                logger.info(f"Получен последний батч ({len(orders_batch)} записей)")
-                break
-            
-            # Получаем последнюю дату изменения для следующего запроса
-            last_record = orders_batch[-1]
-            last_change_date = last_record.get('lastChangeDate', '')
-            
-            if not last_change_date:
-                logger.warning("Не удалось получить lastChangeDate из последней записи")
-                break
-            
-            logger.info(f"Следующий запрос с lastChangeDate: {last_change_date}")
-            
-            # Задержка между запросами
-            time.sleep(1)
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
+            while request_count < max_requests:
+                request_count += 1
+                
+                params = {
+                    "dateFrom": last_change_date,
+                }
+                
+                logger.info(f"Запрос заказов {request_count} с dateFrom: {last_change_date}")
+                
+                response = make_async_request(
+                    session,
+                    url=url_orders,
+                    method='GET',
+                    headers=headers,
+                    params=params,
+                    max_retries=10
+                )
+                
+                if response.status_code != 200:
+                    logger.warning(f"Ошибка при получении заказов: {response.status_code} - {response.text}")
+                    break
+                
+                orders_batch = response.json()
+                
+                if not orders_batch or not isinstance(orders_batch, list):
+                    logger.info("Получен пустой ответ или все данные выгружены")
+                    break
+                
+                if len(orders_batch) == 0:
+                    logger.info("Получен пустой массив - все заказы выгружены")
+                    break
+                
+                logger.info(f"Получено {len(orders_batch)} записей о заказах в батче {request_count}")
+                all_orders_data.extend(orders_batch)
+                
+                # Если получено меньше записей, значит это последний батч
+                if len(orders_batch) < 50000:
+                    logger.info(f"Получен последний батч ({len(orders_batch)} записей)")
+                    break
+                
+                # Получаем последнюю дату изменения для следующего запроса
+                last_record = orders_batch[-1]
+                last_change_date = last_record.get('lastChangeDate', '')
+                
+                if not last_change_date:
+                    logger.warning("Не удалось получить lastChangeDate из последней записи")
+                    break
+                
+                logger.info(f"Следующий запрос с lastChangeDate: {last_change_date}")
+                
+                # Задержка между запросами
+                time.sleep(1)
         
         logger.info(f"Всего получено {len(all_orders_data)} записей о заказах для кабинета {cab_num}")
         return all_orders_data
