@@ -1343,18 +1343,20 @@ body.light-theme .dt-button-custom:hover {
     position: sticky;
     top: 0;
     z-index: 100;
-    background: white;
-    border-bottom: 1px solid #dee2e6;
-    width: 100vw;
-    margin-left: calc(-50vw + 50%);
+    background: var(--bg-card); /* Используем переменные из темы */
+    border-bottom: 1px solid var(--border-color);
 }
 
 .sync-scroll-body {
     max-height: 70vh;
     overflow-y: auto;
     overflow-x: auto;
-    width: 100vw;
-    margin-left: calc(-50vw + 50%);
+}
+
+/* Убедитесь, что таблицы внутри занимают всю ширину */
+.sync-scroll-header .table-responsive,
+.sync-scroll-body .table-responsive {
+    width: 100%;
 }
 
 .sync-table {
