@@ -135,10 +135,10 @@
                     </thead>
                     <tbody>
                         {% if report_type == 'stocks' %}
-                        <!-- Данные для остатков - ВСЕ В ОДНОЙ СТРОКЕ -->
+                        <!-- Данные для остатков -->
                         {% for nm_id, data in report_data.report_data.items %}
                             {% if nm_id != 'total' %}
-                            <tr class="data-row">
+                            <tr>
                                 <td style="text-align: center; vertical-align: middle;">{{ nm_id }}</td>
                                 <td style="text-align: center; vertical-align: middle;">{{ data.supplier_article }}</td>
                                 <td style="text-align: center; vertical-align: middle; max-width: 200px !important; word-wrap: break-word; white-space: normal;">{{ data.subject }}</td>
@@ -192,10 +192,10 @@
                         {% endwith %}
 
                         {% elif report_type == 'orders' %}
-                        <!-- Данные для заказов - ВСЕ В ОДНОЙ СТРОКЕ -->
+                        <!-- Данные для заказов -->
                         {% for nm_id, data in report_data.report_data.items %}
                             {% if nm_id != 'total' %}
-                            <tr class="data-row">
+                            <tr>
                                 <td style="text-align: center; vertical-align: middle;">{{ nm_id }}</td>
                                 <td style="text-align: center; vertical-align: middle;">{{ data.supplier_article }}</td>
                                 <td class="table-primary"><strong>{{ data.total|default:0|intcomma }}</strong></td>
@@ -243,10 +243,10 @@
                         {% endwith %}
 
                         {% elif report_type == 'needs' %}
-                        <!-- Данные для потребностей - ВСЕ В ОДНОЙ СТРОКЕ -->
+                        <!-- Данные для потребностей -->
                         {% for nm_id, data in report_data.report_data.items %}
                             {% if nm_id != 'total' %}
-                            <tr class="data-row">
+                            <tr>
                                 <td style="text-align: center; vertical-align: middle;">{{ nm_id }}</td>
                                 <td style="text-align: center; vertical-align: middle;">{{ data.supplier_article }}</td>
                                 <td style="text-align: center; vertical-align: middle;">{{ data.subject }}</td>
@@ -295,10 +295,10 @@
                         {% endif %}
                         {% endwith %}
 
-                        <!-- Данные для оборачиваемости - ВСЕ В ОДНОЙ СТРОКЕ -->
+                        <!-- Данные для оборачиваемости -->
                         {% elif report_type == 'turnover' %}
                         {% for nm_id, data in report_data.report_data.items %}
-                        <tr class="{% if nm_id == 'total' %}total-row{% else %}data-row{% endif %}">
+                        <tr {% if nm_id == 'total' %}class="total-row"{% endif %}>
                             <td style="text-align: center; vertical-align: middle;">{% if nm_id != 'total' %}{{ nm_id }}{% endif %}</td>
                             <td style="text-align: center; vertical-align: middle;">{{ data.supplier_article }}</td>
                             <td style="text-align: center; vertical-align: middle; max-width: 200px !important; word-wrap: break-word; white-space: normal;">{{ data.subject }}</td>
