@@ -1,8 +1,7 @@
+from django.contrib.auth.models import User as AuthUser
 from django.db import models
 from encrypted_model_fields.fields import EncryptedCharField
 from django.utils import timezone
-from django.contrib.auth import get_user_model
-AuthUser = get_user_model()
 
 class UserProfile(models.Model):
     SUB_PLANS = (
