@@ -53,7 +53,7 @@
                             <h6 class="text-primary">Кабинет (токен):</h6>
                             <div class="form-group">
                                 <option value="" disabled selected hidden>Выберите кабинет</option>
-                                {{ form.token }}
+                                {{ form.cab_num }}
                                 {% if form.cab_num.errors %}
                                     <div class="text-danger small">
                                         {% for error in form.cab_num.errors %}
