@@ -56,51 +56,79 @@
                 </tr>
                 {% elif report_type == 'orders' %}
                 <!-- Заголовок для заказов -->
+                <tr class="group-header">
+                    <th colspan="2" style="border-right: 2px solid var(--border-color);"></th>
+                    <th style="text-align: center; background-color: rgba(0, 180, 255, 0.2);">
+                        ИТОГО
+                    </th>
+                    <th colspan="{{ report_data.regions|length }}" style="text-align: center; background-color: rgba(40, 167, 69, 0.2); border-right: 2px solid var(--border-color);">
+                        РАСПРЕДЕЛЕНИЕ ПО РЕГИОНАМ
+                    </th>
+                </tr>
                 <tr>
-                    <th>Артикул WB</th>
-                    <th>Артикул продавца</th>
-                    <th class="table-primary">ВСЕГО</th>
+                    <th style="border-right: 2px solid var(--border-color);">Артикул WB</th>
+                    <th style="border-right: 2px solid var(--border-color);">Артикул продавца</th>
+                    <th class="table-primary" style="writing-mode: vertical-lr; transform: rotate(180deg); text-align: center; vertical-align: middle; min-width: 50px; max-width: 40px; white-space: nowrap;">
+                        <span style="display: inline-block; padding: 5px 0;">ВСЕГО</span>
+                    </th>
                     {% for region in report_data.regions %}
-                    <th style="background-color: {{ region|get_cluster_color }};">{{ region }}</th>
+                    <th style="background-color: {{ region|get_cluster_color_light }}; writing-mode: vertical-lr; transform: rotate(180deg); text-align: center; vertical-align: middle; min-width: 40px; max-width: 40px; white-space: nowrap; border-right: {% if forloop.last %}2px solid var(--border-color){% else %}1px solid var(--border-color){% endif %};">
+                        <span style="display: inline-block; padding: 5px 0;">{{ region }}</span>
+                    </th>
                     {% endfor %}
                 </tr>
                 {% elif report_type == 'needs' %}
                 <!-- Заголовок для потребностей -->
+                <tr class="group-header">
+                    <th colspan="3" style="border-right: 2px solid var(--border-color);"></th>
+                    <th style="text-align: center; background-color: rgba(0, 180, 255, 0.2);">
+                        ИТОГО
+                    </th>
+                    <th colspan="{{ report_data.regions|length }}" style="text-align: center; background-color: rgba(255, 193, 7, 0.2); border-right: 2px solid var(--border-color);">
+                        ПОТРЕБНОСТИ ПО РЕГИОНАМ
+                    </th>
+                </tr>
                 <tr>
-                    <th>Артикул WB</th>
-                    <th style="max-width: 200px;">Артикул продавца</th>
-                    <th style="max-width: 200px;">Название</th>
-                    <th class="table-primary">ВСЕГО</th>
+                    <th style="border-right: 2px solid var(--border-color);">Артикул WB</th>
+                    <th style="border-right: 2px solid var(--border-color);">Артикул продавца</th>
+                    <th style="border-right: 2px solid var(--border-color); max-width: 200px !important;">Название</th>
+                    <th class="table-primary" style="writing-mode: vertical-lr; transform: rotate(180deg); text-align: center; vertical-align: middle; min-width: 50px; max-width: 40px; white-space: nowrap;">
+                        <span style="display: inline-block; padding: 5px 0;">ВСЕГО</span>
+                    </th>
                     {% for region in report_data.regions %}
-                    <th style="background-color: {{ region|get_cluster_color }};">{{ region }}</th>
+                    <th style="background-color: {{ region|get_cluster_color_light }}; writing-mode: vertical-lr; transform: rotate(180deg); text-align: center; vertical-align: middle; min-width: 40px; max-width: 40px; white-space: nowrap; border-right: {% if forloop.last %}2px solid var(--border-color){% else %}1px solid var(--border-color){% endif %};">
+                        <span style="display: inline-block; padding: 5px 0;">{{ region }}</span>
+                    </th>
                     {% endfor %}
                 </tr>
                 {% elif report_type == 'turnover' %}
                 <!-- Заголовок для оборачиваемости -->
-                <tr>
-                    <th style="border-right: 2px solid var(--border-color);"></th>
-                    <th style="border-right: 2px solid var(--border-color);"></th>
-                    <th style="border-right: 2px solid var(--border-color);"></th>
+                <tr class="group-header">
+                    <th colspan="3" style="border-right: 2px solid var(--border-color);"></th>
                     <th colspan="3" style="text-align: center; background-color: rgba(0, 180, 255, 0.2);">
                         ИТОГО
                     </th>
                     {% for cluster in report_data.clusters %}
-                    <th colspan="3" style="text-align: center; background-color: {{ cluster|get_cluster_color }}; border-right: 2px solid var(--border-color);">
+                    <th colspan="3" style="text-align: center; background-color: {{ cluster|get_cluster_color }}; border-right: {% if forloop.last %}2px solid var(--border-color){% else %}none{% endif %};">
                         {{ cluster }}
                     </th>
                     {% endfor %}
                 </tr>
                 <tr>
-                    <th>Артикул WB</th>
-                    <th style="max-width: 200px;">Артикул продавца</th>
-                    <th style="max-width: 200px;">Название</th>
+                    <th style="border-right: 2px solid var(--border-color);">Артикул WB</th>
+                    <th style="border-right: 2px solid var(--border-color);">Артикул продавца</th>
+                    <th style="border-right: 2px solid var(--border-color); max-width: 200px !important;">Название</th>
+                    
+                    <!-- Итоговые колонки -->
                     <th class="table-primary" style="writing-mode: vertical-lr; transform: rotate(180deg); text-align: center; vertical-align: middle; min-width: 40px; max-width: 40px; white-space: nowrap;">Ост</th>
                     <th class="table-primary" style="writing-mode: vertical-lr; transform: rotate(180deg); text-align: center; vertical-align: middle; min-width: 40px; max-width: 40px; white-space: nowrap;">Заказы</th>
                     <th class="table-primary" style="writing-mode: vertical-lr; transform: rotate(180deg); text-align: center; vertical-align: middle; min-width: 40px; max-width: 40px; white-space: nowrap;">Обор</th>
+                    
+                    <!-- Колонки по кластерам -->
                     {% for cluster in report_data.clusters %}
-                        <th style="writing-mode: vertical-lr; transform: rotate(180deg); text-align: center; vertical-align: middle; min-width: 40px; max-width: 40px; white-space: nowrap;">Ост</th>
-                        <th style="writing-mode: vertical-lr; transform: rotate(180deg); text-align: center; vertical-align: middle; min-width: 40px; max-width: 40px; white-space: nowrap;">Заказы</th>
-                        <th style="writing-mode: vertical-lr; transform: rotate(180deg); text-align: center; vertical-align: middle; min-width: 40px; max-width: 40px; white-space: nowrap; border-right: 2px solid var(--border-color);">Обор</th>
+                        <th style="background-color: {{ cluster|get_cluster_color_light }}; writing-mode: vertical-lr; transform: rotate(180deg); text-align: center; vertical-align: middle; min-width: 40px; max-width: 40px; white-space: nowrap;">Ост</th>
+                        <th style="background-color: {{ cluster|get_cluster_color_light }}; writing-mode: vertical-lr; transform: rotate(180deg); text-align: center; vertical-align: middle; min-width: 40px; max-width: 40px; white-space: nowrap;">Заказы</th>
+                        <th style="background-color: {{ cluster|get_cluster_color_light }}; writing-mode: vertical-lr; transform: rotate(180deg); text-align: center; vertical-align: middle; min-width: 40px; max-width: 40px; white-space: nowrap; border-right: {% if forloop.last %}2px solid var(--border-color){% else %}1px solid var(--border-color){% endif %};">Обор</th>
                     {% endfor %}
                 </tr>
                 {% endif %}
@@ -141,10 +169,10 @@
                 <!-- Итоговая строка для остатков -->
                 {% with total_data=report_data.report_data.total %}
                 {% if total_data %}
-                <tr class="total-row">
+                <tr class="total-row" style="background-color: #f8f9fa; font-weight: bold;">
                     <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;"></td>
-                    <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;">{{ total_data.supplier_article }}</td>
-                    <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle; max-width: 200px !important; word-wrap: break-word; white-space: normal;">{{ total_data.subject }}</td>
+                    <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;">ИТОГО</td>
+                    <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;"></td>
                     <td class="table-primary" style="text-align: center;"><strong>{{ total_data.total|default:0|intcomma }}</strong></td>
                     {% for group in report_data.warehouse_groups %}
                         {% for warehouse in group.warehouses %}
@@ -168,9 +196,9 @@
                 {% for nm_id, data in report_data.report_data.items %}
                     {% if nm_id != 'total' %}
                     <tr>
-                        <td style="text-align: center; vertical-align: middle;">{{ nm_id }}</td>
-                        <td style="text-align: center; vertical-align: middle;">{{ data.supplier_article }}</td>
-                        <td class="table-primary"><strong>{{ data.total|default:0|intcomma }}</strong></td>
+                        <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;">{{ nm_id }}</td>
+                        <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;">{{ data.supplier_article }}</td>
+                        <td class="table-primary" style="text-align: center;"><strong>{{ data.total|default:0|intcomma }}</strong></td>
                         {% for region in report_data.regions %}
                         {% with value=data.regions|get_item:region|default:0 %}
                             {% if value == 0 %}
@@ -195,10 +223,10 @@
                 <!-- Итоговая строка для заказов -->
                 {% with total_data=report_data.report_data.total %}
                 {% if total_data %}
-                <tr class="total-row">
-                    <td style="text-align: center; vertical-align: middle;"></td>
-                    <td style="text-align: center; vertical-align: middle;">{{ total_data.supplier_article }}</td>
-                    <td class="table-primary"><strong>{{ total_data.total|default:0|intcomma }}</strong></td>
+                <tr class="total-row" style="background-color: #f8f9fa; font-weight: bold;">
+                    <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;"></td>
+                    <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;">ИТОГО</td>
+                    <td class="table-primary" style="text-align: center;"><strong>{{ total_data.total|default:0|intcomma }}</strong></td>
                     {% for region in report_data.regions %}
                     {% with value=total_data.regions|get_item:region|default:0 %}
                         {% if value == 0 %}
@@ -219,10 +247,10 @@
                 {% for nm_id, data in report_data.report_data.items %}
                     {% if nm_id != 'total' %}
                     <tr>
-                        <td style="text-align: center; vertical-align: middle;">{{ nm_id }}</td>
-                        <td style="text-align: center; vertical-align: middle;">{{ data.supplier_article }}</td>
-                        <td style="text-align: center; vertical-align: middle;">{{ data.subject }}</td>
-                        <td class="table-primary"><strong>{{ data.needs_total|default:0|intcomma }}</strong></td>
+                        <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;">{{ nm_id }}</td>
+                        <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;">{{ data.supplier_article }}</td>
+                        <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;">{{ data.subject }}</td>
+                        <td class="table-primary" style="text-align: center;"><strong>{{ data.needs_total|default:0|intcomma }}</strong></td>
                         {% for region in report_data.regions %}
                         {% with value=data.needs|get_item:region|default:0 %}
                             {% if value == 0 %}
@@ -247,11 +275,11 @@
                 <!-- Итоговая строка для потребностей -->
                 {% with total_data=report_data.report_data.total %}
                 {% if total_data %}
-                <tr class="total-row">
-                    <td style="text-align: center; vertical-align: middle;"></td>
-                    <td style="text-align: center; vertical-align: middle;">{{ total_data.supplier_article }}</td>
-                    <td style="text-align: center; vertical-align: middle;">{{ total_data.subject }}</td>
-                    <td class="table-primary"><strong>{{ total_data.needs_total|default:0|intcomma }}</strong></td>
+                <tr class="total-row" style="background-color: #f8f9fa; font-weight: bold;">
+                    <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;"></td>
+                    <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;">ИТОГО</td>
+                    <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;"></td>
+                    <td class="table-primary" style="text-align: center;"><strong>{{ total_data.needs_total|default:0|intcomma }}</strong></td>
                     {% for region in report_data.regions %}
                     {% with value=total_data.needs|get_item:region|default:0 %}
                         {% if value == 0 %}
@@ -270,9 +298,9 @@
                 <!-- Данные для оборачиваемости -->
                 {% elif report_type == 'turnover' %}
                 {% for nm_id, data in report_data.report_data.items %}
-                <tr {% if nm_id == 'total' %}class="total-row"{% endif %}>
+                <tr {% if nm_id == 'total' %}class="total-row" style="background-color: #f8f9fa; font-weight: bold;"{% endif %}>
                     <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;">{% if nm_id != 'total' %}{{ nm_id }}{% endif %}</td>
-                    <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;">{{ data.supplier_article }}</td>
+                    <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle;">{% if nm_id == 'total' %}ИТОГО{% else %}{{ data.supplier_article }}{% endif %}</td>
                     <td style="border-right: 2px solid var(--border-color); text-align: center; vertical-align: middle; max-width: 200px !important; word-wrap: break-word; white-space: normal;">{{ data.subject }}</td>
                     
                     <!-- Итоговые значения -->
@@ -291,7 +319,7 @@
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="{{ report_data.clusters|length|multiply:3|add:4 }}" class="text-center text-muted">
+                    <td colspan="{{ report_data.clusters|length|multiply:3|add:6 }}" class="text-center text-muted">
                         Нет данных для отображения
                     </td>
                 </tr>
@@ -303,7 +331,7 @@
     {% else %}
     <div class="alert alert-warning text-center">
         <h5><i class="fa fa-exclamation-triangle mr-2"></i>Нет данных для отображения</h5>
-        <p class="mb-0">Выберите параметры отчета и нажмите "Сформировать отчет"</p>
+        <p class="mb-0">Выберите параметры и сформируйте отчет</p>
     </div>
     {% endif %}
 </div>
