@@ -19,4 +19,4 @@ class StocksOrdersForm(forms.Form):
         self.user = kwargs.pop('user', None)
         super().__init__(*args, **kwargs)
         if self.user:
-            self.fields['token'].queryset = UserWBToken.objects.get_active_tokens(user=self.user)
+            self.fields['cab_num'].queryset = UserWBToken.objects.get_active_tokens(user=self.user)
