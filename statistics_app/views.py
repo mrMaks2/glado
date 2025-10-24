@@ -6,31 +6,12 @@ import logging
 from datetime import timedelta, datetime
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from common.decorators import subscription_required
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.views')
 
-def subscription_required(view_func):
-    """Декоратор для проверки подписки в приложении статистики"""
-    def wrapper(request, *args, **kwargs):
-        if not request.user.is_authenticated:
-            return redirect('accounts:login')
-        
-        # Получаем пользователя через proxy-модель
-        try:
-            user = User.objects.get(id=request.user.id)
-        except User.DoesNotExist:
-            messages.error(request, 'Пользователь не найден.')
-            return redirect('accounts:login')
-        
-        # Проверяем наличие активной подписки
-        if not (user.has_active_subscription() or 
-                user.subscription_plan not in ['free', 'expired']):
-            messages.error(request, 'Для доступа к статистике требуется активная подписка.')
-            return redirect('payments:subscription_plans')
-        
-        return view_func(request, *args, **kwargs)
-    return wrapper
+
 
 
 @login_required

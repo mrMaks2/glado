@@ -9,6 +9,9 @@ class SubscriptionMiddleware:
             '/api-tokens/',
             '/statistics/',
             '/rabochka/',
+            '/stocks_orders_report/',
+            '/check_task_status/',
+            '/clear_task_session/', 
         ]
 
     def __call__(self, request):

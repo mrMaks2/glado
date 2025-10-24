@@ -27,4 +27,5 @@ urlpatterns = [
     path('statistics_app/', include(('statistics_app.urls', 'statistics_app'))),
     path('payments/', include(('payments.urls', 'payments'))),
     path('theme/toggle/', toggle_theme, name='toggle_theme'),
+    path('leftovers/', include(('leftovers.urls', 'leftovers'))),
 ]

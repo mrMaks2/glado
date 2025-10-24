@@ -5,6 +5,7 @@
 {% url 'api_tokens:api_token_register' as api_token_register_url %}
 {% url 'payments:subscription_plans' as subscription_plans_url %}
 {% url 'payments:user_profile' as user_profile_url %}
+{% url 'leftovers:stocks_orders_report' as stocks_orders_report_url %}
 
 <!doctype html>
 <html lang="en">
@@ -46,6 +47,9 @@
         <ul class="navbar-nav ml-auto">
           {% if user.is_authenticated %}
             {% if user|can_access_premium %}
+              <li class="nav-item mx-1 {% if request.path == stocks_orders_report_url %} active {% endif %}">
+                <a class="nav-link" href="{% url 'leftovers:stocks_orders_report' %}" id="brand">Склад-аналитика</a>
+              </li>
               <li class="nav-item dropdown {% if request.path == rabochka_list_url or request.path == statistics_list_url %} active {% endif %}">
                 <a class="nav-link dropdown-toggle" href="#" id="brand" role="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
                   Статистика
