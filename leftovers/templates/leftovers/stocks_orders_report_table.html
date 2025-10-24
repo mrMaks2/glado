@@ -331,6 +331,54 @@
         </div>
     </div>
 
+    <script>
+        // Дополнительный скрипт для гарантированной синхронизации
+        document.addEventListener('DOMContentLoaded', function() {
+            // Синхронизация ширины колонок после полной загрузки
+            setTimeout(function() {
+                const headerTable = document.querySelector('.sync-scroll-header table');
+                const dataTable = document.getElementById('reportTable');
+                
+                if (headerTable && dataTable) {
+                    // Принудительно устанавливаем одинаковый table-layout
+                    headerTable.style.tableLayout = 'fixed';
+                    dataTable.style.tableLayout = 'fixed';
+                    
+                    // Синхронизируем ширины
+                    const dataCols = dataTable.querySelectorAll('thead tr:last-child th');
+                    const headerCols = headerTable.querySelectorAll('thead tr:last-child th');
+                    
+                    dataCols.forEach((col, index) => {
+                        if (headerCols[index]) {
+                            const width = col.offsetWidth;
+                            headerCols[index].style.width = width + 'px';
+                            headerCols[index].style.minWidth = width + 'px';
+                            headerCols[index].style.maxWidth = width + 'px';
+                        }
+                    });
+                    
+                    // Устанавливаем общую ширину
+                    headerTable.style.width = dataTable.offsetWidth + 'px';
+                }
+            }, 500);
+            
+            // Пересинхронизация при любых изменениях
+            const observer = new MutationObserver(function() {
+                setTimeout(forceSyncColumnWidths, 100);
+            });
+            
+            const dataTable = document.getElementById('reportTable');
+            if (dataTable) {
+                observer.observe(dataTable, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['style', 'class']
+                });
+            }
+        });
+    </script>
+
     {% else %}
     <div class="alert alert-warning text-center">
         <h5><i class="fa fa-exclamation-triangle mr-2"></i>Нет данных для отображения</h5>
