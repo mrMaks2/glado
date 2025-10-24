@@ -1335,7 +1335,6 @@ body.light-theme .dt-button-custom:hover {
 
 .sync-scroll-container {
     width: 100vw;
-    margin-left: calc(-50vw + 50%);
     position: relative;
 }
 
@@ -1343,7 +1342,7 @@ body.light-theme .dt-button-custom:hover {
     position: sticky;
     top: 0;
     z-index: 100;
-    background: var(--bg-card); /* Используем переменные из темы */
+    background: var(--bg-card);
     border-bottom: 1px solid var(--border-color);
 }
 
@@ -1361,34 +1360,38 @@ body.light-theme .dt-button-custom:hover {
 
 .sync-table {
     margin-bottom: 0 !important;
+    table-layout: fixed !important;
 }
 
 /* Стили для синхронизации ширины колонок */
 .sync-table thead th,
 .sync-table tbody td {
     box-sizing: border-box;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* Обеспечиваем одинаковую ширину для соответствующих колонок */
 .sync-scroll-header table,
 .sync-scroll-body table {
-    table-layout: fixed;
+    table-layout: fixed !important;
     width: 100% !important;
 }
 
 /* Контейнер для элементов управления DataTable */
 #dataTableControls {
-    width: 100vw;
-    margin-left: calc(-50vw + 50%);
-    padding: 0 15px;
-    background: #f8f9fa;
-    border-bottom: 1px solid #dee2e6;
+    width: 100%;
+    background: var(--bg-card);
+    border-bottom: 1px solid var(--border-color);
+    padding: 10px 0;
+    margin-bottom: 0;
 }
 
 /* Стили для элементов управления DataTable */
 #dataTableControls .dt-buttons,
 #dataTableControls .dataTables_filter {
-    margin: 10px 0;
+    margin: 5px 0;
 }
 
 #dataTableControls .dt-button {
