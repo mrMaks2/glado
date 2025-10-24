@@ -13,37 +13,15 @@ import hashlib
 from django.contrib.auth.decorators import login_required
 from statistics_app.models import User
 from api_tokens.forms import UserWbAPITokenEditForm
-from statistics_app.models import Statics
+from common.decorators import subscription_required
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('api_tokens.views')
 
 url_for_art_list = 'https://content-api.wildberries.ru/content/v2/get/cards/list' # POST
 
-def check_subscription_required(view_func):
-    """Декоратор для проверки активной подписки"""
-    def wrapper(request, *args, **kwargs):
-        if not request.user.is_authenticated:
-            return redirect('accounts:login')
-        
-        # Получаем пользователя через proxy-модель
-        try:
-            user = User.objects.get(id=request.user.id)
-        except User.DoesNotExist:
-            messages.error(request, 'Пользователь не найден.')
-            return redirect('accounts:login')
-        
-        # Проверяем наличие активной подписки
-        if not (user.has_active_subscription() or 
-                user.subscription_plan not in ['free', 'expired']):
-            messages.error(request, 'Для доступа к управлению API токенами требуется активная подписка.')
-            return redirect('payments:subscription_plans')
-        
-        return view_func(request, *args, **kwargs)
-    return wrapper
-
 @login_required
-@check_subscription_required
+@subscription_required
 def api_token_wb_register(request):
     # Получаем пользователя через proxy-модель
     try:
@@ -242,7 +220,7 @@ def api_token_wb_register(request):
 
 
 @login_required
-@check_subscription_required
+@subscription_required
 def token_success_view(request):
     if not request.user.is_authenticated:
         return redirect('accounts:login')
@@ -251,7 +229,7 @@ def token_success_view(request):
 
 
 @login_required
-@check_subscription_required
+@subscription_required
 def delete_token(request, token_id):
     """Мягкое удаление токена"""
     # Получаем пользователя через proxy-модель
@@ -281,7 +259,7 @@ def check_redis_connection():
         return False
     
 @login_required
-@check_subscription_required
+@subscription_required
 def update_token(request, token_id):
     """Обновление существующего токена с сохранением существующей статистики"""
     try:

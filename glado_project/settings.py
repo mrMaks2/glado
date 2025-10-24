@@ -30,7 +30,7 @@ DEBUG = False
 
 ALLOWED_HOSTS = ['localhost', 'glado.systems', 'www.glado.systems', '0.0.0.0', '127.0.0.1', '185.246.118.36']
 
-
+AUTH_USER_MODEL = 'accounts.User' 
 # Application definition
 
 INSTALLED_APPS = [
@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     'statistics_app',
     'encrypted_model_fields',
     'payments',
+    'leftovers',
 ]
 
 MIDDLEWARE = [
