@@ -31,26 +31,33 @@ class TBankPayment:
         self.base_url = "https://rest-api-test.tinkoff.ru/v2"  # Тестовый
     
     def generate_token(self, params):
-        """Генерация токена для запроса согласно документации Т-Банка"""
-        # Создаем массив параметров для токена
+        """Генерация токена по точным правилам Т-Банка"""
+        
+        # 1. Собираем массив параметров корневого объекта
         token_params = []
         
-        # Добавляем основные параметры (без вложенных объектов)
         for key, value in params.items():
-            if key not in ['DATA', 'Receipt', 'Shops']:  # Исключаем вложенные объекты
+            # Берем только параметры корневого объекта (исключаем вложенные)
+            if key not in ['DATA', 'Receipt', 'Shops'] and value is not None:
                 token_params.append({key: str(value)})
         
-        # Добавляем пароль
+        # 2. Добавляем пароль
         token_params.append({"Password": self.password})
         
-        # Сортируем по алфавиту по ключу
+        # 3. Сортируем массив по алфавиту по КЛЮЧУ
         token_params.sort(key=lambda x: list(x.keys())[0])
         
-        # Конкатенируем значения
+        # 4. Конкатенируем только ЗНАЧЕНИЯ пар в одну строку
         values_string = ''.join([list(item.values())[0] for item in token_params])
         
-        # Применяем SHA-256
+        # 5. Применяем SHA-256
         token = hashlib.sha256(values_string.encode('utf-8')).hexdigest()
+        
+        # Логирование для отладки
+        logger.info("=== TOKEN GENERATION DEBUG ===")
+        logger.info(f"Params for token: {token_params}")
+        logger.info(f"Values string: '{values_string}'")
+        logger.info(f"Generated token: {token}")
         
         return token
     
