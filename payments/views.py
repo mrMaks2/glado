@@ -13,9 +13,13 @@ import hashlib
 from django.conf import settings
 from django.utils import timezone
 from datetime import timedelta
+import logging
 
 from .models import Payment as PaymentModel
 from accounts.models import Subscription
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger('payments.views')
 
 class TBankPayment:
     """Класс для работы с API Т-Банка (Tinkoff)"""
@@ -70,7 +74,7 @@ class TBankPayment:
         # Генерация токена
         params["Token"] = self.generate_token(params)
         
-        print(f"DEBUG: Sending request to T-Bank with params: {params}")  # Логирование
+        logger.info(f"DEBUG: Sending request to T-Bank with params: {params}")  # Логирование
         
         try:
             response = requests.post(
@@ -79,13 +83,13 @@ class TBankPayment:
                 headers={'Content-Type': 'application/json'},
                 timeout=30
             )
-            print(f"DEBUG: T-Bank response status: {response.status_code}")  # Логирование
-            print(f"DEBUG: T-Bank response content: {response.text}")  # Логирование
+            logger.info(f"DEBUG: T-Bank response status: {response.status_code}")  # Логирование
+            logger.info(f"DEBUG: T-Bank response content: {response.text}")  # Логирование
             
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:
-            print(f"T-Bank API error: {e}")
+            logger.info(f"T-Bank API error: {e}")
             return None
     
     def get_payment_status(self, payment_id):
@@ -108,7 +112,7 @@ class TBankPayment:
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:
-            print(f"T-Bank status check error: {e}")
+            logger.info(f"T-Bank status check error: {e}")
             return None
     
     def cancel_payment(self, payment_id):
@@ -131,7 +135,7 @@ class TBankPayment:
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:
-            print(f"T-Bank cancel error: {e}")
+            logger.info(f"T-Bank cancel error: {e}")
             return None
 
 class SubscriptionPlansView(LoginRequiredMixin, View):
@@ -297,7 +301,7 @@ class TBankWebhookView(View):
             return HttpResponse(status=200)
             
         except Exception as e:
-            print(f"T-Bank webhook error: {e}")
+            logger.info(f"T-Bank webhook error: {e}")
             return HttpResponse(status=400)
     
     def verify_webhook_token(self, event_data):
@@ -327,10 +331,10 @@ class TBankWebhookView(View):
                 payment.status = 'succeeded'
                 payment.save()
                 self.activate_subscription_from_payment(payment)
-                print(f"Subscription activated for payment {payment_id}")
+                logger.info(f"Subscription activated for payment {payment_id}")
                 
         except PaymentModel.DoesNotExist:
-            print(f"Payment not found: {payment_id}, order: {order_id}")
+            logger.info(f"Payment not found: {payment_id}, order: {order_id}")
     
     def activate_subscription_from_payment(self, payment):
         """Активирует подписку на основе платежа"""
@@ -395,7 +399,7 @@ class DeletePaymentView(LoginRequiredMixin, View):
                         messages.warning(request, 'Не удалось отменить платеж в Т-Банке, но он удален локально')
                         
                 except Exception as e:
-                    print(f"Error canceling T-Bank payment: {e}")
+                    logger.info(f"Error canceling T-Bank payment: {e}")
                     messages.warning(request, 'Ошибка при отмене платежа в Т-Банке, но он удален локально')
             
             # Удаляем платеж из базы данных
