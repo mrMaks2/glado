@@ -6,8 +6,8 @@ from django.utils import timezone
 class UserProfile(models.Model):
     SUB_PLANS = (
         ('free', 'Бесплатный'), 
-        ('beginner', 'Начинающий'), 
-        ('advanced', 'Продвинутый'), 
+        ('beginner', 'Базовый'), 
+        ('advanced', 'Премиум'), 
         ('expired', 'Истекший')
     )
 
