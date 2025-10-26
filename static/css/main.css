@@ -1356,11 +1356,6 @@ body.light-theme .dt-button-custom:hover {
     margin-left: 10px;
 }
 
-.table-primary {
-    background-color: rgba(0, 180, 255, 0.2) !important;
-    font-weight: bold;
-}
-
 /* СТИЛИ ДЛЯ ВЕРТИКАЛЬНЫХ ЗАГОЛОВКОВ */
 th[style*="writing-mode: vertical-lr"] {
     height: 120px;
