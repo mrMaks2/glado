@@ -1333,52 +1333,6 @@ body.light-theme .dt-button-custom:hover {
     display: none !important;
 }
 
-.sync-scroll-container {
-    width: 100vw;
-    position: relative;
-}
-
-.sync-scroll-header {
-    position: sticky;
-    top: 0;
-    z-index: 100;
-    background: var(--bg-card);
-    border-bottom: 1px solid var(--border-color);
-}
-
-.sync-scroll-body {
-    max-height: 70vh;
-    overflow-y: auto;
-    overflow-x: auto;
-}
-
-/* Убедитесь, что таблицы внутри занимают всю ширину */
-.sync-scroll-header .table-responsive,
-.sync-scroll-body .table-responsive {
-    width: 100%;
-}
-
-.sync-table {
-    margin-bottom: 0 !important;
-    table-layout: fixed !important;
-}
-
-/* Стили для синхронизации ширины колонок */
-.sync-table thead th,
-.sync-table tbody td {
-    box-sizing: border-box;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-/* Обеспечиваем одинаковую ширину для соответствующих колонок */
-.sync-scroll-header table,
-.sync-scroll-body table {
-    table-layout: fixed !important;
-    width: 100% !important;
-}
-
 /* Контейнер для элементов управления DataTable */
 #dataTableControls {
     width: 100%;
@@ -1400,4 +1354,30 @@ body.light-theme .dt-button-custom:hover {
 
 #dataTableControls .dataTables_filter input {
     margin-left: 10px;
+}
+
+.table-primary {
+    background-color: rgba(0, 180, 255, 0.2) !important;
+    font-weight: bold;
+}
+
+/* СТИЛИ ДЛЯ ВЕРТИКАЛЬНЫХ ЗАГОЛОВКОВ */
+th[style*="writing-mode: vertical-lr"] {
+    height: 120px;
+    padding: 5px 2px !important;
+}
+
+th[style*="writing-mode: vertical-lr"] span {
+    display: inline-block;
+    transform: rotate(180deg);
+    writing-mode: vertical-lr;
+    white-space: nowrap;
+    font-weight: bold;
+    font-size: 10px;
+}
+
+.group-header th {
+    font-weight: bold;
+    font-size: 12px;
+    padding: 10px 4px;
 }
