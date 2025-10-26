@@ -117,7 +117,7 @@ def get_cluster_color(cluster_name):
 
 @register.filter
 def get_cluster_color_light(cluster_name):
-    """Возвращает светлый цвет для кластера в стиле GlaDO System"""
+    """Возвращает светлый цвет для склада в стиле GlaDO System"""
     colors = {
         'Центральный': 'rgba(0, 180, 255, 0.15)',           # Светло-синий
         'Приволжский': 'rgba(255, 123, 0, 0.15)',          # Светло-оранжевый
