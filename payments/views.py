@@ -27,8 +27,8 @@ class TBankPayment:
     def __init__(self):
         self.terminal_key = settings.TBANK_TERMINAL_KEY
         self.password = settings.TBANK_PASSWORD
-        # self.base_url = "https://securepay.tinkoff.ru/v2"  # Продакшен
-        self.base_url = "https://rest-api-test.tinkoff.ru/v2"  # Тестовый
+        self.base_url = "https://securepay.tinkoff.ru/v2"  # Продакшен
+        # self.base_url = "https://rest-api-test.tinkoff.ru/v2"  # Тестовый
     
     def generate_token(self, params):
         """Генерация токена по точным правилам Т-Банка"""
