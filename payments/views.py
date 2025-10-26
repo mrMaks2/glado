@@ -52,7 +52,7 @@ class TBankPayment:
     
     def init_payment(self, amount, order_id, description, customer_key, success_url, fail_url, notification_url):
         """Инициализация платежа"""
-        amount_kopecks = int(amount * 100)  # Конвертация в копейки
+        amount_kopecks = int(amount * 100)
         
         params = {
             "TerminalKey": self.terminal_key,
@@ -63,12 +63,14 @@ class TBankPayment:
             "SuccessURL": success_url,
             "FailURL": fail_url,
             "NotificationURL": notification_url,
-            "PayType": "O",  # Одностадийный платеж
+            "PayType": "O",
             "Language": "ru",
         }
         
         # Генерация токена
         params["Token"] = self.generate_token(params)
+        
+        print(f"DEBUG: Sending request to T-Bank with params: {params}")  # Логирование
         
         try:
             response = requests.post(
@@ -77,6 +79,9 @@ class TBankPayment:
                 headers={'Content-Type': 'application/json'},
                 timeout=30
             )
+            print(f"DEBUG: T-Bank response status: {response.status_code}")  # Логирование
+            print(f"DEBUG: T-Bank response content: {response.text}")  # Логирование
+            
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:
