@@ -67,11 +67,9 @@
                         <th>Артикул продавца</th>
                         <th style="background-color: rgba(0, 180, 255, 0.2);">ВСЕГО</th>
                         {% for region in report_data.regions %}
-                            {% with region_name=region.name %}
-                                <th style="background-color: {{ region_name|get_cluster_color }}; text-align: center;">
-                                    {{ region }}
-                                </th>
-                            {% endwith %}
+                            <th style="background-color: {{ region|get_cluster_color }}; text-align: center; color: white; font-weight: bold;">
+                                {{ region }}
+                            </th>
                         {% endfor %}
                     </tr>
                     {% elif report_type == 'needs' %}
@@ -82,11 +80,9 @@
                         <th>Название</th>
                         <th style="background-color: rgba(0, 180, 255, 0.2);">ВСЕГО</th>
                         {% for region in report_data.regions %}
-                            {% with region_name=region.name %}
-                                <th style="background-color: {{ region_name|get_cluster_color }}; text-align: center;">
-                                    {{ region }}
-                                </th>
-                            {% endwith %}
+                            <th style="background-color: {{ region|get_cluster_color }}; text-align: center; color: white; font-weight: bold;">
+                                {{ region }}
+                            </th>
                         {% endfor %}
                     </tr>
                     {% elif report_type == 'turnover' %}
@@ -97,11 +93,9 @@
                             ИТОГО
                         </th>
                         {% for cluster in report_data.clusters %}
-                            {% with cluster_name=cluster.name %}
-                                <th colspan="3" style="text-align: center; background-color: {{ cluster_name|get_cluster_color }}; border-right: 2px solid var(--border-color);">
-                                    {{ cluster }}
-                                </th>
-                            {% endwith %}
+                            <th colspan="3" style="text-align: center; background-color: {{ cluster|get_cluster_color }}; border-right: 2px solid var(--border-color); color: white; font-weight: bold;">
+                                {{ cluster }}
+                            </th>
                         {% endfor %}
                     </tr>
                     <tr>
