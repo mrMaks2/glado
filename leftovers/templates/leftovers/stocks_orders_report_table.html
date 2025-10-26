@@ -390,10 +390,10 @@
 </div>
 
 <script>
-// Упрощенная функция синхронизации ширины колонок
+// Улучшенная функция синхронизации ширины колонок
 function syncColumnWidths() {
     const headerTable = document.querySelector('.sync-scroll-header table');
-    const dataTable = document.querySelector('#reportTable');
+    const dataTable = document.getElementById('reportTable');
     
     if (headerTable && dataTable) {
         const headerCols = headerTable.querySelectorAll('thead th');
@@ -402,22 +402,37 @@ function syncColumnWidths() {
         // Синхронизируем ширину соответствующих колонок
         headerCols.forEach((headerCol, index) => {
             if (dataCols[index]) {
+                const computedStyle = window.getComputedStyle(dataCols[index]);
                 const width = dataCols[index].offsetWidth;
-                headerCol.style.width = width + 'px';
-                headerCol.style.minWidth = width + 'px';
+                const paddingLeft = parseFloat(computedStyle.paddingLeft) || 0;
+                const paddingRight = parseFloat(computedStyle.paddingRight) || 0;
+                const borderLeft = parseFloat(computedStyle.borderLeftWidth) || 0;
+                const borderRight = parseFloat(computedStyle.borderRightWidth) || 0;
+                
+                const totalWidth = width + paddingLeft + paddingRight + borderLeft + borderRight;
+                
+                headerCol.style.width = totalWidth + 'px';
+                headerCol.style.minWidth = totalWidth + 'px';
+                headerCol.style.maxWidth = totalWidth + 'px';
             }
         });
         
         // Устанавливаем одинаковую общую ширину
         const totalWidth = dataTable.offsetWidth;
         headerTable.style.width = totalWidth + 'px';
+        headerTable.parentElement.style.width = totalWidth + 'px';
     }
 }
 
 // Синхронизация при загрузке и изменении размера
 document.addEventListener('DOMContentLoaded', function() {
     setTimeout(syncColumnWidths, 100);
-    window.addEventListener('resize', syncColumnWidths);
+    
+    let resizeTimeout;
+    window.addEventListener('resize', function() {
+        clearTimeout(resizeTimeout);
+        resizeTimeout = setTimeout(syncColumnWidths, 250);
+    });
 });
 
 // Синхронизация после инициализации DataTable
@@ -425,6 +440,12 @@ if (typeof $ !== 'undefined' && $.fn.DataTable) {
     $(document).on('init.dt', function(e, settings) {
         if (settings.nTable.id === 'reportTable') {
             setTimeout(syncColumnWidths, 300);
+        }
+    });
+    
+    $(document).on('draw.dt', function(e, settings) {
+        if (settings.nTable.id === 'reportTable') {
+            setTimeout(syncColumnWidths, 100);
         }
     });
 }
