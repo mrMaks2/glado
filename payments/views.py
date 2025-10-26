@@ -27,8 +27,8 @@ class TBankPayment:
     def __init__(self):
         self.terminal_key = settings.TBANK_TERMINAL_KEY
         self.password = settings.TBANK_PASSWORD
-        self.base_url = "https://securepay.tinkoff.ru/v2"  # Продакшен
         # self.base_url = "https://rest-api-test.tinkoff.ru/v2"  # Тестовый
+        self.base_url = "https://securepay.tinkoff.ru/v2"  # Продакшен
     
     def generate_token(self, params):
         """Генерация токена по точным правилам Т-Банка"""
@@ -61,10 +61,11 @@ class TBankPayment:
         
         return token
     
-    def init_payment(self, amount, order_id, description, customer_key, success_url, fail_url, notification_url):
-        """Инициализация платежа"""
+    def init_payment(self, amount, order_id, description, customer_key, success_url, fail_url, notification_url, user_email=None, user_phone=None):
+        """Инициализация платежа с передачей чека"""
         amount_kopecks = int(amount * 100)
         
+        # Базовые параметры платежа
         params = {
             "TerminalKey": self.terminal_key,
             "Amount": amount_kopecks,
@@ -74,14 +75,19 @@ class TBankPayment:
             "SuccessURL": success_url,
             "FailURL": fail_url,
             "NotificationURL": notification_url,
-            "PayType": "O",
+            "PayType": "O",  # Одностадийная оплата
             "Language": "ru",
         }
+        
+        # Добавляем параметр Receipt для чека
+        receipt_data = self._build_receipt_data(amount_kopecks, description, user_email, user_phone)
+        if receipt_data:
+            params["Receipt"] = receipt_data
         
         # Генерация токена
         params["Token"] = self.generate_token(params)
         
-        logger.info(f"DEBUG: Sending request to T-Bank with params: {params}")  # Логирование
+        logger.info(f"DEBUG: Sending request to T-Bank with params: {params}")
         
         try:
             response = requests.post(
@@ -90,14 +96,50 @@ class TBankPayment:
                 headers={'Content-Type': 'application/json'},
                 timeout=30
             )
-            logger.info(f"DEBUG: T-Bank response status: {response.status_code}")  # Логирование
-            logger.info(f"DEBUG: T-Bank response content: {response.text}")  # Логирование
+            logger.info(f"DEBUG: T-Bank response status: {response.status_code}")
+            logger.info(f"DEBUG: T-Bank response content: {response.text}")
             
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:
-            logger.info(f"T-Bank API error: {e}")
+            logger.error(f"T-Bank API error: {e}")
             return None
+    
+    def _build_receipt_data(self, amount_kopecks, description, user_email, user_phone):
+        """Формирует данные для чека по ФФД 1.2"""
+        
+        # Проверяем, что указан email или телефон
+        if not user_email and not user_phone:
+            logger.warning("No email or phone provided for receipt")
+            return None
+        
+        receipt = {
+            "FfdVersion": "1.2",  # Версия ФФД
+            "Taxation": "usn_income",  # Упрощенная СН (доходы)
+            "Items": [
+                {
+                    "Name": description,
+                    "Price": amount_kopecks,  # Цена за единицу в копейках
+                    "Quantity": 1.00,  # Количество
+                    "Amount": amount_kopecks,  # Сумма в копейках
+                    "PaymentMethod": "full_payment",  # Метод расчета
+                    "PaymentObject": "service",  # Предмет расчета
+                    "Tax": "none",  # Налог не предусмотрен
+                    "MeasurementUnit": "шт.",  # Единица измерения
+                }
+            ],
+            "Payments": {
+                "Electronic": amount_kopecks,  # Безналичная оплата
+            }
+        }
+        
+        # Добавляем email или телефон
+        if user_email:
+            receipt["Email"] = user_email
+        elif user_phone:
+            receipt["Phone"] = user_phone
+        
+        return receipt
     
     def get_payment_status(self, payment_id):
         """Получение статуса платежа"""
@@ -119,7 +161,7 @@ class TBankPayment:
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:
-            logger.info(f"T-Bank status check error: {e}")
+            logger.error(f"T-Bank status check error: {e}")
             return None
     
     def cancel_payment(self, payment_id):
@@ -142,7 +184,7 @@ class TBankPayment:
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:
-            logger.info(f"T-Bank cancel error: {e}")
+            logger.error(f"T-Bank cancel error: {e}")
             return None
 
 class SubscriptionPlansView(LoginRequiredMixin, View):
@@ -175,6 +217,9 @@ class CreatePaymentView(LoginRequiredMixin, View):
         order_id = f"order_{payment.id}_{uuid.uuid4().hex[:8]}"
         customer_key = str(request.user.id)
         
+        # Получаем email пользователя для чека
+        user_email = request.user.email
+        
         payment_data = tbank.init_payment(
             amount=plan['amount'],
             order_id=order_id,
@@ -188,7 +233,8 @@ class CreatePaymentView(LoginRequiredMixin, View):
             ),
             notification_url=request.build_absolute_uri(
                 reverse('payments:tbank_webhook')
-            )
+            ),
+            user_email=user_email  # Передаем email для чека
         )
         
         if not payment_data or not payment_data.get('Success'):
