@@ -332,22 +332,27 @@
                             {% if total_data.total_turnover %}
                                 <strong>{{ total_data.total_turnover|floatformat:0 }}</strong>
                             {% else %}
-                                <strong>-</strong>
+                                <strong></strong>
                             {% endif %}
                         </td>
                         {% for cluster in report_data.clusters %}
                             {% with cluster_data=total_data.clusters|get_item:cluster %}
                             <td style="text-align: center; background-color: {{ cluster|get_cluster_color_light }};">
-                                {{ cluster_data.stocks|default:0|intcomma }}
+                                {% if cluster_data.stocks %}
+                                    {{ cluster_data.stocks|default:0|intcomma }}
+                                {% else %}
+                                {% endif %}
                             </td>
                             <td style="text-align: center; background-color: {{ cluster|get_cluster_color_light }};">
-                                {{ cluster_data.orders|default:0|intcomma }}
+                                {% if cluster_data.orders %}
+                                    {{ cluster_data.orders|default:0|intcomma }}
+                                {% else %}
+                                {% endif %}
                             </td>
                             <td style="text-align: center; background-color: {{ cluster|get_cluster_color_light }}; border-right: 2px solid var(--border-color);">
                                 {% if cluster_data.turnover %}
                                     {{ cluster_data.turnover|floatformat:0 }}
                                 {% else %}
-                                    -
                                 {% endif %}
                             </td>
                             {% endwith %}
