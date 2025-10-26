@@ -188,7 +188,8 @@
                                 reportTableContainer.innerHTML = data.html_table;
                                 setTimeout(() => {
                                     initializeDataTable();
-                                    syncColumnWidths(); // Синхронизируем ширину после инициализации
+                                    // Даем время DataTable для полной инициализации
+                                    setTimeout(syncColumnWidths, 300);
                                 }, 100);
                             }
                             enableSubmitButton();
@@ -275,15 +276,15 @@
                             // Перемещаем элементы управления в верхний контейнер
                             moveDataTableControls();
                             
-                            // Синхронизируем ширины колонок
-                            setTimeout(syncColumnWidths, 100);
-                            
-                            // Инициализируем синхронизацию прокрутки
-                            initScrollSync();
+                            // Синхронизируем ширины колонок после полной инициализации
+                            setTimeout(() => {
+                                syncColumnWidths();
+                                initScrollSync();
+                            }, 200);
                         },
                         "drawCallback": function() {
                             // Обновляем синхронизацию после перерисовки таблицы
-                            setTimeout(syncColumnWidths, 50);
+                            setTimeout(syncColumnWidths, 100);
                         }
                     });
                     
@@ -318,10 +319,24 @@
                             row.appendChild(buttonsCol);
                         }
                         
-                        // Добавляем поиск
+                        // Добавляем поиск (теперь справа)
                         if (search) {
                             const searchCol = document.createElement('div');
                             searchCol.className = 'col-sm-12 col-md-6 text-md-end';
+                            
+                            // Стилизуем поле поиска
+                            const searchInput = search.querySelector('input');
+                            if (searchInput) {
+                                searchInput.style.minWidth = '200px';
+                                searchInput.style.display = 'inline-block';
+                            }
+                            
+                            const searchLabel = search.querySelector('label');
+                            if (searchLabel) {
+                                searchLabel.style.marginBottom = '0';
+                                searchLabel.style.display = 'inline-block';
+                            }
+                            
                             searchCol.appendChild(search);
                             row.appendChild(searchCol);
                         }
@@ -337,32 +352,37 @@
                 const dataTable = document.getElementById('reportTable');
                 
                 if (headerTable && dataTable) {
-                    // Получаем колонки из обеих таблиц
-                    const headerCols = headerTable.querySelectorAll('thead th');
-                    const dataCols = dataTable.querySelectorAll('thead tr:last-child th');
+                    // Используем реальную таблицу DataTable после инициализации
+                    const dataTableInstance = $('#reportTable').DataTable();
+                    const dataTableNode = dataTableInstance.table().node();
                     
-                    console.log('Синхронизация ширины колонок:', {
-                        headerCols: headerCols.length,
-                        dataCols: dataCols.length
-                    });
-                    
-                    // Синхронизируем ширину соответствующих колонок
-                    headerCols.forEach((headerCol, index) => {
-                        if (dataCols[index]) {
-                            const width = dataCols[index].offsetWidth;
-                            headerCol.style.width = width + 'px';
-                            headerCol.style.minWidth = width + 'px';
-                            headerCol.style.maxWidth = width + 'px';
-                            
-                            console.log(`Колонка ${index}: ширина = ${width}px`);
-                        }
-                    });
-                    
-                    // Устанавливаем одинаковую общую ширину
-                    const totalWidth = dataTable.offsetWidth;
-                    headerTable.style.width = totalWidth + 'px';
-                    
-                    console.log('Общая ширина таблицы:', totalWidth + 'px');
+                    if (dataTableNode) {
+                        const headerCols = headerTable.querySelectorAll('thead th');
+                        const dataCols = dataTableNode.querySelectorAll('thead th');
+                        
+                        console.log('Синхронизация ширины колонок:', {
+                            headerCols: headerCols.length,
+                            dataCols: dataCols.length
+                        });
+                        
+                        // Синхронизируем ширину соответствующих колонок
+                        headerCols.forEach((headerCol, index) => {
+                            if (dataCols[index]) {
+                                const width = dataCols[index].offsetWidth;
+                                headerCol.style.width = width + 'px';
+                                headerCol.style.minWidth = width + 'px';
+                                headerCol.style.maxWidth = width + 'px';
+                                
+                                console.log(`Колонка ${index}: ширина = ${width}px`);
+                            }
+                        });
+                        
+                        // Устанавливаем одинаковую общую ширину
+                        const totalWidth = dataTableNode.offsetWidth;
+                        headerTable.style.width = totalWidth + 'px';
+                        
+                        console.log('Общая ширина таблицы:', totalWidth + 'px');
+                    }
                 } else {
                     console.log('Таблицы для синхронизации не найдены');
                 }
@@ -451,11 +471,12 @@
         // Дополнительная функция для принудительной синхронизации
         function forceSyncColumnWidths() {
             const headerTable = document.querySelector('.sync-scroll-header table');
-            const dataTable = document.getElementById('reportTable');
+            const dataTable = $('#reportTable').DataTable();
             
             if (headerTable && dataTable) {
-                const dataCols = dataTable.querySelectorAll('thead tr:last-child th');
-                const headerCols = headerTable.querySelectorAll('thead tr:last-child th');
+                const dataTableNode = dataTable.table().node();
+                const dataCols = dataTableNode.querySelectorAll('thead th');
+                const headerCols = headerTable.querySelectorAll('thead th');
                 
                 dataCols.forEach((col, index) => {
                     if (headerCols[index]) {
@@ -465,7 +486,7 @@
                     }
                 });
                 
-                const totalWidth = dataTable.offsetWidth;
+                const totalWidth = dataTableNode.offsetWidth;
                 headerTable.style.width = totalWidth + 'px';
             }
         }
