@@ -188,8 +188,6 @@
                                 reportTableContainer.innerHTML = data.html_table;
                                 setTimeout(() => {
                                     initializeDataTable();
-                                    // Даем время DataTable для полной инициализации
-                                    setTimeout(syncColumnWidths, 300);
                                 }, 100);
                             }
                             enableSubmitButton();
@@ -215,14 +213,85 @@
                     });
             }
 
-            // Функция инициализации DataTables
+            // Улучшенная функция синхронизации ширины колонок
+            function syncColumnWidths() {
+                const headerTable = document.querySelector('.sync-scroll-header table');
+                const dataTable = document.getElementById('reportTable');
+                
+                if (headerTable && dataTable) {
+                    const headerCols = headerTable.querySelectorAll('thead th');
+                    const dataCols = dataTable.querySelectorAll('thead th');
+                    
+                    console.log('Синхронизация ширины колонок:', {
+                        headerCols: headerCols.length,
+                        dataCols: dataCols.length
+                    });
+                    
+                    // Синхронизируем ширину соответствующих колонок
+                    headerCols.forEach((headerCol, index) => {
+                        if (dataCols[index]) {
+                            const computedStyle = window.getComputedStyle(dataCols[index]);
+                            const width = dataCols[index].offsetWidth;
+                            const paddingLeft = parseFloat(computedStyle.paddingLeft) || 0;
+                            const paddingRight = parseFloat(computedStyle.paddingRight) || 0;
+                            const borderLeft = parseFloat(computedStyle.borderLeftWidth) || 0;
+                            const borderRight = parseFloat(computedStyle.borderRightWidth) || 0;
+                            
+                            const totalWidth = width + paddingLeft + paddingRight + borderLeft + borderRight;
+                            
+                            headerCol.style.width = totalWidth + 'px';
+                            headerCol.style.minWidth = totalWidth + 'px';
+                            headerCol.style.maxWidth = totalWidth + 'px';
+                            
+                            console.log(`Колонка ${index}: ширина = ${totalWidth}px`);
+                        }
+                    });
+                    
+                    // Устанавливаем одинаковую общую ширину
+                    const totalWidth = dataTable.offsetWidth;
+                    headerTable.style.width = totalWidth + 'px';
+                    headerTable.parentElement.style.width = totalWidth + 'px';
+                    
+                    console.log('Общая ширина таблицы:', totalWidth + 'px');
+                } else {
+                    console.log('Таблицы для синхронизации не найдены');
+                }
+            }
+
+            // Функция синхронизации горизонтальной прокрутки
+            function initScrollSync() {
+                const headerContainer = document.querySelector('.sync-scroll-header .table-responsive');
+                const bodyContainer = document.querySelector('.sync-scroll-body .table-responsive');
+                
+                if (headerContainer && bodyContainer) {
+                    // Синхронизация прокрутки от тела к заголовку
+                    bodyContainer.addEventListener('scroll', function() {
+                        headerContainer.scrollLeft = this.scrollLeft;
+                    });
+                    
+                    // Синхронизация прокрутки от заголовка к телу
+                    headerContainer.addEventListener('scroll', function() {
+                        bodyContainer.scrollLeft = this.scrollLeft;
+                    });
+                    
+                    console.log('Синхронизация прокрутки инициализирована');
+                }
+            }
+
+            // Улучшенная функция инициализации DataTables
             function initializeDataTable() {
                 const reportTable = document.getElementById('reportTable');
                 if (reportTable && typeof $.fn.DataTable !== 'undefined') {
+                    // Уничтожаем существующий экземпляр DataTable
                     if ($.fn.DataTable.isDataTable('#reportTable')) {
                         $('#reportTable').DataTable().destroy();
+                        $('#reportTable').empty();
                     }
                     
+                    // Сначала синхронизируем ширины ДО инициализации DataTable
+                    setTimeout(syncColumnWidths, 50);
+                    
+                    // Инициализируем DataTable
                     dataTable = $('#reportTable').DataTable({
                         "language": {
                             "url": "//cdn.datatables.net/plug-ins/1.13.4/i18n/ru.json"
@@ -272,24 +341,53 @@
                                 ]
                             }
                         ],
-                        "initComplete": function() {
+                        "initComplete": function(settings, json) {
+                            console.log('DataTable инициализирована');
+                            
                             // Перемещаем элементы управления в верхний контейнер
                             moveDataTableControls();
                             
-                            // Синхронизируем ширины колонок после полной инициализации
+                            // Синхронизируем ширины после полной инициализации DataTable
                             setTimeout(() => {
                                 syncColumnWidths();
                                 initScrollSync();
-                            }, 200);
+                            }, 300);
+                            
+                            // Дополнительная синхронизация после полного рендеринга
+                            setTimeout(syncColumnWidths, 500);
                         },
-                        "drawCallback": function() {
-                            // Обновляем синхронизацию после перерисовки таблицы
+                        "drawCallback": function(settings) {
+                            // Синхронизируем ширины после каждой перерисовки таблицы
                             setTimeout(syncColumnWidths, 100);
-                        }
+                        },
+                        "columnDefs": [
+                            {
+                                "targets": '_all',
+                                "render": function(data, type, row) {
+                                    if (type === 'display' && data && data.length > 50) {
+                                        return '<span title="' + data + '">' + data.substr(0, 50) + '...</span>';
+                                    }
+                                    return data;
+                                }
+                            }
+                        ]
                     });
                     
-                    console.log('DataTable инициализирована успешно с синхронизацией');
+                    // Обработчики событий для динамических изменений
+                    dataTable.on('column-visibility.dt', function(e, settings, column, state) {
+                        setTimeout(syncColumnWidths, 100);
+                    });
+                    
+                    dataTable.on('responsive-resize.dt', function(e, datatable, columns) {
+                        setTimeout(syncColumnWidths, 100);
+                    });
+                    
                     return dataTable;
+                } else {
+                    console.log('DataTable не доступна или таблица не найдена');
+                    // Если DataTable не доступна, все равно синхронизируем ширины
+                    setTimeout(syncColumnWidths, 100);
+                    setTimeout(initScrollSync, 150);
                 }
             }
 
@@ -346,68 +444,6 @@
                 }
             }
 
-            // Функция синхронизации ширины колонок
-            function syncColumnWidths() {
-                const headerTable = document.querySelector('.sync-scroll-header table');
-                const dataTable = document.getElementById('reportTable');
-                
-                if (headerTable && dataTable) {
-                    // Используем реальную таблицу DataTable после инициализации
-                    const dataTableInstance = $('#reportTable').DataTable();
-                    const dataTableNode = dataTableInstance.table().node();
-                    
-                    if (dataTableNode) {
-                        const headerCols = headerTable.querySelectorAll('thead th');
-                        const dataCols = dataTableNode.querySelectorAll('thead th');
-                        
-                        console.log('Синхронизация ширины колонок:', {
-                            headerCols: headerCols.length,
-                            dataCols: dataCols.length
-                        });
-                        
-                        // Синхронизируем ширину соответствующих колонок
-                        headerCols.forEach((headerCol, index) => {
-                            if (dataCols[index]) {
-                                const width = dataCols[index].offsetWidth;
-                                headerCol.style.width = width + 'px';
-                                headerCol.style.minWidth = width + 'px';
-                                headerCol.style.maxWidth = width + 'px';
-                                
-                                console.log(`Колонка ${index}: ширина = ${width}px`);
-                            }
-                        });
-                        
-                        // Устанавливаем одинаковую общую ширину
-                        const totalWidth = dataTableNode.offsetWidth;
-                        headerTable.style.width = totalWidth + 'px';
-                        
-                        console.log('Общая ширина таблицы:', totalWidth + 'px');
-                    }
-                } else {
-                    console.log('Таблицы для синхронизации не найдены');
-                }
-            }
-
-            // Функция синхронизации горизонтальной прокрутки
-            function initScrollSync() {
-                const headerContainer = document.querySelector('.sync-scroll-header .table-responsive');
-                const bodyContainer = document.querySelector('.sync-scroll-body .table-responsive');
-                
-                if (headerContainer && bodyContainer) {
-                    // Синхронизация прокрутки от тела к заголовку
-                    bodyContainer.addEventListener('scroll', function() {
-                        headerContainer.scrollLeft = this.scrollLeft;
-                    });
-                    
-                    // Синхронизация прокрутки от заголовка к телу
-                    headerContainer.addEventListener('scroll', function() {
-                        bodyContainer.scrollLeft = this.scrollLeft;
-                    });
-                    
-                    console.log('Синхронизация прокрутки инициализирована');
-                }
-            }
-
             // Вспомогательные функции
             function showAlert(type, message) {
                 clearAlerts();
@@ -447,14 +483,16 @@
             if (document.getElementById('reportTable')) {
                 setTimeout(() => {
                     initializeDataTable();
-                    // Дополнительная синхронизация после полной загрузки
-                    setTimeout(syncColumnWidths, 500);
                 }, 100);
             }
 
             // Пересинхронизация при изменении размера окна
+            let resizeTimeout;
             window.addEventListener('resize', function() {
-                setTimeout(syncColumnWidths, 100);
+                clearTimeout(resizeTimeout);
+                resizeTimeout = setTimeout(() => {
+                    syncColumnWidths();
+                }, 250);
             });
 
             // Если страница загружена с флагом processing, начинаем отслеживание
@@ -468,26 +506,35 @@
             {% endif %}
         });
 
-        // Дополнительная функция для принудительной синхронизации
+        // Улучшенная функция для принудительной синхронизации
         function forceSyncColumnWidths() {
             const headerTable = document.querySelector('.sync-scroll-header table');
-            const dataTable = $('#reportTable').DataTable();
+            const dataTableEl = document.getElementById('reportTable');
             
-            if (headerTable && dataTable) {
-                const dataTableNode = dataTable.table().node();
-                const dataCols = dataTableNode.querySelectorAll('thead th');
+            if (headerTable && dataTableEl) {
+                const dataCols = dataTableEl.querySelectorAll('thead th');
                 const headerCols = headerTable.querySelectorAll('thead th');
                 
                 dataCols.forEach((col, index) => {
                     if (headerCols[index]) {
+                        const computedStyle = window.getComputedStyle(col);
                         const width = col.offsetWidth;
-                        headerCols[index].style.width = width + 'px';
-                        headerCols[index].style.minWidth = width + 'px';
+                        const paddingLeft = parseFloat(computedStyle.paddingLeft) || 0;
+                        const paddingRight = parseFloat(computedStyle.paddingRight) || 0;
+                        const borderLeft = parseFloat(computedStyle.borderLeftWidth) || 0;
+                        const borderRight = parseFloat(computedStyle.borderRightWidth) || 0;
+                        
+                        const totalWidth = width + paddingLeft + paddingRight + borderLeft + borderRight;
+                        
+                        headerCols[index].style.width = totalWidth + 'px';
+                        headerCols[index].style.minWidth = totalWidth + 'px';
+                        headerCols[index].style.maxWidth = totalWidth + 'px';
                     }
                 });
                 
-                const totalWidth = dataTableNode.offsetWidth;
+                const totalWidth = dataTableEl.offsetWidth;
                 headerTable.style.width = totalWidth + 'px';
+                headerTable.parentElement.style.width = totalWidth + 'px';
             }
         }
 
@@ -495,7 +542,7 @@
         window.addEventListener('load', function() {
             setTimeout(forceSyncColumnWidths, 1000);
         });
-    </script>
+        </script>
     {% endif %}
 {% else %}
     <div class="row container-fluid vh-100 d-flex justify-content-center align-items-center">
