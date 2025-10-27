@@ -1,5 +1,5 @@
 from django.shortcuts import render
-from .tasks import get_stocks_data_async, get_orders_data_async, get_needs_data_async, get_turnover_data_async
+from .tasks import get_stocks_data_async, get_orders_data_async, get_needs_data_async, get_turnover_data_async, get_cluster_stocks_data_async
 from .forms import StocksOrdersForm
 from celery.result import AsyncResult
 import datetime
@@ -47,6 +47,8 @@ def stocks_orders_report_async(request):
                 # Запускаем асинхронную задачу
                 if report_type == 'stocks':
                     task = get_stocks_data_async.delay(cab_num)
+                elif report_type == 'cluster_stocks':  # НОВЫЙ ТИП ОТЧЕТА
+                    task = get_cluster_stocks_data_async.delay(cab_num)
                 elif report_type == 'orders':
                     task = get_orders_data_async.delay(cab_num)
                 elif report_type == 'needs':
@@ -124,6 +126,8 @@ def _handle_sync_post(request, form, report_type, cab_num, date_from, date_to):
     """Обработка синхронного POST запроса"""
     if report_type == 'stocks':
         task = get_stocks_data_async.delay(cab_num)
+    elif report_type == 'cluster_stocks':
+        task = get_cluster_stocks_data_async.delay(cab_num)
     elif report_type == 'orders':
         task = get_orders_data_async.delay(cab_num)
     elif report_type == 'needs':
@@ -163,6 +167,8 @@ def prepare_report_data(raw_data, report_type, cab_num, date_from):
         
         if report_type == 'stocks':
             return get_stocks_report_data(raw_data)
+        elif report_type == 'cluster_stocks':
+            return get_cluster_stocks_report_data(raw_data)
         elif report_type == 'orders':
             return get_orders_report_data(raw_data)
         elif report_type == 'needs':
@@ -177,6 +183,68 @@ def prepare_report_data(raw_data, report_type, cab_num, date_from):
     except Exception as e:
         logger.error(f"Ошибка при подготовке отчета: {e}")
         return None
+
+def get_cluster_stocks_report_data(stocks_data):
+    """
+    Подготавливает данные для отчета по остаткам по кластерам
+    """
+    # Используем те же регионы, что и в отчете по заказам
+    regions = [
+        'Центральный',
+        'Приволжский',
+        'Южный + Северо-Кавказский',
+        'Уральский',
+        'Северо-Западный',
+        'Казахстан',
+        'Дальневосточный + Сибирский',
+        'Беларусь',
+        'Армения',
+        'Грузия',
+        'Узбекистан',
+        'Кыргызстан'
+    ]
+    
+    # Сначала получаем данные по складам
+    stocks_report = get_stocks_report_data(stocks_data)
+    
+    report_data = {}
+    total_row = {
+        'supplier_article': 'ИТОГО',
+        'subject': '',
+        'clusters': {region: 0 for region in regions},
+        'total': 0
+    }
+    
+    # Обрабатываем все nm_id кроме итоговой строки
+    for nm_id, data in stocks_report['report_data'].items():
+        if nm_id == 'total':  # Пропускаем итоговую строку
+            continue
+            
+        # Распределяем остатки по кластерам
+        cluster_stocks = distribute_stocks_to_regions(data, regions)
+        
+        # Считаем общую сумму по кластерам
+        total_cluster_stocks = sum(cluster_stocks.values())
+        
+        report_data[nm_id] = {
+            'supplier_article': data['supplier_article'],
+            'subject': data['subject'],
+            'clusters': cluster_stocks,
+            'total': total_cluster_stocks
+        }
+        
+        # Добавляем в итоговую строку
+        for region, stock in cluster_stocks.items():
+            total_row['clusters'][region] += stock
+        total_row['total'] += total_cluster_stocks
+    
+    # Добавляем итоговую строку в report_data
+    report_data['total'] = total_row
+    
+    return {
+        'report_data': report_data,
+        'regions': regions
+    }
 
 def get_turnover_report_data(stocks_data, orders_data):
     """

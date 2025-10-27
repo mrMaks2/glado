@@ -3,7 +3,13 @@ from api_tokens.models import UserWBToken
 
 class StocksOrdersForm(forms.Form):
     report_type = forms.ChoiceField(
-        choices=[('stocks', 'Остатки'), ('orders', 'Заказы'), ('needs', 'Потребности'), ('turnover', 'Оборачиваемость')],
+        choices=[
+            ('stocks', 'Остатки по складам'), 
+            ('cluster_stocks', 'Остатки по кластерам'),
+            ('orders', 'Заказы'), 
+            ('needs', 'Потребности'), 
+            ('turnover', 'Оборачиваемость')
+        ],
         widget=forms.Select(attrs={'class': 'form-select'}),
         initial='stocks'
     )
