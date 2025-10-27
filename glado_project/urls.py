@@ -16,12 +16,15 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import path, include
-from .views import home
+from .views import home, RobotsTxtView, SitemapXmlView
 from accounts.views import toggle_theme
+from django.contrib.sitemaps.views import sitemap
 
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('', home, name='home'),
+    path('robots.txt', RobotsTxtView.as_view(), name='robots_txt'),
+    path('sitemap.xml', SitemapXmlView.as_view(), name='sitemap_xml'),
     path('accounts/', include(('accounts.urls', 'accounts'))),
     path('api_tokens/', include(('api_tokens.urls', 'api_tokens'))),
     path('statistics_app/', include(('statistics_app.urls', 'statistics_app'))),

@@ -3,9 +3,10 @@ from django.views import View
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from django.urls import reverse
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
+from django.db import transaction
 import json
 import uuid
 import requests
@@ -13,6 +14,7 @@ import hashlib
 from django.conf import settings
 from django.utils import timezone
 from datetime import timedelta
+from django.views.decorators.http import require_http_methods
 import logging
 
 from .models import Payment as PaymentModel
@@ -317,6 +319,7 @@ class PaymentReturnView(LoginRequiredMixin, View):
         profile.save()
 
 @method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(require_http_methods(["POST"]), name='dispatch')
 class TBankWebhookView(View):
     """Webhook для уведомлений от Т-Банка"""
     
@@ -360,24 +363,22 @@ class TBankWebhookView(View):
         return received_token == expected_token
     
     def handle_successful_payment(self, event_data):
-        """Обрабатывает успешный платеж"""
-        payment_id = event_data['PaymentId']
-        order_id = event_data['OrderId']
-        
+        """Обрабатывает успешный платеж с транзакцией"""
         try:
-            payment = PaymentModel.objects.get(
-                tbank_payment_id=payment_id,
-                tbank_order_id=order_id
-            )
-            
-            if payment.status not in ['succeeded', 'CONFIRMED', 'AUTHORIZED']:
-                payment.status = 'succeeded'
-                payment.save()
-                self.activate_subscription_from_payment(payment)
-                logger.info(f"Subscription activated for payment {payment_id}")
+            with transaction.atomic():
+                payment = PaymentModel.objects.select_for_update().get(
+                    tbank_payment_id=event_data['PaymentId'],
+                    tbank_order_id=event_data['OrderId']
+                )
                 
+                if payment.status not in ['succeeded', 'CONFIRMED', 'AUTHORIZED']:
+                    payment.status = 'succeeded'
+                    payment.save()
+                    self.activate_subscription_from_payment(payment)
+                    logger.info(f"Subscription activated for payment {event_data['PaymentId']}")
+                    
         except PaymentModel.DoesNotExist:
-            logger.info(f"Payment not found: {payment_id}, order: {order_id}")
+            logger.error(f"Payment not found: {event_data['PaymentId']}")
     
     def activate_subscription_from_payment(self, payment):
         """Активирует подписку на основе платежа"""

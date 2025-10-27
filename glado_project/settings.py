@@ -218,3 +218,5 @@ CSRF_TRUSTED_ORIGINS = [
     'https://glado.systems',
     'https://www.glado.systems',
 ]
+
+DOMAIN_NAME = os.getenv('DOMAIN_NAME') 
