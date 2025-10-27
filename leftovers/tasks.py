@@ -25,6 +25,29 @@ def get_jwt_token_by_cab_num_async(cab_num):
     except UserWBToken.DoesNotExist:
         logger.error(f"Токен с ID {cab_num} не найден или не активен")
         return None
+    
+@shared_task(bind=True, max_retries=3, default_retry_delay=300)
+def get_cluster_stocks_data_async(self, cab_num):
+    """
+    Асинхронная задача для получения данных об остатках по кластерам
+    """
+    try:
+        # Автоматически рассчитываем даты: с 14 дней назад по вчера
+        today = datetime.datetime.now().date()
+        date_from = today - datetime.timedelta(days=365)
+        date_from_str = date_from.strftime('%Y-%m-%d')
+        
+        logger.info(f"Асинхронное получение остатков по кластерам для кабинета {cab_num} с {date_from_str}")
+        
+        stocks_data = asyncio.run(get_stocks_data(cab_num, date_from_str))
+        logger.info(f"Успешно получено {len(stocks_data)} записей об остатках для кластеров")
+        return stocks_data
+        
+    except Exception as exc:
+        logger.error(f"Ошибка в асинхронной задаче получения остатков по кластерам: {exc}")
+        if self.request.retries < self.max_retries:
+            raise self.retry(exc=exc)
+        return []
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=300)
 def get_turnover_data_async(self, cab_num):
