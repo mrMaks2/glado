@@ -353,28 +353,45 @@
                             <td style="text-align: center; vertical-align: middle;">{{ nm_id }}</td>
                             <td style="text-align: center; vertical-align: middle;">{{ data.supplier_article }}</td>
                             <td style="text-align: center; vertical-align: middle; max-width: 200px !important; word-wrap: break-word; white-space: normal;">{{ data.subject }}</td>
-                            <td style="background-color: rgba(0, 110, 255, 0.2); text-align: center;"><strong>{{ data.total_stocks|default:0|intcomma }}</strong></td>
-                            <td style="background-color: rgba(0, 110, 255, 0.2); text-align: center;"><strong>{{ data.total_orders|default:0|intcomma }}</strong></td>
+                            <td style="background-color: rgba(0, 110, 255, 0.2); text-align: center;">
+                                {% if data.total_stocks %}
+                                    <strong>{{ data.total_stocks|default:0|intcomma }}</strong>
+                                {% else %}
+                                    <strong></strong>
+                                {% endif %}
+                            </td>
+                            <td style="background-color: rgba(0, 110, 255, 0.2); text-align: center;">
+                                {% if data.total_turnover %}
+                                    <strong>{{ data.total_orders|default:0|intcomma }}</strong>
+                                {% else %}
+                                    <strong></strong>
+                                {% endif %}
+                            </td>
                             <td style="background-color: rgba(0, 110, 255, 0.2); text-align: center;">
                                 {% if data.total_turnover %}
                                     <strong>{{ data.total_turnover|floatformat:0 }}</strong>
                                 {% else %}
-                                    <strong>-</strong>
+                                    <strong></strong>
                                 {% endif %}
                             </td>
                             {% for cluster in report_data.clusters %}
                                 {% with cluster_data=data.clusters|get_item:cluster %}
                                 <td style="text-align: center; background-color: {{ cluster|get_cluster_color_light }};">
-                                    {{ cluster_data.stocks|default:0|intcomma }}
+                                    {% if cluster_data.stocks %}
+                                        {{ cluster_data.stocks|default:0|intcomma }}
+                                    {% else %}
+                                    {% endif %}
                                 </td>
                                 <td style="text-align: center; background-color: {{ cluster|get_cluster_color_light }};">
-                                    {{ cluster_data.orders|default:0|intcomma }}
+                                    {% if cluster_data.orders %}
+                                        {{ cluster_data.orders|default:0|intcomma }}
+                                    {% else %}
+                                    {% endif %}
                                 </td>
                                 <td style="text-align: center; background-color: {{ cluster|get_cluster_color_light }}; border-right: 2px solid var(--border-color);">
                                     {% if cluster_data.turnover %}
                                         {{ cluster_data.turnover|floatformat:0 }}
                                     {% else %}
-                                        -
                                     {% endif %}
                                 </td>
                                 {% endwith %}
@@ -396,8 +413,20 @@
                         <td style="text-align: center; vertical-align: middle;"></td>
                         <td style="text-align: center; vertical-align: middle;">{{ total_data.supplier_article }}</td>
                         <td style="text-align: center; vertical-align: middle; max-width: 200px !important; word-wrap: break-word; white-space: normal;">{{ total_data.subject }}</td>
-                        <td style="background-color: rgba(0, 110, 255, 0.2); text-align: center;"><strong>{{ total_data.total_stocks|default:0|intcomma }}</strong></td>
-                        <td style="background-color: rgba(0, 110, 255, 0.2); text-align: center;"><strong>{{ total_data.total_orders|default:0|intcomma }}</strong></td>
+                        <td style="background-color: rgba(0, 110, 255, 0.2); text-align: center;">
+                            {% if total_data.total_stocks %}
+                                <strong>{{ total_data.total_stocks|default:0|intcomma }}</strong>
+                            {% else %}
+                                <strong></strong>
+                            {% endif %}
+                        </td>
+                        <td style="background-color: rgba(0, 110, 255, 0.2); text-align: center;">
+                            {% if total_data.total_orders %}
+                                <strong>{{ total_data.total_orders|default:0|intcomma }}</strong>
+                            {% else %}
+                                <strong></strong>
+                            {% endif %}
+                        </td>
                         <td style="background-color: rgba(0, 110, 255, 0.2); text-align: center;">
                             {% if total_data.total_turnover %}
                                 <strong>{{ total_data.total_turnover|floatformat:0 }}</strong>
