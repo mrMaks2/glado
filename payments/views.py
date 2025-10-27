@@ -324,35 +324,87 @@ class TBankWebhookView(View):
     """Webhook для уведомлений от Т-Банка"""
     
     def post(self, request):
-        # ВРЕМЕННАЯ ОТЛАДКА - логируем все
-        import logging
-        logger = logging.getLogger('payments.views')
-        
-        logger.info("=== WEBHOOK CALLED ===")
-        logger.info(f"Request body: {request.body.decode('utf-8', errors='ignore')}")
-        
         try:
             event_json = json.loads(request.body)
-            logger.info(f"Parsed JSON: {event_json}")
             
-            # ВРЕМЕННО: принимаем любой запрос для тестирования
-            logger.info("=== TEMPORARY: Accepting all requests for testing ===")
-            return HttpResponse("Webhook received", status=200)
+            # Проверяем обязательные поля
+            required_fields = ['TerminalKey', 'OrderId', 'Success', 'Status', 'PaymentId', 'Token']
+            if not all(key in event_json for key in required_fields):
+                return HttpResponse(status=400)
             
-            # Закомментируйте временно оригинальную логику:
-            # required_fields = ['TerminalKey', 'OrderId', 'Success', 'Status', 'PaymentId', 'Token']
-            # if not all(key in event_json for key in required_fields):
-            #     logger.error(f"Missing required fields. Got: {list(event_json.keys())}")
-            #     return HttpResponse(status=400)
+            # Проверяем TerminalKey
+            if event_json['TerminalKey'] != settings.TBANK_TERMINAL_KEY:
+                return HttpResponse(status=400)
             
-            # ... остальная логика временно закомментирована
+            # Проверяем токен webhook
+            if not self.verify_webhook_token(event_json):
+                return HttpResponse(status=400)
             
-        except json.JSONDecodeError as e:
-            logger.error(f"JSON decode error: {e}")
-            return HttpResponse(status=400)
+            # Обрабатываем успешный платеж
+            if event_json['Success'] and event_json['Status'] in ['CONFIRMED', 'AUTHORIZED']:
+                self.handle_successful_payment(event_json)
+            
+            return HttpResponse(status=200)
+            
         except Exception as e:
-            logger.error(f"Unexpected error: {e}")
-            return HttpResponse(status=500)
+            logger.info(f"T-Bank webhook error: {e}")
+            return HttpResponse(status=400)
+    
+    def verify_webhook_token(self, event_data):
+        """Проверяет токен webhook уведомления"""
+        # Создаем копию данных без токена для проверки
+        verify_data = event_data.copy()
+        received_token = verify_data.pop('Token', None)
+        
+        # Генерируем ожидаемый токен по тем же правилам
+        tbank = TBankPayment()
+        expected_token = tbank.generate_token(verify_data)
+        
+        return received_token == expected_token
+    
+    def handle_successful_payment(self, event_data):
+        """Обрабатывает успешный платеж с транзакцией"""
+        try:
+            with transaction.atomic():
+                payment = PaymentModel.objects.select_for_update().get(
+                    tbank_payment_id=event_data['PaymentId'],
+                    tbank_order_id=event_data['OrderId']
+                )
+                
+                if payment.status not in ['succeeded', 'CONFIRMED', 'AUTHORIZED']:
+                    payment.status = 'succeeded'
+                    payment.save()
+                    self.activate_subscription_from_payment(payment)
+                    logger.info(f"Subscription activated for payment {event_data['PaymentId']}")
+                    
+        except PaymentModel.DoesNotExist:
+            logger.error(f"Payment not found: {event_data['PaymentId']}")
+    
+    def activate_subscription_from_payment(self, payment):
+        """Активирует подписку на основе платежа"""
+        plan = PaymentModel.SUBSCRIPTION_PLANS[payment.subscription_plan]
+        end_date = timezone.now() + timedelta(days=plan['duration_days'])
+        
+        subscription, created = Subscription.objects.get_or_create(
+            user=payment.user,
+            defaults={
+                'plan': payment.subscription_plan,
+                'end_date': end_date,
+                'is_active': True
+            }
+        )
+        
+        if not created:
+            subscription.plan = payment.subscription_plan
+            subscription.end_date = end_date
+            subscription.is_active = True
+            subscription.save()
+        
+        # Обновляем профиль
+        profile = payment.user.profile
+        profile.subscription_plan = payment.subscription_plan
+        profile.subscription_end = end_date
+        profile.save()
 
 class UserProfileView(LoginRequiredMixin, View):
     """Профиль пользователя с информацией о подписке"""
