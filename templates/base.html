@@ -17,8 +17,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
 
-    <!-- Font Awesome -->
-    <link href="https://stackpath.bootstrapcdn.com/font-awesome/4.7.0/css/font-awesome.min.css" rel="stylesheet" integrity="sha384-wvfXpqpZZVQGK6TAh5PVlGOfQNHSoD2xbE+QkPxCAFlNEevoEH3Sl0sibVcOQVnN" crossorigin="anonymous">
+    <!-- Font Awesome 6 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous" referrerpolicy="no-referrer" />
 
     <!-- Tempus Dominus Bootstrap 4 -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tempusdominus-bootstrap-4/5.39.0/css/tempusdominus-bootstrap-4.min.css"/>
@@ -86,15 +86,15 @@
             </li>
           {% endif %}
             <li class="nav-item mx-1">
-                <div class="nav-link theme-toggle-container" style="cursor: pointer; border: none !important;">
-                    <input type="checkbox" id="theme-toggle" class="theme-toggle-checkbox" {% if request.session.theme == 'light' %}checked{% endif %}>
-                    <label for="theme-toggle" class="theme-toggle-label">
-                        <i class="fa fa-moon"></i>
-                        <i class="fa fa-sun"></i>
-                        <span class="theme-toggle-ball"></span>
-                    </label>
-                </div>
-            </li>
+              <div class="nav-link theme-toggle-container" style="cursor: pointer; border: none !important;">
+                  <input type="checkbox" id="theme-toggle" class="theme-toggle-checkbox" {% if request.session.theme == 'light' %}checked{% endif %}>
+                  <label for="theme-toggle" class="theme-toggle-label">
+                      <i class="fas fa-moon"></i>
+                      <i class="fas fa-sun"></i>
+                      <span class="theme-toggle-ball"></span>
+                  </label>
+              </div>
+          </li>
         </ul>
       </div>
     </nav>
