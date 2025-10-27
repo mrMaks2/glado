@@ -1,4 +1,6 @@
 from django.shortcuts import render
+from django.views.generic.base import TemplateView
+from django.conf import settings
 
 def home(request):
     user = request.user
@@ -11,3 +13,23 @@ def home(request):
     else:
         username = None
     return render(request, 'home.html', {'username': username})
+
+class RobotsTxtView(TemplateView):
+    template_name = "robots.txt"
+    content_type = "text/plain"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        # Используем DOMAIN_NAME из settings или fallback на хост запроса
+        context["domain"] = getattr(settings, 'DOMAIN_NAME', self.request.get_host())
+        return context
+    
+class SitemapXmlView(TemplateView):
+    template_name = "sitemap.xml"
+    content_type = "application/xml"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        # Используем DOMAIN_NAME из settings или fallback на хост запроса
+        context["domain"] = getattr(settings, 'DOMAIN_NAME', self.request.get_host())
+        return context
