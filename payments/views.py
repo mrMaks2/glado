@@ -27,8 +27,7 @@ class TBankPayment:
     def __init__(self):
         self.terminal_key = settings.TBANK_TERMINAL_KEY
         self.password = settings.TBANK_PASSWORD
-        # self.base_url = "https://rest-api-test.tinkoff.ru/v2"  # Тестовый
-        self.base_url = "https://securepay.tinkoff.ru/v2"  # Продакшен
+        self.base_url = "https://securepay.tinkoff.ru/v2"
     
     def generate_token(self, params):
         """Генерация токена по точным правилам Т-Банка"""
@@ -52,12 +51,6 @@ class TBankPayment:
         
         # 5. Применяем SHA-256
         token = hashlib.sha256(values_string.encode('utf-8')).hexdigest()
-        
-        # Логирование для отладки
-        logger.info("=== TOKEN GENERATION DEBUG ===")
-        logger.info(f"Params for token: {token_params}")
-        logger.info(f"Values string: '{values_string}'")
-        logger.info(f"Generated token: {token}")
         
         return token
     
@@ -87,8 +80,6 @@ class TBankPayment:
         # Генерация токена
         params["Token"] = self.generate_token(params)
         
-        logger.info(f"DEBUG: Sending request to T-Bank with params: {params}")
-        
         try:
             response = requests.post(
                 f"{self.base_url}/Init",
@@ -97,7 +88,6 @@ class TBankPayment:
                 timeout=30
             )
             logger.info(f"DEBUG: T-Bank response status: {response.status_code}")
-            logger.info(f"DEBUG: T-Bank response content: {response.text}")
             
             response.raise_for_status()
             return response.json()
