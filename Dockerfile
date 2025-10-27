@@ -30,4 +30,4 @@ RUN mkdir -p migrations && \
 RUN python manage.py collectstatic --noinput
 
 # Используем entrypoint для миграций
-CMD ["gunicorn", "crm_project.wsgi:application", "--bind", "0.0.0.0:8000"]
+CMD ["gunicorn", "glado_project.wsgi:application", "--bind", "0.0.0.0:8000"]

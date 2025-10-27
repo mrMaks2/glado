@@ -204,9 +204,6 @@ FIELD_ENCRYPTION_KEY = os.getenv('FIELD_ENCRYPTION_KEY')
 TBANK_TERMINAL_KEY = os.getenv('TBANK_TERMINAL_KEY')
 TBANK_PASSWORD = os.getenv('TBANK_PASSWORD') 
 
-# URL для перенаправления после оплаты
-YOOKASSA_RETURN_URL = 'http://localhost:8000/payment/return/'
-
 # Цены подписок (в рублях)
 SUBSCRIPTION_PRICES = {
     'beginner': 990.00,
