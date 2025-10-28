@@ -89,6 +89,8 @@
     <div id="reportTableContainer" class="mt-4">
         {% if report_data and report_data.report_data %}
             {% include 'leftovers/stocks_orders_report_table.html' %}
+        {% else %}
+            {% include 'leftovers/leftovers_description.html' %}
         {% endif %}
     </div>
 
