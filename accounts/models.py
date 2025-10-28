@@ -109,3 +109,49 @@ class User(AuthUser):
     def can_access_premium_features(self):
         """Метод для проверки доступа к премиум функциям"""
         return self.has_active_subscription() or self.subscription_plan not in ['free', 'expired']
+    
+
+class TrafficSource(models.Model):
+    """Модель для отслеживания источников трафика пользователей"""
+    user = models.ForeignKey(AuthUser, on_delete=models.CASCADE, related_name='traffic_sources')
+    session_key = models.CharField(max_length=40, db_index=True)
+    
+    # UTM-метки
+    utm_source = models.CharField(max_length=100, blank=True, null=True, verbose_name='Источник')
+    utm_medium = models.CharField(max_length=100, blank=True, null=True, verbose_name='Тип трафика')
+    utm_campaign = models.CharField(max_length=100, blank=True, null=True, verbose_name='Кампания')
+    utm_term = models.CharField(max_length=100, blank=True, null=True, verbose_name='Ключевое слово')
+    utm_content = models.CharField(max_length=100, blank=True, null=True, verbose_name='Контент')
+    
+    # Дополнительные данные
+    referer = models.URLField(blank=True, null=True, verbose_name='URL предыдущей страницы')
+    landing_page = models.URLField(verbose_name='Целевая страница входа')
+    ip_address = models.GenericIPAddressField(blank=True, null=True, verbose_name='IP адрес')
+    user_agent = models.TextField(blank=True, null=True, verbose_name='User Agent')
+    
+    # Временные метки
+    first_visit = models.DateTimeField(auto_now_add=True, verbose_name='Первый визит')
+    last_activity = models.DateTimeField(auto_now=True, verbose_name='Последняя активность')
+    
+    # Статус
+    converted = models.BooleanField(default=False, verbose_name='Конвертирован')
+    converted_at = models.DateTimeField(blank=True, null=True, verbose_name='Время конвертации')
+    
+    class Meta:
+        verbose_name = "Источник трафика"
+        verbose_name_plural = "Источники трафика"
+        unique_together = ['user', 'session_key']
+        indexes = [
+            models.Index(fields=['utm_source', 'utm_medium']),
+            models.Index(fields=['first_visit']),
+            models.Index(fields=['converted']),
+        ]
+    
+    def __str__(self):
+        return f"{self.user.username} - {self.utm_source} ({self.utm_medium})"
+    
+    def mark_converted(self):
+        """Отметить пользователя как конвертированного"""
+        self.converted = True
+        self.converted_at = timezone.now()
+        self.save()

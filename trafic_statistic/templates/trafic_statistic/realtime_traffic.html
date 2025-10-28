@@ -1,0 +1,279 @@
+{% extends 'base.html' %}
+{% load humanize %}
+
+{% block title %}Трафик в реальном времени - GLADO{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h1 class="h3 mb-0">🔄 Трафик в реальном времени</h1>
+        <div class="d-flex gap-2">
+            <button id="refreshBtn" class="btn btn-outline-primary btn-sm">
+                <i class="fas fa-sync-alt"></i> Обновить
+            </button>
+            <a href="{% url 'traffic_dashboard' %}" class="btn btn-outline-secondary btn-sm">📊 Общая статистика</a>
+        </div>
+    </div>
+
+    <!-- KPI сегодня -->
+    <div class="row mb-4">
+        <div class="col-xl-3 col-md-6 mb-4">
+            <div class="card border-left-primary shadow h-100 py-2">
+                <div class="card-body">
+                    <div class="row no-gutters align-items-center">
+                        <div class="col mr-2">
+                            <div class="text-xs font-weight-bold text-primary text-uppercase mb-1">
+                                Визитов сегодня
+                            </div>
+                            <div class="h5 mb-0 font-weight-bold text-gray-800" id="todayVisits">0</div>
+                        </div>
+                        <div class="col-auto">
+                            <i class="fas fa-eye fa-2x text-gray-300"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-3 col-md-6 mb-4">
+            <div class="card border-left-success shadow h-100 py-2">
+                <div class="card-body">
+                    <div class="row no-gutters align-items-center">
+                        <div class="col mr-2">
+                            <div class="text-xs font-weight-bold text-success text-uppercase mb-1">
+                                Конверсий сегодня
+                            </div>
+                            <div class="h5 mb-0 font-weight-bold text-gray-800" id="todayConversions">0</div>
+                        </div>
+                        <div class="col-auto">
+                            <i class="fas fa-user-check fa-2x text-gray-300"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-3 col-md-6 mb-4">
+            <div class="card border-left-info shadow h-100 py-2">
+                <div class="card-body">
+                    <div class="row no-gutters align-items-center">
+                        <div class="col mr-2">
+                            <div class="text-xs font-weight-bold text-info text-uppercase mb-1">
+                                Уникальных посетителей
+                            </div>
+                            <div class="h5 mb-0 font-weight-bold text-gray-800" id="todayUnique">0</div>
+                        </div>
+                        <div class="col-auto">
+                            <i class="fas fa-users fa-2x text-gray-300"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-3 col-md-6 mb-4">
+            <div class="card border-left-warning shadow h-100 py-2">
+                <div class="card-body">
+                    <div class="row no-gutters align-items-center">
+                        <div class="col mr-2">
+                            <div class="text-xs font-weight-bold text-warning text-uppercase mb-1">
+                                Конверсия сегодня
+                            </div>
+                            <div class="h5 mb-0 font-weight-bold text-gray-800" id="todayConversionRate">0%</div>
+                        </div>
+                        <div class="col-auto">
+                            <i class="fas fa-percentage fa-2x text-gray-300"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row">
+        <!-- Активные источники -->
+        <div class="col-xl-6">
+            <div class="card shadow mb-4">
+                <div class="card-header py-3 d-flex justify-content-between align-items-center">
+                    <h6 class="m-0 font-weight-bold text-primary">Активные источники сегодня</h6>
+                    <small class="text-muted" id="lastUpdated"></small>
+                </div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table table-sm table-borderless">
+                            <thead>
+                                <tr>
+                                    <th>Источник</th>
+                                    <th>Тип</th>
+                                    <th>Визиты</th>
+                                    <th>Конверсии</th>
+                                    <th>Конверсия</th>
+                                </tr>
+                            </thead>
+                            <tbody id="activeSourcesTable">
+                                <!-- Данные будут загружены через JavaScript -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Последние конверсии -->
+        <div class="col-xl-6">
+            <div class="card shadow mb-4">
+                <div class="card-header py-3">
+                    <h6 class="m-0 font-weight-bold text-primary">Последние конверсии</h6>
+                </div>
+                <div class="card-body">
+                    <div id="recentConversions">
+                        <!-- Данные будут загружены через JavaScript -->
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Последние визиты -->
+    <div class="card shadow">
+        <div class="card-header py-3">
+            <h6 class="m-0 font-weight-bold text-primary">Последние визиты (24 часа)</h6>
+        </div>
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-bordered table-hover">
+                    <thead class="thead-light">
+                        <tr>
+                            <th>Время</th>
+                            <th>Пользователь</th>
+                            <th>Источник</th>
+                            <th>Тип трафика</th>
+                            <th>Кампания</th>
+                            <th>Конвертирован</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for visit in recent_visits %}
+                        <tr>
+                            <td>{{ visit.first_visit|date:"H:i" }}</td>
+                            <td>
+                                {% if visit.user %}
+                                {{ visit.user.username }}
+                                {% else %}
+                                <span class="text-muted">Аноним</span>
+                                {% endif %}
+                            </td>
+                            <td>{{ visit.utm_source|default:"direct" }}</td>
+                            <td>{{ visit.utm_medium|default:"direct" }}</td>
+                            <td>{{ visit.utm_campaign|default:"—" }}</td>
+                            <td>
+                                {% if visit.converted %}
+                                <span class="badge bg-success">Да</span>
+                                {% else %}
+                                <span class="badge bg-secondary">Нет</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="6" class="text-center text-muted">Нет данных о визитах</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let autoRefreshInterval;
+
+function loadRealtimeData() {
+    fetch('{% url "realtime_traffic_api" %}')
+        .then(response => response.json())
+        .then(data => {
+            // Обновляем KPI
+            document.getElementById('todayVisits').textContent = data.today_stats.total_visits;
+            document.getElementById('todayConversions').textContent = data.today_stats.conversions;
+            document.getElementById('todayUnique').textContent = data.today_stats.unique_visitors;
+            
+            const conversionRate = data.today_stats.total_visits > 0 ? 
+                ((data.today_stats.conversions / data.today_stats.total_visits) * 100).toFixed(1) : 0;
+            document.getElementById('todayConversionRate').textContent = conversionRate + '%';
+            
+            // Обновляем активные источники
+            const sourcesTable = document.getElementById('activeSourcesTable');
+            sourcesTable.innerHTML = '';
+            
+            data.active_sources.forEach(source => {
+                const row = document.createElement('tr');
+                const sourceRate = source.visits > 0 ? ((source.conversions / source.visits) * 100).toFixed(1) : 0;
+                
+                row.innerHTML = `
+                    <td><strong>${source.utm_source || 'direct'}</strong></td>
+                    <td>${source.utm_medium || 'direct'}</td>
+                    <td>${source.visits}</td>
+                    <td>${source.conversions}</td>
+                    <td><span class="badge ${sourceRate > 10 ? 'bg-success' : sourceRate > 3 ? 'bg-warning' : 'bg-danger'}">${sourceRate}%</span></td>
+                `;
+                sourcesTable.appendChild(row);
+            });
+            
+            // Обновляем последние конверсии
+            const conversionsDiv = document.getElementById('recentConversions');
+            conversionsDiv.innerHTML = '';
+            
+            data.recent_conversions.forEach(conv => {
+                const time = new Date(conv.converted_at).toLocaleTimeString();
+                const div = document.createElement('div');
+                div.className = 'd-flex justify-content-between align-items-center mb-2 p-2 border rounded';
+                
+                div.innerHTML = `
+                    <div>
+                        <strong>${conv.user__username}</strong>
+                        <br>
+                        <small class="text-muted">${conv.utm_source || 'direct'} / ${conv.utm_medium || 'direct'}</small>
+                    </div>
+                    <div class="text-end">
+                        <span class="badge bg-success">Конверсия</span>
+                        <br>
+                        <small class="text-muted">${time}</small>
+                    </div>
+                `;
+                conversionsDiv.appendChild(div);
+            });
+            
+            // Обновляем время последнего обновления
+            document.getElementById('lastUpdated').textContent = 'Обновлено: ' + new Date().toLocaleTimeString();
+        })
+        .catch(error => {
+            console.error('Error loading realtime data:', error);
+        });
+}
+
+// Авто-обновление каждые 30 секунд
+function startAutoRefresh() {
+    autoRefreshInterval = setInterval(loadRealtimeData, 30000);
+}
+
+// Инициализация
+document.addEventListener('DOMContentLoaded', function() {
+    loadRealtimeData();
+    startAutoRefresh();
+    
+    document.getElementById('refreshBtn').addEventListener('click', function() {
+        loadRealtimeData();
+    });
+});
+
+// Остановка авто-обновления при уходе со страницы
+window.addEventListener('beforeunload', function() {
+    if (autoRefreshInterval) {
+        clearInterval(autoRefreshInterval);
+    }
+});
+</script>
+{% endblock %}

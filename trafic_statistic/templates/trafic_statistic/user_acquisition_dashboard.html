@@ -1,0 +1,421 @@
+<!-- statistics_app/templates/statistics_app/user_acquisition_dashboard.html -->
+
+{% extends 'base.html' %}
+{% load humanize %}
+
+{% block title %}Привлечение пользователей - GLADO{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    <!-- Заголовок и фильтры -->
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h1 class="h3 mb-0">👥 Привлечение пользователей</h1>
+        <div class="d-flex gap-2">
+            <select id="periodSelect" class="form-select form-select-sm" style="width: auto;">
+                <option value="7" {% if selected_period == 7 %}selected{% endif %}>7 дней</option>
+                <option value="30" {% if selected_period == 30 %}selected{% endif %}>30 дней</option>
+                <option value="90" {% if selected_period == 90 %}selected{% endif %}>90 дней</option>
+            </select>
+            <a href="{% url 'traffic_dashboard' %}?period={{ selected_period }}" class="btn btn-outline-primary btn-sm">📊 Общая статистика</a>
+            <a href="{% url 'realtime_traffic' %}" class="btn btn-outline-info btn-sm">🔄 Реальное время</a>
+        </div>
+    </div>
+
+    <!-- KPI карточки -->
+    <div class="row mb-4">
+        <div class="col-xl-3 col-md-6 mb-4">
+            <div class="card border-left-primary shadow h-100 py-2">
+                <div class="card-body">
+                    <div class="row no-gutters align-items-center">
+                        <div class="col mr-2">
+                            <div class="text-xs font-weight-bold text-primary text-uppercase mb-1">
+                                Новых пользователей
+                            </div>
+                            <div class="h5 mb-0 font-weight-bold text-gray-800">{{ user_stats.total_new_users|intcomma }}</div>
+                        </div>
+                        <div class="col-auto">
+                            <i class="fas fa-user-plus fa-2x text-gray-300"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-3 col-md-6 mb-4">
+            <div class="card border-left-success shadow h-100 py-2">
+                <div class="card-body">
+                    <div class="row no-gutters align-items-center">
+                        <div class="col mr-2">
+                            <div class="text-xs font-weight-bold text-success text-uppercase mb-1">
+                                Активных источников
+                            </div>
+                            <div class="h5 mb-0 font-weight-bold text-gray-800">{{ user_stats.new_users_stats|length }}</div>
+                        </div>
+                        <div class="col-auto">
+                            <i class="fas fa-source fa-2x text-gray-300"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-3 col-md-6 mb-4">
+            <div class="card border-left-info shadow h-100 py-2">
+                <div class="card-body">
+                    <div class="row no-gutters align-items-center">
+                        <div class="col mr-2">
+                            <div class="text-xs font-weight-bold text-info text-uppercase mb-1">
+                                Средняя конверсия
+                            </div>
+                            <div class="h5 mb-0 font-weight-bold text-gray-800">
+                                {% if user_stats.total_new_users > 0 %}
+                                    {% widthratio user_stats.total_new_users user_stats.new_users_stats|length 1 %}%
+                                {% else %}
+                                    0%
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div class="col-auto">
+                            <i class="fas fa-percentage fa-2x text-gray-300"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-3 col-md-6 mb-4">
+            <div class="card border-left-warning shadow h-100 py-2">
+                <div class="card-body">
+                    <div class="row no-gutters align-items-center">
+                        <div class="col mr-2">
+                            <div class="text-xs font-weight-bold text-warning text-uppercase mb-1">
+                                Лучший источник
+                            </div>
+                            <div class="h5 mb-0 font-weight-bold text-gray-800">
+                                {% if user_stats.new_users_stats.0 %}
+                                    {{ user_stats.new_users_stats.0.utm_source|default:"direct" }}
+                                {% else %}
+                                    —
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div class="col-auto">
+                            <i class="fas fa-trophy fa-2x text-gray-300"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row">
+        <!-- Статистика по источникам -->
+        <div class="col-xl-8">
+            <div class="card shadow mb-4">
+                <div class="card-header py-3">
+                    <h6 class="m-0 font-weight-bold text-primary">Новые пользователи по источникам</h6>
+                </div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table table-bordered table-hover">
+                            <thead class="thead-light">
+                                <tr>
+                                    <th>Источник</th>
+                                    <th>Тип трафика</th>
+                                    <th>Новые пользователи</th>
+                                    <th>Доля от общего</th>
+                                    <th>Эффективность</th>
+                                    <th>Тренд</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for stat in user_stats.new_users_stats %}
+                                <tr>
+                                    <td>
+                                        <strong>{{ stat.utm_source|default:"direct" }}</strong>
+                                    </td>
+                                    <td>{{ stat.utm_medium|default:"direct" }}</td>
+                                    <td>
+                                        <span class="font-weight-bold">{{ stat.new_users|intcomma }}</span>
+                                    </td>
+                                    <td>
+                                        <div class="progress" style="height: 20px;">
+                                            <div class="progress-bar 
+                                                {% if forloop.counter == 1 %}bg-success
+                                                {% elif forloop.counter <= 3 %}bg-info
+                                                {% else %}bg-warning{% endif %}" 
+                                                role="progressbar" 
+                                                style="width: {% widthratio stat.new_users user_stats.total_new_users 100 %}%"
+                                                aria-valuenow="{% widthratio stat.new_users user_stats.total_new_users 100 %}" 
+                                                aria-valuemin="0" 
+                                                aria-valuemax="100">
+                                                {% widthratio stat.new_users user_stats.total_new_users 100 %}%
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <td>
+                                        {% if forloop.counter == 1 %}
+                                        <span class="badge bg-success">🚀 Высокая</span>
+                                        {% elif forloop.counter <= 3 %}
+                                        <span class="badge bg-info">✅ Хорошая</span>
+                                        {% elif forloop.counter <= 5 %}
+                                        <span class="badge bg-warning">⚠️ Средняя</span>
+                                        {% else %}
+                                        <span class="badge bg-danger">📉 Низкая</span>
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        {% if forloop.counter == 1 %}
+                                        <i class="fas fa-arrow-up text-success"></i> Растет
+                                        {% elif forloop.counter <= 3 %}
+                                        <i class="fas fa-arrow-right text-info"></i> Стабильно
+                                        {% else %}
+                                        <i class="fas fa-arrow-down text-warning"></i> Снижается
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                                {% empty %}
+                                <tr>
+                                    <td colspan="6" class="text-center text-muted">Нет данных о новых пользователях</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Эффективность источников -->
+        <div class="col-xl-4">
+            <div class="card shadow mb-4">
+                <div class="card-header py-3">
+                    <h6 class="m-0 font-weight-bold text-primary">Эффективность источников</h6>
+                </div>
+                <div class="card-body">
+                    <div class="chart-pie pt-4 pb-2">
+                        <canvas id="sourceEffectivenessChart" width="400" height="200"></canvas>
+                    </div>
+                    <div class="mt-4 text-center small">
+                        {% for source in source_effectiveness|slice:":5" %}
+                        <span class="mr-2">
+                            <i class="fas fa-circle 
+                                {% if forloop.counter == 1 %}text-success
+                                {% elif forloop.counter == 2 %}text-info
+                                {% elif forloop.counter == 3 %}text-primary
+                                {% elif forloop.counter == 4 %}text-warning
+                                {% else %}text-secondary{% endif %}">
+                            </i> 
+                            {{ source.utm_source|default:"direct"|truncatechars:15 }}
+                        </span>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- Рекомендации -->
+            <div class="card shadow">
+                <div class="card-header py-3">
+                    <h6 class="m-0 font-weight-bold text-primary">💡 Рекомендации</h6>
+                </div>
+                <div class="card-body">
+                    {% if user_stats.new_users_stats %}
+                        {% with top_source=user_stats.new_users_stats.0 %}
+                        <div class="alert alert-success">
+                            <h6 class="alert-heading">🚀 Увеличить инвестиции</h6>
+                            <p class="mb-0">
+                                <strong>{{ top_source.utm_source|default:"direct" }}</strong> показывает лучшие результаты 
+                                ({{ top_source.new_users }} пользователей). Рекомендуем увеличить бюджет на этот канал.
+                            </p>
+                        </div>
+                        {% endwith %}
+
+                        {% if user_stats.new_users_stats|length > 3 %}
+                        {% with low_source=user_stats.new_users_stats.last %}
+                        <div class="alert alert-warning">
+                            <h6 class="alert-heading">📉 Пересмотреть стратегию</h6>
+                            <p class="mb-0">
+                                <strong>{{ low_source.utm_source|default:"direct" }}</strong> привлекает всего 
+                                {{ low_source.new_users }} пользователей. Рассмотрите оптимизацию или перераспределение бюджета.
+                            </p>
+                        </div>
+                        {% endwith %}
+                        {% endif %}
+
+                        <div class="alert alert-info">
+                            <h6 class="alert-heading">📊 Анализ конверсии</h6>
+                            <p class="mb-0">
+                                Общая конверсия: <strong>{% widthratio user_stats.total_new_users user_stats.new_users_stats|length 1 %}%</strong>. 
+                                {% if user_stats.total_new_users > 50 %}
+                                Показатели выше среднего по рынку.
+                                {% else %}
+                                Есть потенциал для роста конверсии.
+                                {% endif %}
+                            </p>
+                        </div>
+                    {% else %}
+                        <div class="alert alert-secondary">
+                            <h6 class="alert-heading">ℹ️ Недостаточно данных</h6>
+                            <p class="mb-0">Для формирования рекомендаций требуется больше данных о привлечении пользователей.</p>
+                        </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Детальная аналитика -->
+    <div class="row mt-4">
+        <div class="col-12">
+            <div class="card shadow">
+                <div class="card-header py-3">
+                    <h6 class="m-0 font-weight-bold text-primary">📈 Детальная аналитика привлечения</h6>
+                </div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-4 text-center">
+                            <div class="border rounded p-3">
+                                <h3 class="text-primary">{{ user_stats.total_new_users }}</h3>
+                                <p class="text-muted mb-0">Всего новых пользователей</p>
+                            </div>
+                        </div>
+                        <div class="col-md-4 text-center">
+                            <div class="border rounded p-3">
+                                <h3 class="text-success">{{ user_stats.new_users_stats|length }}</h3>
+                                <p class="text-muted mb-0">Активных каналов</p>
+                            </div>
+                        </div>
+                        <div class="col-md-4 text-center">
+                            <div class="border rounded p-3">
+                                <h3 class="text-info">
+                                    {% if user_stats.total_new_users > 0 %}
+                                        {{ user_stats.total_new_users|divisibleby:user_stats.new_users_stats|length }}
+                                    {% else %}
+                                        0
+                                    {% endif %}
+                                </h3>
+                                <p class="text-muted mb-0">В среднем на канал</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Топ 5 источников -->
+                    <div class="mt-4">
+                        <h5>🏆 Топ-5 источников привлечения</h5>
+                        <div class="row mt-3">
+                            {% for stat in user_stats.new_users_stats|slice:":5" %}
+                            <div class="col-md-2 col-6 mb-3">
+                                <div class="card text-center {% if forloop.counter == 1 %}border-success{% elif forloop.counter <= 3 %}border-primary{% else %}border-warning{% endif %}">
+                                    <div class="card-body py-2">
+                                        <div class="text-muted small">
+                                            {% if forloop.counter == 1 %}🥇
+                                            {% elif forloop.counter == 2 %}🥈  
+                                            {% elif forloop.counter == 3 %}🥉
+                                            {% else %}#{{ forloop.counter }}
+                                            {% endif %}
+                                        </div>
+                                        <h6 class="mb-1">{{ stat.utm_source|default:"direct"|truncatechars:12 }}</h6>
+                                        <div class="h5 mb-0 text-{% if forloop.counter == 1 %}success{% elif forloop.counter <= 3 %}primary{% else %}warning{% endif %}">
+                                            {{ stat.new_users }}
+                                        </div>
+                                        <small class="text-muted">{{ stat.utm_medium|default:"direct" }}</small>
+                                    </div>
+                                </div>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+// Автоматическое обновление при смене периода
+document.getElementById('periodSelect').addEventListener('change', function() {
+    const period = this.value;
+    window.location.href = `?period=${period}`;
+});
+
+// Круговая диаграмма эффективности источников
+const effectivenessData = {
+    labels: [
+        {% for source in source_effectiveness|slice:":5" %}
+        '{{ source.utm_source|default:"direct" }}',
+        {% endfor %}
+    ],
+    datasets: [{
+        data: [
+            {% for source in source_effectiveness|slice:":5" %}
+            {{ source.conversion_rate|default:0 }},
+            {% endfor %}
+        ],
+        backgroundColor: [
+            '#1cc88a', '#36b9cc', '#4e73df', '#f6c23e', '#858796'
+        ],
+        hoverBackgroundColor: [
+            '#17a673', '#2c9faf', '#2e59d9', '#dda20a', '#60616f'
+        ],
+        hoverBorderColor: "rgba(234, 236, 244, 1)",
+    }]
+};
+
+const ctx = document.getElementById('sourceEffectivenessChart').getContext('2d');
+const effectivenessChart = new Chart(ctx, {
+    type: 'doughnut',
+    data: effectivenessData,
+    options: {
+        maintainAspectRatio: false,
+        tooltips: {
+            backgroundColor: "rgb(255,255,255)",
+            bodyFontColor: "#858796",
+            borderColor: '#dddfeb',
+            borderWidth: 1,
+            xPadding: 15,
+            yPadding: 15,
+            displayColors: false,
+            caretPadding: 10,
+            callbacks: {
+                label: function(tooltipItem, data) {
+                    const label = data.labels[tooltipItem.index] || '';
+                    const value = data.datasets[0].data[tooltipItem.index];
+                    return `${label}: ${value.toFixed(1)}% конверсия`;
+                }
+            }
+        },
+        legend: {
+            display: false
+        },
+        cutoutPercentage: 70,
+    },
+});
+</script>
+
+<style>
+.chart-pie {
+    position: relative;
+    height: 200px;
+}
+
+.progress {
+    background-color: #eaecf4;
+}
+
+.progress-bar {
+    font-size: 0.7rem;
+    font-weight: bold;
+}
+
+.card {
+    transition: transform 0.2s;
+}
+
+.card:hover {
+    transform: translateY(-2px);
+}
+</style>
+{% endblock %}

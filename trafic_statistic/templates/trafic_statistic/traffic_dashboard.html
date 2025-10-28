@@ -1,0 +1,292 @@
+{% extends 'base.html' %}
+{% load humanize %}
+
+{% block title %}Дашборд трафика - GLADO{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    <!-- Заголовок и фильтры -->
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h1 class="h3 mb-0">📊 Дашборд трафика</h1>
+        <div class="d-flex gap-2">
+            <select id="periodSelect" class="form-select form-select-sm" style="width: auto;">
+                <option value="7" {% if selected_period == 7 %}selected{% endif %}>7 дней</option>
+                <option value="30" {% if selected_period == 30 %}selected{% endif %}>30 дней</option>
+                <option value="90" {% if selected_period == 90 %}selected{% endif %}>90 дней</option>
+            </select>
+            <a href="{% url 'trafic_statistic:realtime_traffic' %}" class="btn btn-outline-primary btn-sm">🔄 Реальное время</a>
+            <a href="{% url 'trafic_statistic:user_acquisition_dashboard' %}?period={{ selected_period }}" class="btn btn-outline-success btn-sm">👥 Привлечение</a>
+        </div>
+    </div>
+
+    <!-- KPI карточки -->
+    <div class="row mb-4">
+        <div class="col-xl-3 col-md-6 mb-4">
+            <div class="card border-left-primary shadow h-100 py-2">
+                <div class="card-body">
+                    <div class="row no-gutters align-items-center">
+                        <div class="col mr-2">
+                            <div class="text-xs font-weight-bold text-primary text-uppercase mb-1">
+                                Всего визитов
+                            </div>
+                            <div class="h5 mb-0 font-weight-bold text-gray-800">{{ total_visits|intcomma }}</div>
+                        </div>
+                        <div class="col-auto">
+                            <i class="fas fa-eye fa-2x text-gray-300"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-3 col-md-6 mb-4">
+            <div class="card border-left-success shadow h-100 py-2">
+                <div class="card-body">
+                    <div class="row no-gutters align-items-center">
+                        <div class="col mr-2">
+                            <div class="text-xs font-weight-bold text-success text-uppercase mb-1">
+                                Конверсий
+                            </div>
+                            <div class="h5 mb-0 font-weight-bold text-gray-800">{{ total_conversions|intcomma }}</div>
+                        </div>
+                        <div class="col-auto">
+                            <i class="fas fa-user-check fa-2x text-gray-300"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-3 col-md-6 mb-4">
+            <div class="card border-left-info shadow h-100 py-2">
+                <div class="card-body">
+                    <div class="row no-gutters align-items-center">
+                        <div class="col mr-2">
+                            <div class="text-xs font-weight-bold text-info text-uppercase mb-1">
+                                Конверсия
+                            </div>
+                            <div class="h5 mb-0 font-weight-bold text-gray-800">{{ overall_conversion_rate }}%</div>
+                        </div>
+                        <div class="col-auto">
+                            <i class="fas fa-percentage fa-2x text-gray-300"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-3 col-md-6 mb-4">
+            <div class="card border-left-warning shadow h-100 py-2">
+                <div class="card-body">
+                    <div class="row no-gutters align-items-center">
+                        <div class="col mr-2">
+                            <div class="text-xs font-weight-bold text-warning text-uppercase mb-1">
+                                Активных источников
+                            </div>
+                            <div class="h5 mb-0 font-weight-bold text-gray-800">{{ stats|length }}</div>
+                        </div>
+                        <div class="col-auto">
+                            <i class="fas fa-chart-line fa-2x text-gray-300"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Графики -->
+    <div class="row mb-4">
+        <div class="col-xl-8">
+            <div class="card shadow mb-4">
+                <div class="card-header py-3">
+                    <h6 class="m-0 font-weight-bold text-primary">Динамика трафика и конверсий</h6>
+                </div>
+                <div class="card-body">
+                    <div class="chart-area">
+                        <canvas id="trafficChart"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-4">
+            <div class="card shadow mb-4">
+                <div class="card-header py-3">
+                    <h6 class="m-0 font-weight-bold text-primary">Топ кампаний</h6>
+                </div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table table-sm table-borderless">
+                            <thead>
+                                <tr>
+                                    <th>Кампания</th>
+                                    <th>Визиты</th>
+                                    <th>Конв.</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for campaign in campaign_stats %}
+                                <tr>
+                                    <td>
+                                        <small class="text-muted">{{ campaign.utm_source }} / </small>
+                                        {{ campaign.utm_campaign|truncatechars:20 }}
+                                    </td>
+                                    <td>{{ campaign.visits }}</td>
+                                    <td>
+                                        <span class="badge {% if campaign.conversion_rate > 5 %}bg-success{% else %}bg-warning{% endif %}">
+                                            {{ campaign.conversions }}
+                                        </span>
+                                    </td>
+                                </tr>
+                                {% empty %}
+                                <tr>
+                                    <td colspan="3" class="text-center text-muted">Нет данных о кампаниях</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Детальная таблица -->
+    <div class="card shadow mb-4">
+        <div class="card-header py-3">
+            <h6 class="m-0 font-weight-bold text-primary">Детальная статистика по источникам</h6>
+        </div>
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-bordered table-hover" id="dataTable" width="100%" cellspacing="0">
+                    <thead class="thead-light">
+                        <tr>
+                            <th>Источник</th>
+                            <th>Тип трафика</th>
+                            <th>Визиты</th>
+                            <th>Конверсии</th>
+                            <th>Конверсия %</th>
+                            <th>Уник. пользователи</th>
+                            <th>Эффективность</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for stat in stats %}
+                        <tr>
+                            <td>
+                                <strong>{{ stat.utm_source|default:"direct" }}</strong>
+                                {% if stat.utm_campaign %}
+                                <br><small class="text-muted">{{ stat.utm_campaign }}</small>
+                                {% endif %}
+                            </td>
+                            <td>{{ stat.utm_medium|default:"direct" }}</td>
+                            <td>{{ stat.total_visits|intcomma }}</td>
+                            <td>{{ stat.conversions|intcomma }}</td>
+                            <td>
+                                <span class="badge {% if stat.conversion_rate > 10 %}bg-success{% elif stat.conversion_rate > 3 %}bg-warning{% else %}bg-danger{% endif %}">
+                                    {{ stat.conversion_rate }}%
+                                </span>
+                            </td>
+                            <td>{{ stat.unique_users|intcomma }}</td>
+                            <td>
+                                {% if stat.conversion_rate > 10 %}
+                                <span class="text-success">✅ Высокая</span>
+                                {% elif stat.conversion_rate > 3 %}
+                                <span class="text-warning">⚠️ Средняя</span>
+                                {% else %}
+                                <span class="text-danger">❌ Низкая</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="7" class="text-center">Нет данных за выбранный период</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+// Автоматическое обновление при смене периода
+document.getElementById('periodSelect').addEventListener('change', function() {
+    const period = this.value;
+    window.location.href = `?period=${period}`;
+});
+
+// Инициализация графика
+const dailyData = {{ daily_stats|safe }};
+
+const ctx = document.getElementById('trafficChart').getContext('2d');
+const trafficChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+        labels: dailyData.dates,
+        datasets: [
+            {
+                label: 'Визиты',
+                data: dailyData.visits,
+                borderColor: 'rgb(54, 162, 235)',
+                backgroundColor: 'rgba(54, 162, 235, 0.1)',
+                tension: 0.4,
+                yAxisID: 'y'
+            },
+            {
+                label: 'Конверсии',
+                data: dailyData.conversions,
+                borderColor: 'rgb(75, 192, 192)',
+                backgroundColor: 'rgba(75, 192, 192, 0.1)',
+                tension: 0.4,
+                yAxisID: 'y'
+            },
+            {
+                label: 'Конверсия %',
+                data: dailyData.conversion_rates,
+                borderColor: 'rgb(255, 99, 132)',
+                backgroundColor: 'rgba(255, 99, 132, 0.1)',
+                tension: 0.4,
+                yAxisID: 'y1'
+            }
+        ]
+    },
+    options: {
+        responsive: true,
+        interaction: {
+            mode: 'index',
+            intersect: false,
+        },
+        scales: {
+            y: {
+                type: 'linear',
+                display: true,
+                position: 'left',
+                title: {
+                    display: true,
+                    text: 'Количество'
+                }
+            },
+            y1: {
+                type: 'linear',
+                display: true,
+                position: 'right',
+                title: {
+                    display: true,
+                    text: 'Конверсия %'
+                },
+                grid: {
+                    drawOnChartArea: false,
+                },
+                min: 0,
+                max: 100
+            }
+        }
+    }
+});
+</script>
+{% endblock %}
