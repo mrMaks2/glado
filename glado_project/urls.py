@@ -35,4 +35,9 @@ urlpatterns = [
     path('theme/toggle/', toggle_theme, name='toggle_theme'),
     path('leftovers/', include(('leftovers.urls', 'leftovers'))),
     path('trafic_statistic/', include(('trafic_statistic.urls', 'trafic_statistic'))),
+
+    # Юридические документы
+    path('polzovatelskoe-soglashenie/', TemplateView.as_view(template_name='polzovatelskoe_soglashenie.html'), name='polzovatelskoe_soglashenie'),
+    path('politika-konfidencialnosti/', TemplateView.as_view(template_name='politica_konfidencialnosti.html'), name='politica_konfidencialnosti'),
+    path('politika-oplati-i-vozvrata/', TemplateView.as_view(template_name='politica_oplati_i_vozvrata.html'), name='politica_oplati_i_vozvrata'),
 ]
