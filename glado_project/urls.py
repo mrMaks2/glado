@@ -27,6 +27,7 @@ urlpatterns = [
     path('robots.txt', RobotsTxtView.as_view(), name='robots_txt'),
     path('sitemap.xml', SitemapXmlView.as_view(), name='sitemap_xml'),
     path('google9553205ad399b767.html', TemplateView.as_view(template_name='google9553205ad399b767.html'), name='google_verification'),
+    path('yandex_6ce16b4a35f4d662.html', TemplateView.as_view(template_name='yandex_6ce16b4a35f4d662.html'), name='yandex_verification'),
     path('accounts/', include(('accounts.urls', 'accounts'))),
     path('api_tokens/', include(('api_tokens.urls', 'api_tokens'))),
     path('statistics_app/', include(('statistics_app.urls', 'statistics_app'))),
