@@ -1,37 +1,48 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
-        <loc>https://{{ domain }}/</loc>
+        <loc>https://www.glado.systems/</loc>
+        <lastmod>2024-01-15</lastmod>
         <priority>1.0</priority>
         <changefreq>daily</changefreq>
     </url>
     <url>
-        <loc>https://{{ domain }}/accounts/login/</loc>
+        <loc>https://www.glado.systems/accounts/login/</loc>
         <priority>0.8</priority>
         <changefreq>monthly</changefreq>
     </url>
     <url>
-        <loc>https://{{ domain }}/accounts/register/</loc>
+        <loc>https://www.glado.systems/accounts/register/</loc>
         <priority>0.8</priority>
         <changefreq>monthly</changefreq>
     </url>
     <url>
-        <loc>https://{{ domain }}/payments/plans/</loc>
+        <loc>https://www.glado.systems/payments/plans/</loc>
         <priority>0.7</priority>
         <changefreq>monthly</changefreq>
     </url>
     <url>
-        <loc>https://{{ domain }}/statistics_app/statistics/</loc>
+        <loc>https://www.glado.systems/payments/profile/</loc>
+        <priority>0.5</priority>
+        <changefreq>monthly</changefreq>
+    </url>
+    <url>
+        <loc>https://www.glado.systems/api_tokens/api_token_register/</loc>
+        <priority>0.5</priority>
+        <changefreq>monthly</changefreq>
+    </url>
+    <url>
+        <loc>https://www.glado.systems/statistics_app/statistics/</loc>
         <priority>0.6</priority>
         <changefreq>daily</changefreq>
     </url>
     <url>
-        <loc>https://{{ domain }}/statistics_app/rabochka/</loc>
+        <loc>https://www.glado.systems/statistics_app/rabochka/</loc>
         <priority>0.6</priority>
         <changefreq>daily</changefreq>
     </url>
     <url>
-        <loc>https://{{ domain }}/leftovers/stocks_orders_report/</loc>
+        <loc>https://www.glado.systems/leftovers/stocks_orders_report/</loc>
         <priority>0.6</priority>
         <changefreq>daily</changefreq>
     </url>
