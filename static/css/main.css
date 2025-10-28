@@ -1081,6 +1081,42 @@ body.light-theme .drr-cell.negative {
     h1 {
         font-size: 1.5rem;
     }
+
+    .legal-content {
+        font-size: 0.9rem;
+    }
+    
+    .legal-content h2 {
+        font-size: 1.2rem;
+    }
+    
+    .legal-content h3 {
+        font-size: 1.1rem;
+    }
+
+    .dt-buttons {
+        text-align: center !important;
+        margin-bottom: 10px !important;
+    }
+    
+    .dt-button {
+        display: block !important;
+        width: 100% !important;
+        max-width: 280px !important;
+        margin: 5px auto !important;
+    }
+
+    .dt-button-collection {
+        max-height: 300px !important;
+        max-width: 90vw !important;
+        left: 50% !important;
+        transform: translateX(-50%) !important;
+    }
+    
+    .dt-button-collection .dt-button {
+        padding: 10px 16px !important;
+        font-size: 14px !important;
+    }
 }
 
 .animate-slide-up {
@@ -1212,33 +1248,6 @@ body.light-theme .dt-button-collection .dt-button:hover {
 .dt-button.active {
     background: linear-gradient(45deg, var(--accent-orange), #FF9500) !important;
     box-shadow: 0 2px 10px rgba(255, 123, 0, 0.3) !important;
-}
-
-/* Адаптивность для кнопок */
-@media (max-width: 768px) {
-    .dt-buttons {
-        text-align: center !important;
-        margin-bottom: 10px !important;
-    }
-    
-    .dt-button {
-        display: block !important;
-        width: 100% !important;
-        max-width: 280px !important;
-        margin: 5px auto !important;
-    }
-
-    .dt-button-collection {
-        max-height: 300px !important;
-        max-width: 90vw !important;
-        left: 50% !important;
-        transform: translateX(-50%) !important;
-    }
-    
-    .dt-button-collection .dt-button {
-        padding: 10px 16px !important;
-        font-size: 14px !important;
-    }
 }
 
 /* Дополнительные стили для кастомных кнопок */
@@ -1375,4 +1384,64 @@ th[style*="writing-mode: vertical-lr"] span {
     font-weight: bold;
     font-size: 12px;
     padding: 10px 4px;
+}
+
+.legal-content {
+    line-height: 1.6;
+    color: var(--text-primary);
+}
+
+.legal-content h2 {
+    color: var(--accent-blue);
+    border-bottom: 2px solid var(--border-color);
+    padding-bottom: 0.5rem;
+    margin: 2rem 0 1rem 0;
+    font-size: 1.4rem;
+}
+
+.legal-content h3 {
+    color: var(--accent-orange);
+    margin: 1.5rem 0 1rem 0;
+    font-size: 1.2rem;
+}
+
+.legal-content h4 {
+    color: var(--text-primary);
+    margin: 1.2rem 0 0.8rem 0;
+    font-size: 1.1rem;
+}
+
+.legal-content p {
+    margin-bottom: 1rem;
+    text-align: justify;
+}
+
+.legal-content ul, .legal-content ol {
+    margin-bottom: 1rem;
+    padding-left: 1.5rem;
+}
+
+.legal-content li {
+    margin-bottom: 0.5rem;
+}
+
+.legal-content strong {
+    color: var(--accent-blue);
+    font-weight: 600;
+}
+
+.legal-content .highlight {
+    background: rgba(0, 180, 255, 0.1);
+    padding: 1rem;
+    border-radius: 8px;
+    border-left: 4px solid var(--accent-blue);
+    margin: 1rem 0;
+}
+
+.legal-content .note {
+    background: rgba(255, 123, 0, 0.1);
+    padding: 1rem;
+    border-radius: 8px;
+    border-left: 4px solid var(--accent-orange);
+    margin: 1rem 0;
 }

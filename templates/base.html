@@ -180,32 +180,14 @@
           </div>
           <div class="footer-links">
             <a href="{% url 'home' %}">Главная</a>
-            <a href="#" onclick="openAgreementModal()">Пользовательское соглашение</a>
-            {% comment %} <a href="#">Политика конфиденциальности</a> {% endcomment %}
+            <a href="{% url 'polzovatelskoe_soglashenie' %}" target="_blank">Пользовательское соглашение</a>
+            <a href="{% url 'politica_konfidencialnosti' %}" target="_blank">Политика конфиденциальности</a>
+            <a href="{% url 'politica_oplati_i_vozvrata' %}" target="_blank">Политика оплаты и возврата</a>
             <a href="https://t.me/GlaDOSystem" target="_blank">Поддержка</a>
           </div>
         </div>
       </div>
     </footer>
-
-    <!-- Модальное окно с пользовательским соглашением -->
-    <div class="modal fade" id="agreementModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title">Пользовательское соглашение</h5>
-                    <button type="button" class="btn-close" onclick="closeAgreementModal()" aria-label="Close"></button>
-                </div>
-                <div class="modal-body">
-                    <h6>Условия использования</h6>
-                    <p>Текст вашего пользовательского соглашения...</p>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-primary" onclick="closeAgreementModal()">Понятно</button>
-                </div>
-            </div>
-        </div>
-    </div>
 
     <script>
     $(document).ready(function() {
@@ -325,21 +307,6 @@
             var picker = $(this).closest('.input-group').datetimepicker('show');
         });
     });
-
-    let agreementModal = null;
-
-    function openAgreementModal() {
-        if (!agreementModal) {
-            agreementModal = new bootstrap.Modal(document.getElementById('agreementModal'));
-        }
-        agreementModal.show();
-    }
-    
-    function closeAgreementModal() {
-        if (agreementModal) {
-            agreementModal.hide();
-        }
-    }
 
     document.addEventListener('DOMContentLoaded', function() {
         const themeToggle = document.getElementById('theme-toggle');
