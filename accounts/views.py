@@ -6,6 +6,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 from django.views.decorators.csrf import csrf_exempt
 import logging
+from .models import TrafficSource
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('accounts.views')
@@ -13,13 +14,31 @@ logger = logging.getLogger('accounts.views')
 def login_view(request):
     form = UserLoginForm(request.POST or None)
     _next = request.GET.get('next')
+    
     if form.is_valid():
         username = form.cleaned_data.get('username')
         password = form.cleaned_data.get('password')
         user = authenticate(username=username, password=password)
-        login(request, user)
-        _next = _next or '/'
-        return redirect(_next)
+        
+        if user:
+            login(request, user)
+            
+            # ОТМЕТКА КОНВЕРСИИ - пользователь вошел в систему
+            try:
+                traffic_sources = TrafficSource.objects.filter(
+                    session_key=request.session.session_key,
+                    user=user
+                )
+                for traffic_source in traffic_sources:
+                    if not traffic_source.converted:
+                        traffic_source.mark_converted()
+                        logger.info(f"User {user.username} converted via login from {traffic_source.utm_source}")
+            except Exception as e:
+                logger.info(f"Error marking login conversion: {e}")
+            
+            _next = _next or '/'
+            return redirect(_next)
+    
     return render(request, 'accounts/login.html', {'form': form})
 
 def logout_view(request):
@@ -31,6 +50,26 @@ def registration_view(request):
         form = UserRegistrationForm(request.POST)
         if form.is_valid():
             new_user = form.save()
+            
+            # ОТМЕТКА КОНВЕРСИИ - пользователь зарегистрировался
+            try:
+                traffic_sources = TrafficSource.objects.filter(
+                    session_key=request.session.session_key
+                )
+                for traffic_source in traffic_sources:
+                    traffic_source.mark_converted()
+                    logger.info(f"User {new_user.username} converted from {traffic_source.utm_source}")
+            except Exception as e:
+                logger.info(f"Error marking conversion: {e}")
+            
+            # Аутентификация и логин
+            user = authenticate(
+                username=form.cleaned_data['username'],
+                password=form.cleaned_data['password']
+            )
+            if user:
+                login(request, user)
+            
             return render(request, 'accounts/register_done.html', {'new_user': new_user})
         return render(request, 'accounts/register.html', {'form': form})
     else:

@@ -57,6 +57,7 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'middleware.subscription_middleware.SubscriptionMiddleware',
+    'middleware.traffic_tracking.TrafficTrackingMiddleware',
 ]
 
 ROOT_URLCONF = 'glado_project.urls'
@@ -219,4 +220,6 @@ CSRF_TRUSTED_ORIGINS = [
     'https://www.glado.systems',
 ]
 
-DOMAIN_NAME = os.getenv('DOMAIN_NAME') 
+DOMAIN_NAME = os.getenv('DOMAIN_NAME')
+
+SESSION_SAVE_EVERY_REQUEST = True
