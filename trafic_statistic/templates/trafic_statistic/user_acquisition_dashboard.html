@@ -16,8 +16,8 @@
                 <option value="30" {% if selected_period == 30 %}selected{% endif %}>30 дней</option>
                 <option value="90" {% if selected_period == 90 %}selected{% endif %}>90 дней</option>
             </select>
-            <a href="{% url 'traffic_dashboard' %}?period={{ selected_period }}" class="btn btn-outline-primary btn-sm">📊 Общая статистика</a>
-            <a href="{% url 'realtime_traffic' %}" class="btn btn-outline-info btn-sm">🔄 Реальное время</a>
+            <a href="{% url 'trafic_statistic:traffic_dashboard' %}?period={{ selected_period }}" class="btn btn-outline-primary btn-sm">📊 Общая статистика</a>
+            <a href="{% url 'trafic_statistic:realtime_traffic' %}" class="btn btn-outline-info btn-sm">🔄 Реальное время</a>
         </div>
     </div>
 

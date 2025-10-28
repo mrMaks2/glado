@@ -11,7 +11,7 @@
             <button id="refreshBtn" class="btn btn-outline-primary btn-sm">
                 <i class="fas fa-sync-alt"></i> Обновить
             </button>
-            <a href="{% url 'traffic_dashboard' %}" class="btn btn-outline-secondary btn-sm">📊 Общая статистика</a>
+            <a href="{% url 'trafic_statistic:traffic_dashboard' %}" class="btn btn-outline-secondary btn-sm">📊 Общая статистика</a>
         </div>
     </div>
 
@@ -192,7 +192,7 @@
 let autoRefreshInterval;
 
 function loadRealtimeData() {
-    fetch('{% url "realtime_traffic_api" %}')
+    fetch('{% url "trafic_statistic:realtime_traffic_api" %}')
         .then(response => response.json())
         .then(data => {
             // Обновляем KPI
