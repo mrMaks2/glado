@@ -35,7 +35,7 @@
                                 {{ form.user_agreement }}
                                 <label class="form-check-label text-muted" for="{{ form.user_agreement.id_for_label }}">
                                     Я принимаю 
-                                    <a href="#" class="ms-1 text-info" onclick="openAgreementModal()">Пользовательское соглашение</a>
+                                    <a href="{% url 'polzovatelskoe_soglashenie' %}" class="ms-1 text-info" target="_blank">Пользовательское соглашение</a>
                                 </label>
                                 {% if form.user_agreement.errors %}
                                     <div class="alert alert-danger mt-1">
@@ -82,22 +82,7 @@
         </div>
     </div>
 
-    <script>
-        let agreementModal = null;
-        
-        function openAgreementModal() {
-            if (!agreementModal) {
-                agreementModal = new bootstrap.Modal(document.getElementById('agreementModal'));
-            }
-            agreementModal.show();
-        }
-        
-        function closeAgreementModal() {
-            if (agreementModal) {
-                agreementModal.hide();
-            }
-        }
-        
+    <script>      
         document.addEventListener('DOMContentLoaded', function() {
             const agreementCheckbox = document.getElementById('{{ form.user_agreement.id_for_label }}');
             const registerButton = document.getElementById('register-btn');
