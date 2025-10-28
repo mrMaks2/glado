@@ -1,19 +1,6 @@
 User-agent: *
 Allow: /
 
-# Разрешенные публичные разделы
-Allow: /$
-Allow: /accounts/login/
-Allow: /accounts/register/
-Allow: /accounts/registration_view/
-Allow: /payments/plans/
-Allow: /payments/profile/
-Allow: /api_tokens/api_token_register/
-Allow: /api_tokens/api-token/success/
-Allow: /statistics_app/statistics/
-Allow: /statistics_app/rabochka/
-Allow: /leftovers/stocks_orders_report/
-
 # Запрещенные разделы
 Disallow: /admin/
 Disallow: /payments/webhook/
@@ -24,15 +11,15 @@ Disallow: /leftovers/check_task_status/
 Disallow: /leftovers/clear_task_session/
 Disallow: /theme/toggle/
 
-# Динамические URL с параметрами (предотвращаем дубли)
-Disallow: /*?*
-Disallow: /*/delete/
-Disallow: /*/update/
-Disallow: /*/return/
+# Запрет дубликатов с параметрами
+Disallow: /*?sort=
+Disallow: /*?filter=
+Disallow: /*?page=
+Disallow: /*?date=
 
 # Статические файлы администратора
 Disallow: /static/admin/
 Disallow: /media/
 
 # Sitemap
-Sitemap: https://{{ domain }}/sitemap.xml
+Sitemap: https://www.glado.systems/sitemap.xml
