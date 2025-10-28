@@ -16,8 +16,6 @@ from celery.exceptions import MaxRetriesExceededError
 import time
 from django.core.cache import cache
 from django.utils import timezone
-from contextlib import contextmanager
-import functools
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.tasks')
@@ -29,24 +27,6 @@ url_create_report = 'https://seller-analytics-api.wildberries.ru/api/v2/nm-repor
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders' # GET
 url_sales = 'https://statistics-api.wildberries.ru/api/v1/supplier/sales' # GET
 url_product_cart_list = 'https://content-api.wildberries.ru/content/v2/get/cards/list' # POST
-
-# Контекстный менеджер для блокировок задач
-@contextmanager
-def task_lock(lock_key, timeout=3600):
-    """Улучшенный контекстный менеджер для блокировок"""
-    lock_acquired = cache.add(lock_key, 'true', timeout)
-    try:
-        yield lock_acquired
-    finally:
-        if lock_acquired:
-            cache.delete(lock_key)
-
-def get_task_lock_key(task_name, *args):
-    """
-    Генерирует ключ блокировки для задачи
-    """
-    args_str = '_'.join(str(arg) for arg in args if arg)
-    return f'task_lock_{task_name}_{args_str}'
 
 async def make_async_request(session, url, headers, data=None, method='GET', expect_json=True, params=None, max_retries=3):
     """
@@ -127,182 +107,161 @@ def update_batch_processing_status(data):
 @shared_task(bind=True, max_retries=3, default_retry_delay=300)
 def process_users_in_batches(self, interval=1):
     """
-    Улучшенная версия обработки пользователей батчами с безопасным asyncio
+    Улучшенная версия обработки пользователей батчами с повторными попытками
     """
-    lock_key = get_task_lock_key('process_users_in_batches', interval)
-    
-    with task_lock(lock_key, 3600) as acquired:
-        if not acquired:
+    try:
+        # Проверяем, не запущена ли уже обработка
+        current_status = get_batch_processing_status()
+        if current_status.get('is_running'):
             logger.warning("Обработка батчей уже запущена, пропускаем")
             return "Already running"
 
-        try:
-            # Получаем активные токены
-            active_token_ids = list(UserWBToken.objects.filter(
-                is_active=True
-            ).values_list('id', flat=True))
+        # Получаем активные токены
+        active_token_ids = list(UserWBToken.objects.filter(
+            is_active=True
+        ).values_list('id', flat=True))
+        
+        if not active_token_ids:
+            logger.info("Нет активных токенов для обработки")
+            return "No active tokens"
+        
+        # Инициализируем статус обработки
+        total_tokens = len(active_token_ids)
+        batch_size = get_optimal_batch_size(total_tokens)
+        total_batches = (total_tokens + batch_size - 1) // batch_size
+        
+        update_batch_processing_status({
+            'is_running': True,
+            'started_at': timezone.now().isoformat(),
+            'total_tokens': total_tokens,
+            'total_batches': total_batches,
+            'processed_batches': 0,
+            'processed_tokens': 0,
+            'current_batch': 0,
+            'last_update': timezone.now().isoformat()
+        })
+        
+        logger.info(f"Обработка {total_tokens} токенов в {total_batches} батчах по {batch_size}")
+        
+        # Обрабатываем батчи
+        successful_batches = 0
+        failed_batches = 0
+        
+        for batch_num, i in enumerate(range(0, total_tokens, batch_size), 1):
+            batch = active_token_ids[i:i + batch_size]
+            current_batch_size = len(batch)
             
-            if not active_token_ids:
-                logger.info("Нет активных токенов для обработки")
-                return "No active tokens"
+            logger.info(f"Батч {batch_num}/{total_batches}: {current_batch_size} токенов")
             
-            # Инициализируем статус обработки
-            total_tokens = len(active_token_ids)
-            batch_size = get_optimal_batch_size(total_tokens)
-            total_batches = (total_tokens + batch_size - 1) // batch_size
-            
-            update_batch_processing_status({
-                'is_running': True,
-                'started_at': timezone.now().isoformat(),
-                'total_tokens': total_tokens,
-                'total_batches': total_batches,
-                'processed_batches': 0,
-                'processed_tokens': 0,
-                'current_batch': 0,
-                'last_update': timezone.now().isoformat()
-            })
-            
-            logger.info(f"Обработка {total_tokens} токенов в {total_batches} батчах по {batch_size}")
-            
-            # Обрабатываем батчи
-            successful_batches = 0
-            failed_batches = 0
-            
-            for batch_num, i in enumerate(range(0, total_tokens, batch_size), 1):
-                batch = active_token_ids[i:i + batch_size]
-                current_batch_size = len(batch)
+            try:
+                # Запускаем задачи для токенов в батче
+                batch_results = []
+                for token_id in batch:
+                    result = process_single_user_token.apply_async(
+                        args=[token_id, interval],
+                        countdown=min(60, batch_num * 5),
+                        retry=True,
+                        retry_policy={
+                            'max_retries': 3,
+                            'interval_start': 60,
+                            'interval_step': 60,
+                            'interval_max': 300,
+                        }
+                    )
+                    batch_results.append(result)
                 
-                logger.info(f"Батч {batch_num}/{total_batches}: {current_batch_size} токенов")
+                # Обновляем статус
+                update_batch_processing_status({
+                    'current_batch': batch_num,
+                    'processed_batches': batch_num,
+                    'processed_tokens': min(i + batch_size, total_tokens),
+                    'last_update': timezone.now().isoformat()
+                })
                 
-                try:
-                    # Запускаем задачи для токенов в батче
-                    batch_results = []
-                    for token_id in batch:
-                        # Проверяем блокировку
-                        token_lock_key = get_task_lock_key('process_single_user_token', token_id, interval)
-                        if not cache.add(token_lock_key, 'true', 3600):
-                            logger.warning(f"Токен {token_id} уже обрабатывается, пропускаем")
-                            continue
-                            
-                        # Используем apply_async с улучшенными настройками
-                        result = process_single_user_token.apply_async(
-                            args=[token_id, interval],
-                            countdown=min(60, batch_num * 5),
-                            retry=True,
-                            retry_policy={
-                                'max_retries': 3,
-                                'interval_start': 60,
-                                'interval_step': 60,
-                                'interval_max': 300,
-                            },
-                            # Ограничиваем время выполнения задачи
-                            time_limit=1800,  # 30 минут
-                            soft_time_limit=1500  # 25 минут
-                        )
-                        batch_results.append(result)
-                    
-                    # Обновляем статус
-                    update_batch_processing_status({
-                        'current_batch': batch_num,
-                        'processed_batches': batch_num,
-                        'processed_tokens': min(i + batch_size, total_tokens),
-                        'last_update': timezone.now().isoformat()
-                    })
-                    
-                    successful_batches += 1
-                    logger.info(f"Батч {batch_num} успешно поставлен в очередь")
-                    
-                except Exception as e:
-                    failed_batches += 1
-                    logger.error(f"Ошибка в батче {batch_num}: {e}")
-                    
-                    if should_retry_for_error(str(e)) and batch_num <= total_batches:
-                        logger.warning(f"Повторная попытка для батча {batch_num} из-за временной ошибки")
-                        retry_batch_task.apply_async(
-                            args=[batch, interval, batch_num],
-                            countdown=300
-                        )
+                successful_batches += 1
+                logger.info(f"Батч {batch_num} успешно поставлен в очередь")
                 
-                # Задержка между батчами
-                if i + batch_size < total_tokens:
-                    delay = min(30, 3 * batch_num)
-                    time.sleep(delay)
+            except Exception as e:
+                failed_batches += 1
+                logger.error(f"Ошибка в батче {batch_num}: {e}")
+                
+                # ✅ ДОБАВЛЕНО: Повторная попытка для критических ошибок батча
+                if should_retry_for_error(str(e)) and batch_num <= total_batches:
+                    logger.warning(f"Повторная попытка для батча {batch_num} из-за временной ошибки")
+                    # Можно добавить дополнительную логику повторной обработки батча
+                    # Например, поставить задачу на повтор этого конкретного батча
+                    retry_batch_task.apply_async(
+                        args=[batch, interval, batch_num],
+                        countdown=300  # Через 5 минут
+                    )
             
-            # Финальный статус
-            final_status = {
-                'is_running': False,
-                'completed_at': timezone.now().isoformat(),
-                'successful_batches': successful_batches,
-                'failed_batches': failed_batches,
-                'success_rate': (successful_batches / total_batches * 100) if total_batches > 0 else 0
-            }
-            update_batch_processing_status(final_status)
-            
-            logger.info(f"Обработка завершена: {successful_batches}/{total_batches} батчей успешно")
-            return f"Processed {successful_batches}/{total_batches} batches"
-            
-        except Exception as e:
-            logger.error(f"Критическая ошибка в process_users_in_batches: {e}")
-            
-            update_batch_processing_status({
-                'is_running': False,
-                'error': str(e),
-                'failed_at': timezone.now().isoformat()
-            })
-            
-            if should_retry_for_error(str(e)):
-                raise self.retry(exc=e, countdown=300)
-            else:
-                logger.error(f"Критическая ошибка, повтор не требуется: {e}")
-                return f"Failed with critical error: {e}"
+            # Динамическая задержка между батчами (уменьшенная)
+            if i + batch_size < total_tokens:
+                delay = min(30, 3 * batch_num)
+                time.sleep(delay)
+        
+        # Финальный статус
+        final_status = {
+            'is_running': False,
+            'completed_at': timezone.now().isoformat(),
+            'successful_batches': successful_batches,
+            'failed_batches': failed_batches,
+            'success_rate': (successful_batches / total_batches * 100) if total_batches > 0 else 0
+        }
+        update_batch_processing_status(final_status)
+        
+        logger.info(f"Обработка завершена: {successful_batches}/{total_batches} батчей успешно")
+        return f"Processed {successful_batches}/{total_batches} batches"
+        
+    except Exception as e:
+        logger.error(f"Критическая ошибка в process_users_in_batches: {e}")
+        
+        # Сбрасываем статус при ошибке
+        update_batch_processing_status({
+            'is_running': False,
+            'error': str(e),
+            'failed_at': timezone.now().isoformat()
+        })
+        
+        # ✅ УЛУЧШЕНО: Проверяем нужно ли повторять перед вызовом retry
+        if should_retry_for_error(str(e)):
+            raise self.retry(exc=e, countdown=300)
+        else:
+            logger.error(f"Критическая ошибка, повтор не требуется: {e}")
+            return f"Failed with critical error: {e}"
 
 @shared_task(bind=True, max_retries=3)
 def retry_batch_task(self, batch_token_ids, interval, batch_num):
     """
     Задача для повторной обработки неудачного батча
     """
-    lock_key = get_task_lock_key('retry_batch_task', tuple(batch_token_ids), interval, batch_num)
-    
-    with task_lock(lock_key, 1800) as acquired:
-        if not acquired:
-            logger.warning(f"Повторная обработка батча {batch_num} уже выполняется")
-            return f"Retry batch {batch_num} already running"
-
-        try:
-            logger.info(f"Повторная обработка батча {batch_num} с {len(batch_token_ids)} токенами")
-            
-            processed_count = 0
-            for token_id in batch_token_ids:
-                try:
-                    # Проверяем блокировку для каждого токена
-                    token_lock_key = get_task_lock_key('process_single_user_token', token_id, interval)
-                    if not cache.add(token_lock_key, 'true', 3600):
-                        logger.warning(f"Токен {token_id} уже обрабатывается, пропускаем")
-                        continue
-                        
-                    process_single_user_token.apply_async(
-                        args=[token_id, interval],
-                        countdown=300,  # Задержка 5 минут
-                        retry=True,
-                        retry_policy={
-                            'max_retries': 2,
-                            'interval_start': 300,
-                            'interval_step': 300,
-                            'interval_max': 600,
-                        }
-                    )
-                    processed_count += 1
-                except Exception as e:
-                    logger.error(f"Ошибка при повторной постановке задачи для токена {token_id}: {e}")
-                    continue
-            
-            return f"Retry batch {batch_num} scheduled for {processed_count} tokens"
-            
-        except Exception as e:
-            logger.error(f"Ошибка в retry_batch_task для батча {batch_num}: {e}")
-            if self.request.retries < self.max_retries and should_retry_for_error(str(e)):
-                raise self.retry(exc=e, countdown=600)
-            return f"Failed to retry batch {batch_num}"
+    try:
+        logger.info(f"Повторная обработка батча {batch_num} с {len(batch_token_ids)} токенами")
+        
+        for token_id in batch_token_ids:
+            try:
+                process_single_user_token.apply_async(
+                    args=[token_id, interval],
+                    countdown=300,  # Задержка 5 минут
+                    retry=True,
+                    retry_policy={
+                        'max_retries': 2,
+                        'interval_start': 300,
+                        'interval_step': 300,
+                        'interval_max': 600,
+                    }
+                )
+            except Exception as e:
+                logger.error(f"Ошибка при повторной постановке задачи для токена {token_id}: {e}")
+                continue
+        
+        return f"Retry batch {batch_num} scheduled"
+        
+    except Exception as e:
+        logger.error(f"Ошибка в retry_batch_task для батча {batch_num}: {e}")
+        if self.request.retries < self.max_retries and should_retry_for_error(str(e)):
+            raise self.retry(exc=e, countdown=600)
+        return f"Failed to retry batch {batch_num}"
 
 @shared_task
 def get_batch_processing_metrics():
@@ -346,178 +305,157 @@ def cleanup_stale_batch_status():
                     'stale_cleaned_at': timezone.now().isoformat()
                 })
 
-@shared_task(bind=True, max_retries=3)
+@shared_task(bind=True, max_retries=3)  # ✅ ИСПРАВЛЕНО: Добавлены bind и max_retries
 def process_all_users_advertising_stats(self, interval=1, token_id=None):
     """
     Основная задача для обработки статистики рекламы всех пользователей с повторными попытками
     """
-    lock_key = get_task_lock_key('process_all_users_advertising_stats', interval, token_id)
-    
-    with task_lock(lock_key, 3600) as acquired:
-        if not acquired:
-            logger.warning("Задача process_all_users_advertising_stats уже выполняется")
-            return "Already running"
-
-        try:
-            # Получаем всех активных пользователей с активными токенами
-            if token_id:
-                try:
-                    token = UserWBToken.objects.get(id=token_id, is_active=True)
-                    active_tokens = [token]
-                except UserWBToken.DoesNotExist:
-                    logger.warning(f"Токен с ID {token_id} не найден или не активен")
-                    return f"Token {token_id} not found"
-            else:
-                active_tokens = UserWBToken.objects.filter(is_active=True).select_related('user')
-            
-            if not active_tokens:
-                logger.info("Нет активных токенов для обработки")
-                return "No active tokens"
-            
-            logger.info(f"Найдено {len(active_tokens)} активных токенов для обработки")
-            
-            successful_tasks = 0
-            failed_tasks = 0
-            skipped_tasks = 0
-            
-            for token in active_tokens:
-                try:
-                    # Проверяем блокировку для каждого токена
-                    token_lock_key = get_task_lock_key('process_single_user_token', token.id, interval)
-                    if not cache.add(token_lock_key, 'true', 3600):
-                        logger.warning(f"Токен {token.id} уже обрабатывается, пропускаем")
-                        skipped_tasks += 1
-                        continue
-                    
-                    # Запускаем задачу с поддержкой повторных попыток
-                    process_single_user_token.apply_async(
-                        args=[token.id, interval],
-                        retry=True,
-                        retry_policy={
-                            'max_retries': 5,
-                            'interval_start': 3600,
-                            'interval_step': 3600,
-                            'interval_max': 3600,
-                        }
-                    )
-                    successful_tasks += 1
-                    logger.info(f"Задача для токена {token.token_name} пользователя {token.user.username} поставлена в очередь")
-                    
-                except Exception as e:
-                    failed_tasks += 1
-                    logger.error(f"Ошибка при постановке задачи для токена {token.id}: {e}")
-                    
-                    # Освобождаем блокировку при ошибке
-                    cache.delete(get_task_lock_key('process_single_user_token', token.id, interval))
-                    
-                    # Повторная попытка поставить задачу для токена
-                    if should_retry_for_error(str(e)):
-                        logger.warning(f"Повторная попытка поставить задачу для токена {token.id}")
-                        try:
-                            process_single_user_token.apply_async(
-                                args=[token.id, interval],
-                                countdown=300,  # Через 5 минут
-                                retry=True,
-                                retry_policy={
-                                    'max_retries': 3,
-                                    'interval_start': 300,
-                                    'interval_step': 300,
-                                    'interval_max': 600,
-                                }
-                            )
-                            logger.info(f"Повторная задача для токена {token.id} поставлена в очередь")
-                        except Exception as retry_error:
-                            logger.error(f"Ошибка при повторной постановке задачи для токена {token.id}: {retry_error}")
-            
-            result = f"Successfully scheduled {successful_tasks} tasks, failed {failed_tasks}, skipped {skipped_tasks}"
-            logger.info(result)
-            return result
+    try:
+        # Получаем всех активных пользователей с активными токенами
+        if token_id:
+            try:
+                token = UserWBToken.objects.get(id=token_id, is_active=True)
+                active_tokens = [token]
+            except UserWBToken.DoesNotExist:
+                logger.warning(f"Токен с ID {token_id} не найден или не активен")
+                return f"Token {token_id} not found"
+        else:
+            active_tokens = UserWBToken.objects.filter(is_active=True).select_related('user')
         
-        except Exception as e:
-            logger.error(f"Ошибка в process_all_users_advertising_stats: {e}")
-            
-            # Повторная попытка для всей задачи
-            if self.request.retries < self.max_retries and should_retry_for_error(str(e)):
-                logger.warning(f"Повторная попытка process_all_users_advertising_stats ({self.request.retries + 1}/{self.max_retries})")
-                raise self.retry(exc=e, countdown=300)
-            else:
-                logger.error(f"Превышено количество попыток для process_all_users_advertising_stats")
-                return f"Failed after {self.max_retries} retries: {e}"
+        if not active_tokens:
+            logger.info("Нет активных токенов для обработки")
+            return "No active tokens"
+        
+        logger.info(f"Найдено {len(active_tokens)} активных токенов для обработки")
+        
+        successful_tasks = 0
+        failed_tasks = 0
+        
+        for token in active_tokens:
+            try:
+                # Запускаем задачу с поддержкой повторных попыток
+                process_single_user_token.apply_async(
+                    args=[token.id, interval],
+                    retry=True,
+                    retry_policy={
+                        'max_retries': 5,
+                        'interval_start': 3600,
+                        'interval_step': 3600,
+                        'interval_max': 3600,
+                    }
+                )
+                successful_tasks += 1
+                logger.info(f"Задача для токена {token.token_name} пользователя {token.user.username} поставлена в очередь")
+                
+            except Exception as e:
+                failed_tasks += 1
+                logger.error(f"Ошибка при постановке задачи для токена {token.id}: {e}")
+                
+                # ✅ ДОБАВЛЕНО: Повторная попытка поставить задачу для токена
+                if should_retry_for_error(str(e)):
+                    logger.warning(f"Повторная попытка поставить задачу для токена {token.id}")
+                    try:
+                        process_single_user_token.apply_async(
+                            args=[token.id, interval],
+                            countdown=300,  # Через 5 минут
+                            retry=True,
+                            retry_policy={
+                                'max_retries': 3,
+                                'interval_start': 300,
+                                'interval_step': 300,
+                                'interval_max': 600,
+                            }
+                        )
+                        logger.info(f"Повторная задача для токена {token.id} поставлена в очередь")
+                    except Exception as retry_error:
+                        logger.error(f"Ошибка при повторной постановке задачи для токена {token.id}: {retry_error}")
+        
+        result = f"Successfully scheduled {successful_tasks} tasks, failed {failed_tasks}"
+        logger.info(result)
+        return result
+    
+    except Exception as e:
+        logger.error(f"Ошибка в process_all_users_advertising_stats: {e}")
+        
+        # ✅ ДОБАВЛЕНО: Повторная попытка для всей задачи
+        if self.request.retries < self.max_retries and should_retry_for_error(str(e)):
+            logger.warning(f"Повторная попытка process_all_users_advertising_stats ({self.request.retries + 1}/{self.max_retries})")
+            raise self.retry(exc=e, countdown=300)
+        else:
+            logger.error(f"Превышено количество попыток для process_all_users_advertising_stats")
+            return f"Failed after {self.max_retries} retries: {e}"
 
 @shared_task(bind=True, max_retries=5, default_retry_delay=3600)
 def process_single_user_token(self, token_id, interval):
     """
-    Обрабатывает статистику для одного токена пользователя с безопасным asyncio
+    Обрабатывает статистику для одного токена пользователя с повторными попытками
     """
-    lock_key = get_task_lock_key('process_single_user_token', token_id, interval)
-    
-    with task_lock(lock_key, 3600) as acquired:
-        if not acquired:
-            logger.warning(f"Токен {token_id} уже обрабатывается, пропускаем")
-            return f"Token {token_id} already being processed"
-
-        try:
-            # Получаем токен синхронно
-            token = UserWBToken.objects.get(id=token_id, is_active=True)
-            user = token.user
-            wb_api_token = token.wb_api_token
-            
-            logger.info(f"Обработка токена {token.token_name} для пользователя {user.username}")
-            
-            if not token.token_name:
-                logger.warning(f"У пользователя {user.username} нет имени токена")
-                return f"No token name for user {user.username}"
-            
-            user_articles = token.articul_numbers
-            if not user_articles:
-                logger.warning(f"У пользователя {user.username} нет артикулов для токена {token.token_name}")
-                return f"No articles for user {user.username}"
-            
-            # Запускаем асинхронную обработку через безопасный wrapper
-            try:
-                # Используем декоратор для безопасного запуска asyncio
-                success = async_to_sync_celery(process_user_advertising_data_async)(
-                    user, wb_api_token, user_articles, token_id, token.token_name, interval
-                )
-                
-                if success:
-                    logger.info(f"Успешно обработана статистика для пользователя {user.username}")
-                    return f"Success for user {user.username}"
-                else:
-                    logger.error(f"Ошибка при обработке статистики для пользователя {user.username}")
-                    raise Exception(f"Ошибка обработки данных для пользователя {user.username}")
-                    
-            except Exception as e:
-                logger.error(f"Ошибка в асинхронной обработке для {user.username}: {e}")
-                raise
-                
-        except UserWBToken.DoesNotExist:
-            logger.warning(f"Токен с ID {token_id} не найден или не активен")
-            return f"Token {token_id} not found"
-            
-        except Exception as e:
-            logger.error(f"Ошибка в process_single_user_token для токена {token_id}: {e}")
-            
-            # Улучшенная логика повторных попыток
-            try:
-                if should_retry_for_error(str(e)):
-                    retry_delay = min(600, 60 * (2 ** self.request.retries))  # Экспоненциальная задержка
-                    logger.warning(f"Повторный запуск через {retry_delay} сек (попытка {self.request.retries + 1}/{self.max_retries})")
-                    raise self.retry(exc=e, countdown=retry_delay)
-                else:
-                    logger.error(f"Критическая ошибка для токена {token_id}, повтор не требуется: {e}")
-                    update_failed_token_metric(token_id)
-                    return f"Critical error for token {token_id}: {e}"
-                    
-            except MaxRetriesExceededError:
-                logger.error(f"Превышено максимальное количество попыток для токена {token_id}")
-                update_failed_token_metric(token_id, max_retries=True)
-                send_admin_notification(token_id, str(e))
-                return f"Max retries exceeded for token {token_id}"
+    try:
+        token = UserWBToken.objects.get(id=token_id, is_active=True)
+        user = token.user
+        wb_api_token = token.wb_api_token
         
-        finally:
-            # Всегда освобождаем блокировки
-            cache.delete(lock_key)
+        logger.info(f"Обработка токена {token.token_name} для пользователя {user.username}")
+        
+        if not token.token_name:
+            logger.warning(f"У пользователя {user.username} нет имени токена")
+            return f"No token name for user {user.username}"
+        
+        user_articles = token.articul_numbers
+        if not user_articles:
+            logger.warning(f"У пользователя {user.username} нет артикулов для токена {token.token_name}")
+            return f"No articles for user {user.username}"
+        
+        # Запускаем асинхронную обработку через asyncio.run
+        try:
+            success = asyncio.run(process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token.token_name, interval))
+            
+            if success:
+                logger.info(f"Успешно обработана статистика для пользователя {user.username}")
+                return f"Success for user {user.username}"
+            else:
+                logger.error(f"Ошибка при обработке статистики для пользователя {user.username}")
+                # Повторный запуск при ошибке
+                raise Exception(f"Ошибка обработки данных для пользователя {user.username}")
+                
+        except RuntimeError as e:
+            if "asyncio.run() cannot be called from a running event loop" in str(e):
+                # Если уже в event loop, используем существующий
+                loop = asyncio.get_event_loop()
+                success = loop.run_until_complete(process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token.token_name, interval))
+                
+                if not success:
+                    raise Exception(f"Ошибка обработки данных для пользователя {user.username}")
+                else:
+                    return f"Success for user {user.username} (existing loop)"
+            else:
+                # Повторный запуск при других ошибках asyncio
+                raise self.retry(exc=e, countdown=3600)
+            
+    except UserWBToken.DoesNotExist:
+        logger.warning(f"Токен с ID {token_id} не найден или не активен")
+        return f"Token {token_id} not found"
+        
+    except Exception as e:
+        logger.error(f"Ошибка в process_single_user_token для токена {token_id}: {e}")
+        
+        # Улучшенная логика повторных попыток
+        try:
+            if should_retry_for_error(str(e)):
+                retry_delay = min(600, 60 * (2 ** self.request.retries))  # Экспоненциальная задержка
+                logger.warning(f"Повторный запуск через {retry_delay} сек (попытка {self.request.retries + 1}/{self.max_retries})")
+                raise self.retry(exc=e, countdown=retry_delay)
+            else:
+                logger.error(f"Критическая ошибка для токена {token_id}, повтор не требуется: {e}")
+                # Записываем в метрики
+                update_failed_token_metric(token_id)
+                return f"Critical error for token {token_id}: {e}"
+                
+        except MaxRetriesExceededError:
+            logger.error(f"Превышено максимальное количество попыток для токена {token_id}")
+            update_failed_token_metric(token_id, max_retries=True)
+            send_admin_notification(token_id, str(e))
+            return f"Max retries exceeded for token {token_id}"
         
 def update_failed_token_metric(token_id, max_retries=False):
     """Обновляет метрики неудачных обработок"""
@@ -628,17 +566,7 @@ def send_admin_notification(token_id, error_message):
         logger.error(f"Ошибка при отправке уведомления администратору: {e}")
 
 async def process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token_name, interval=1):
-    """Асинхронная версия обработки данных с улучшенной обработкой ошибок"""
-    
-    async def safe_async_operation(operation_name, coroutine, fallback_value=None):
-        """Безопасное выполнение асинхронной операции с обработкой ошибок"""
-        try:
-            result = await coroutine
-            return result
-        except Exception as e:
-            logger.error(f"Ошибка в {operation_name} для пользователя {user.username}: {e}")
-            return fallback_value
-    
+    """Асинхронная версия обработки данных с улучшенной проверкой критических данных"""
     try:
         if not user_articles:
             logger.warning(f"Нет артикулов для обработки у пользователя {user.username}")
@@ -652,39 +580,30 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
         date_start_str = day_for_start.strftime('%Y-%m-%d')
         date_end_str = yesterday.strftime('%Y-%m-%d')
         
-        # Создаем сессию с ограничениями
-        timeout = aiohttp.ClientTimeout(total=300)  # 5 минут общий таймаут
-        connector = aiohttp.TCPConnector(limit=10, limit_per_host=5)  # Ограничение соединений
-        
-        async with aiohttp.ClientSession(
-            timeout=timeout, 
-            connector=connector,
-            headers=headers_advertisings
-        ) as session:
-            
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
             try:
-                # Параллельное выполнение с обработкой ошибок
-                tasks = [
-                    safe_async_operation(
-                        "получение заказов", 
-                        get_orders_data_async_with_retry(date_start_str, headers_advertisings, session),
-                        []
-                    ),
-                    safe_async_operation(
-                        "получение продаж", 
-                        get_sales_data_async_with_retry(date_start_str, headers_advertisings, session),
-                        []
-                    ),
-                    safe_async_operation(
-                        "получение кампаний", 
-                        make_async_request(session, url_all_campaigns, headers_advertisings, None, 'GET', max_retries=3),
-                        None
-                    )
-                ]
+                # Параллельное выполнение независимых запросов с повторными попытками
+                orders_task = get_orders_data_async_with_retry(date_start_str, headers_advertisings, session)
+                sales_task = get_sales_data_async_with_retry(date_start_str, headers_advertisings, session)
+                campaigns_task = make_async_request(session, url_all_campaigns, headers_advertisings, None, 'GET', max_retries=3)
                 
-                orders_data, sales_data, all_campaigns_response = await asyncio.gather(*tasks)
+                orders_data, sales_data, all_campaigns_response = await asyncio.gather(
+                    orders_task, sales_task, campaigns_task,
+                    return_exceptions=True  # ✅ ДОБАВЛЕНО: Обрабатываем исключения в gather
+                )
                 
-                # Проверяем, есть ли вообще данные для обработки
+                # Обработка исключений из gather
+                if isinstance(orders_data, BaseException):
+                    logger.error(f"Ошибка получения заказов: {orders_data}")
+                    orders_data = []
+                if isinstance(sales_data, BaseException):
+                    logger.error(f"Ошибка получения продаж: {sales_data}")
+                    sales_data = []
+                if isinstance(all_campaigns_response, BaseException):
+                    logger.error(f"Ошибка получения кампаний: {all_campaigns_response}")
+                    all_campaigns_response = None
+                
+                # 🔧 ИСПРАВЛЕНИЕ: Улучшенная проверка критических данных
                 critical_data_missing = await check_critical_data_missing(
                     orders_data, sales_data, all_campaigns_response, user.username
                 )
@@ -693,101 +612,114 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
                     logger.error(f"Критическая ошибка: не получены основные данные для пользователя {user.username}")
                     return False
                 
+                # Исправление: проверяем orders_data
+                if not orders_data:
+                    logger.warning("Не удалось получить данные заказов")
+                    orders_data = []
+                
+                if not sales_data:
+                    logger.warning("Не удалось получить данные продаж")
+                    sales_data = []
+                
+                if not all_campaigns_response or 'adverts' not in all_campaigns_response:
+                    logger.error("Ошибка получения кампаний")
+                    return False
+                    
+                all_campaigns_list = all_campaigns_response.get('adverts', [])
+                logger.info(f"all_campaigns_list: {len(all_campaigns_list)} видов кампаний")
+                
                 # Фильтрация кампаний
-                search_advertIds, rack_advertIds = await safe_async_operation(
-                    "фильтрация кампаний",
-                    filter_campaigns_by_user_articles(
-                        all_campaigns_response.get('adverts', []) if all_campaigns_response else [],
-                        user_articles, headers_advertisings, session
-                    ),
-                    ([], [])
+                search_advertIds, rack_advertIds = await filter_campaigns_by_user_articles(
+                    all_campaigns_list, user_articles, headers_advertisings, session
                 )
                 
                 logger.info(f"search_advertIds: {len(search_advertIds)}, rack_advertIds: {len(rack_advertIds)}")
                 
                 if not search_advertIds and not rack_advertIds:
                     logger.warning("Нет подходящих кампаний для артикулов пользователя")
-                    # Продолжаем обработку для других данных
-                    search_advertIds, rack_advertIds = [], []
+                    # Это не критическая ошибка - продолжаем обработку для других данных
+                    return True
                 
-                # Параллельно получаем остальные данные
-                additional_tasks = [
-                    safe_async_operation(
-                        "статистика кампаний",
-                        get_campaigns_stats_async_with_retry(
-                            search_advertIds, rack_advertIds, date_start_str, date_end_str, headers_advertisings, session
-                        ),
-                        []
-                    ),
-                    safe_async_operation(
-                        "поисковые кампании", 
-                        make_batched_requests_async_with_retry(url_info_campaign_nmID, search_advertIds, headers_advertisings, session),
-                        []
-                    ),
-                    safe_async_operation(
-                        "кампании на полке",
-                        make_batched_requests_async_with_retry(url_info_campaign_nmID, rack_advertIds, headers_advertisings, session),
-                        []
-                    ),
-                    safe_async_operation(
-                        "отчет",
-                        create_and_get_report_async_with_retry(date_start_str, date_end_str, headers_advertisings, session),
-                        None
-                    ),
-                    safe_async_operation(
-                        "карточки товаров",
-                        get_product_cart_list_async_with_retry(headers_advertisings, session),
-                        {}
-                    )
-                ]
+                # Параллельно получаем остальные данные с обработкой исключений
+                stats_task = get_campaigns_stats_async_with_retry(
+                    search_advertIds, rack_advertIds, date_start_str, date_end_str, headers_advertisings, session
+                )
+                search_task = make_batched_requests_async_with_retry(url_info_campaign_nmID, search_advertIds, headers_advertisings, session)
+                rack_task = make_batched_requests_async_with_retry(url_info_campaign_nmID, rack_advertIds, headers_advertisings, session)
+                report_task = create_and_get_report_async_with_retry(date_start_str, date_end_str, headers_advertisings, session)
+                cart_task = get_product_cart_list_async_with_retry(headers_advertisings, session)
                 
-                campaign_stats, search_campaign, rack_campaign, report_data, product_cart_list = await asyncio.gather(*additional_tasks)
+                campaign_stats, search_campaign, rack_campaign, report_data, product_cart_list = await asyncio.gather(
+                    stats_task, search_task, rack_task, report_task, cart_task,
+                    return_exceptions=True
+                )
                 
-                # Расчет SPP и выкупов
+                # Обработка исключений в отдельных задачах
+                if isinstance(campaign_stats, Exception):
+                    logger.error(f"Ошибка получения статистики: {campaign_stats}")
+                    campaign_stats = []
+                if isinstance(search_campaign, Exception):
+                    logger.error(f"Ошибка поисковых кампаний: {search_campaign}")
+                    search_campaign = []
+                if isinstance(rack_campaign, Exception):
+                    logger.error(f"Ошибка кампаний на полке: {rack_campaign}")
+                    rack_campaign = []
+                if isinstance(report_data, Exception):
+                    logger.error(f"Ошибка отчета: {report_data}")
+                    report_data = None
+                if isinstance(product_cart_list, Exception):
+                    logger.error(f"Ошибка карточек товаров: {product_cart_list}")
+                    product_cart_list = {}
+                
+                logger.info(f"campaign_stats: {len(campaign_stats) if campaign_stats else 0}")
+                logger.info(f"search_campaign: {len(search_campaign) if search_campaign else 0}")
+                logger.info(f"rack_campaign: {len(rack_campaign) if rack_campaign else 0}")
+                logger.info(f"report_data: {len(report_data) if report_data and isinstance(report_data, list) else 0}")
+                logger.info(f"product_cart_list: {len(product_cart_list) if product_cart_list else 0}")
+                
+                # 🔧 Дополнительная проверка: есть ли хоть какие-то данные для сохранения
+                has_any_data_for_saving = (
+                    (campaign_stats and len(campaign_stats) > 0) or
+                    (report_data and len(report_data) > 0) or
+                    (orders_data and len(orders_data) > 0) or
+                    (sales_data and len(sales_data) > 0)
+                )
+                
+                if not has_any_data_for_saving:
+                    logger.error(f"Нет данных для сохранения у пользователя {user.username}")
+                    return False
+                
+                # Расчет SPP
                 avg_spp_by_date_article = calculate_avg_spp(orders_data)
+                logger.info(f"avg_spp_by_date_article: {len(avg_spp_by_date_article)} записей")
+                
+                # Расчет выкупов из данных о продажах
                 buyouts_by_date_article = calculate_buyouts_from_sales(sales_data)
+                logger.info(f"buyouts_by_date_article: {len(buyouts_by_date_article)} записей")
                 
-                logger.info(f"Данные для сохранения: кампании={len(campaign_stats)}, отчет={len(report_data) if report_data else 0}")
-                
-                # Сохранение в БД
-                success = await safe_async_operation(
-                    "сохранение в БД",
-                    save_user_stats_to_db_async(
-                        campaign_stats, search_campaign, rack_campaign, report_data,
-                        avg_spp_by_date_article, product_cart_list, token_name, user.id, token_id,
-                        date_start_str, date_end_str, buyouts_by_date_article
-                    ),
-                    False
+                # Сохранение в БД - теперь асинхронно
+                success = await save_user_stats_to_db_async(
+                    campaign_stats, search_campaign, rack_campaign, report_data,
+                    avg_spp_by_date_article, product_cart_list, token_name, user.id, token_id,
+                    date_start_str, date_end_str, buyouts_by_date_article
                 )
                 
                 return success
-                
-            except Exception as e:
-                logger.error(f"Ошибка в основном потоке обработки для {user.username}: {e}")
-                return False
+            
             finally:
                 await session.close()
             
     except Exception as e:
-        logger.error(f"Общая ошибка в async обработке для пользователя {user.username}: {e}")
+        logger.error(f"Ошибка в async обработке для пользователя {user.username}: {e}")
         return False
 
-# Функции с повторными попытками для критических операций
+# ✅ ДОБАВЛЕНО: Функции с повторными попытками для критических операций
 async def get_orders_data_async_with_retry(date_from, headers, session, max_retries=3):
     """Асинхронно получает данные о заказах с повторными попытками"""
-    # Кеширование для идемпотентности
-    cache_key = f'orders_{date_from}_{hash(str(headers))}'
-    cached_data = cache.get(cache_key)
-    if cached_data:
-        logger.info(f"Используем кешированные данные заказов для {date_from}")
-        return cached_data
-        
     for attempt in range(max_retries):
         try:
             orders_data = await get_orders_data_async(date_from, headers, session)
             if orders_data is not None:
-                # Сохраняем в кеш на 5 минут
-                cache.set(cache_key, orders_data, 300)
                 return orders_data
             elif attempt < max_retries - 1:
                 wait_time = 60 * (2 ** attempt)
@@ -807,19 +739,10 @@ async def get_orders_data_async_with_retry(date_from, headers, session, max_retr
 
 async def get_sales_data_async_with_retry(date_from, headers, session, max_retries=3):
     """Асинхронно получает данные о продажах с повторными попытками"""
-    # Кеширование для идемпотентности
-    cache_key = f'sales_{date_from}_{hash(str(headers))}'
-    cached_data = cache.get(cache_key)
-    if cached_data:
-        logger.info(f"Используем кешированные данные продаж для {date_from}")
-        return cached_data
-        
     for attempt in range(max_retries):
         try:
             sales_data = await get_sales_data_async(date_from, headers, session)
             if sales_data is not None:
-                # Сохраняем в кеш на 5 минут
-                cache.set(cache_key, sales_data, 300)
                 return sales_data
             elif attempt < max_retries - 1:
                 wait_time = 60 * (2 ** attempt)
@@ -839,17 +762,10 @@ async def get_sales_data_async_with_retry(date_from, headers, session, max_retri
 
 async def get_campaigns_stats_async_with_retry(search_advertIds, rack_advertIds, date_start, date_end, headers, session, max_retries=2):
     """Асинхронно получает статистику кампаний с повторными попытками"""
-    cache_key = f'campaigns_stats_{hash(str(search_advertIds))}_{hash(str(rack_advertIds))}_{date_start}_{date_end}'
-    cached_data = cache.get(cache_key)
-    if cached_data:
-        logger.info(f"Используем кешированные данные статистики кампаний")
-        return cached_data
-        
     for attempt in range(max_retries):
         try:
             stats_data = await get_campaigns_stats_async(search_advertIds, rack_advertIds, date_start, date_end, headers, session)
             if stats_data is not None:
-                cache.set(cache_key, stats_data, 300)  # Кеш на 5 минут
                 return stats_data
             elif attempt < max_retries - 1:
                 wait_time = 30 * (2 ** attempt)
@@ -869,17 +785,10 @@ async def get_campaigns_stats_async_with_retry(search_advertIds, rack_advertIds,
 
 async def make_batched_requests_async_with_retry(url, advert_ids, headers, session, max_retries=2):
     """Выполняет батчевые запросы с повторными попытками"""
-    cache_key = f'batched_{url}_{hash(str(advert_ids))}'
-    cached_data = cache.get(cache_key)
-    if cached_data:
-        logger.info(f"Используем кешированные данные батчевых запросов")
-        return cached_data
-        
     for attempt in range(max_retries):
         try:
             results = await make_batched_requests_async(url, advert_ids, headers, session)
             if results is not None:
-                cache.set(cache_key, results, 300)  # Кеш на 5 минут
                 return results
             elif attempt < max_retries - 1:
                 wait_time = 30 * (2 ** attempt)
@@ -899,17 +808,10 @@ async def make_batched_requests_async_with_retry(url, advert_ids, headers, sessi
 
 async def create_and_get_report_async_with_retry(date_start, date_end, headers, session, max_retries=2):
     """Создание и получение отчета с повторными попытками"""
-    cache_key = f'report_{date_start}_{date_end}'
-    cached_data = cache.get(cache_key)
-    if cached_data:
-        logger.info(f"Используем кешированные данные отчета")
-        return cached_data
-        
     for attempt in range(max_retries):
         try:
             report_data = await create_and_get_report_async(date_start, date_end, headers, session)
             if report_data is not None:
-                cache.set(cache_key, report_data, 300)  # Кеш на 5 минут
                 return report_data
             elif attempt < max_retries - 1:
                 wait_time = 60 * (2 ** attempt)
@@ -929,17 +831,10 @@ async def create_and_get_report_async_with_retry(date_start, date_end, headers, 
 
 async def get_product_cart_list_async_with_retry(headers, session, max_retries=2):
     """Получение списка карточек товаров с повторными попытками"""
-    cache_key = f'product_cart_{hash(str(headers))}'
-    cached_data = cache.get(cache_key)
-    if cached_data:
-        logger.info(f"Используем кешированные данные карточек товаров")
-        return cached_data
-        
     for attempt in range(max_retries):
         try:
             cart_data = await get_product_cart_list_async(headers, session)
             if cart_data is not None:
-                cache.set(cache_key, cart_data, 300)  # Кеш на 5 минут
                 return cart_data
             elif attempt < max_retries - 1:
                 wait_time = 30 * (2 ** attempt)
@@ -979,14 +874,10 @@ async def check_critical_data_missing(orders_data, sales_data, all_campaigns_res
 async def get_sales_data_async(date_from, headers, session, max_requests=10):
     """
     Асинхронно получает данные о продажах с пагинацией для больших интервалов
-    УЛУЧШЕННАЯ ВЕРСИЯ: защита от бесконечных циклов и оптимизация памяти
     """
     all_sales_data = []
     last_change_date = date_from
-    prev_last_change_date = None  # Для отслеживания повторяющихся дат
     request_count = 0
-    consecutive_empty_responses = 0  # Счетчик пустых ответов
-    max_consecutive_empty = 3  # Максимум пустых ответов подряд
     
     try:
         while request_count < max_requests:
@@ -998,29 +889,11 @@ async def get_sales_data_async(date_from, headers, session, max_requests=10):
             }
             
             logger.info(f"Запрос данных о продажах {request_count} с dateFrom: {last_change_date}")
+            sales_batch = await make_async_request(session, url_sales, headers, params=params, method='GET')
             
-            # Добавляем таймаут для запроса
-            try:
-                sales_batch = await asyncio.wait_for(
-                    make_async_request(session, url_sales, headers, params=params, method='GET'),
-                    timeout=60.0  # 60 секунд на запрос
-                )
-            except asyncio.TimeoutError:
-                logger.warning(f"Таймаут запроса продаж {request_count}, пропускаем батч")
-                break
-            
-            # Проверяем корректность ответа
             if not sales_batch or not isinstance(sales_batch, list):
                 logger.warning(f"Получен некорректный ответ о продажах: {type(sales_batch)}")
-                consecutive_empty_responses += 1
-                if consecutive_empty_responses >= max_consecutive_empty:
-                    logger.error("Слишком много пустых ответов подряд, прерываем пагинацию")
-                    break
-                await asyncio.sleep(5)  # Короткая пауза перед повторной попыткой
-                continue
-            
-            # Сбрасываем счетчик пустых ответов при успешном получении данных
-            consecutive_empty_responses = 0
+                break
             
             # Если получен пустой массив - все данные выгружены
             if len(sales_batch) == 0:
@@ -1028,44 +901,20 @@ async def get_sales_data_async(date_from, headers, session, max_requests=10):
                 break
             
             logger.info(f"Получено {len(sales_batch)} записей о продажах в батче {request_count}")
-            
-            # Ограничиваем размер батча для избежания переполнения памяти
-            MAX_BATCH_SIZE = 100000
-            if len(all_sales_data) + len(sales_batch) > MAX_BATCH_SIZE:
-                logger.warning(f"Достигнут лимит данных ({MAX_BATCH_SIZE} записей), прерываем пагинацию")
-                all_sales_data.extend(sales_batch[:MAX_BATCH_SIZE - len(all_sales_data)])
-                break
-            
             all_sales_data.extend(sales_batch)
             
-            # Проверяем условие выхода по размеру батча
+            # Если получено меньше ~80000 записей, значит это последний батч
             if len(sales_batch) < 80000:
                 logger.info(f"Получен последний батч ({len(sales_batch)} записей)")
                 break
             
             # Получаем последнюю дату изменения для следующего запроса
-            if not sales_batch:
-                logger.warning("Пустой батч, невозможно получить lastChangeDate")
-                break
-                
             last_record = sales_batch[-1]
-            new_last_change_date = last_record.get('lastChangeDate', '')
+            last_change_date = last_record.get('lastChangeDate', '')
             
-            if not new_last_change_date:
+            if not last_change_date:
                 logger.warning("Не удалось получить lastChangeDate из последней записи")
                 break
-            
-            # 🔥 КРИТИЧЕСКОЕ ИСПРАВЛЕНИЕ: проверка на бесконечный цикл
-            if new_last_change_date == prev_last_change_date:
-                logger.warning("Обнаружена повторяющаяся дата lastChangeDate, прерываем пагинацию")
-                break
-                
-            if new_last_change_date == last_change_date:
-                logger.warning("Дата lastChangeDate не изменилась, прерываем пагинацию")
-                break
-            
-            prev_last_change_date = last_change_date
-            last_change_date = new_last_change_date
             
             # Преобразуем дату в правильный формат (убираем время если нужно)
             if 'T' in last_change_date:
@@ -1073,61 +922,16 @@ async def get_sales_data_async(date_from, headers, session, max_requests=10):
             
             logger.info(f"Следующий запрос с lastChangeDate: {last_change_date}")
             
-            # Динамическая задержка между запросами для соблюдения лимитов
-            delay = min(60, 10 * request_count)  # От 10 до 60 секунд
-            await asyncio.sleep(delay)
+            # Небольшая задержка между запросами для соблюдения лимитов
+            await asyncio.sleep(60)
         
         logger.info(f"Всего получено {len(all_sales_data)} записей о продажах за {request_count} запросов")
-        
-        # Очищаем память от дубликатов (если есть)
-        if all_sales_data:
-            unique_sales = remove_duplicate_sales(all_sales_data)
-            logger.info(f"После удаления дубликатов: {len(unique_sales)} записей")
-            return unique_sales
-        else:
-            return []
-        
-    except asyncio.CancelledError:
-        logger.warning("Задача получения продаж была отменена")
-        return all_sales_data  # Возвращаем то, что успели собрать
-    except Exception as e:
-        logger.error(f"Критическая ошибка при получении данных о продажах: {e}")
-        # Возвращаем собранные данные, даже если произошла ошибка
         return all_sales_data
-
-def remove_duplicate_sales(sales_data):
-    """
-    Удаляет дубликаты записей о продажах на основе уникальных полей
-    """
-    if not sales_data:
+        
+    except Exception as e:
+        logger.error(f"Ошибка при получении данных о продажах с пагинацией: {e}")
+        # Возвращаем пустой список, но логируем ошибку
         return []
-    
-    seen = set()
-    unique_sales = []
-    
-    for sale in sales_data:
-        # Создаем уникальный ключ на основе основных полей
-        try:
-            key = (
-                sale.get('srid', ''),
-                sale.get('nmId', ''),
-                sale.get('date', ''),
-                sale.get('lastChangeDate', ''),
-                sale.get('priceWithDisc', 0)
-            )
-            
-            if key not in seen:
-                seen.add(key)
-                unique_sales.append(sale)
-        except (AttributeError, TypeError):
-            # Если запись повреждена, все равно добавляем ее
-            unique_sales.append(sale)
-    
-    duplicates_removed = len(sales_data) - len(unique_sales)
-    if duplicates_removed > 0:
-        logger.info(f"Удалено {duplicates_removed} дубликатов продаж")
-    
-    return unique_sales
     
 def calculate_buyouts_from_sales(sales_data):
     """
@@ -1983,54 +1787,7 @@ def convert_campaigns_to_dict(campaigns_list):
                 campaign_dict[campaign['advertId']] = campaign
     return campaign_dict
 
-def async_to_sync_celery(async_func):
-    """
-    Упрощенная и безопасная версия для Celery
-    """
-    @functools.wraps(async_func)
-    def wrapper(*args, **kwargs):
-        try:
-            # Создаем новую event loop для каждого вызова
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                result = loop.run_until_complete(async_func(*args, **kwargs))
-                return result
-            finally:
-                loop.close()
-        except Exception as e:
-            logger.error(f"Ошибка в async_to_sync_celery: {e}")
-            raise
-    return wrapper
-
-def create_async_task_with_retry(async_coroutine, max_retries=3, base_delay=1):
-    """
-    Создает асинхронную задачу с повторными попытками
-    """
-    async def task_with_retry(*args, **kwargs):
-        last_exception = None
-        for attempt in range(max_retries):
-            try:
-                return await async_coroutine(*args, **kwargs)
-            except Exception as e:
-                last_exception = e
-                if attempt < max_retries - 1 and should_retry_for_error(str(e)):
-                    wait_time = base_delay * (2 ** attempt)  # Экспоненциальная задержка
-                    logger.warning(f"Повтор {attempt + 1}/{max_retries} через {wait_time}сек: {e}")
-                    await asyncio.sleep(wait_time)
-                    continue
-                else:
-                    break
-        raise last_exception
-    
-    return task_with_retry
-
 @shared_task
 def deleter_statics():
-    """
-    Идемпотентная задача для очистки устаревших данных
-    """
     cutoff_date = datetime.date.today() - datetime.timedelta(days=365)
-    deleted_count = Statics.objects.filter(date__lt=cutoff_date).delete()
-    logger.info(f"Удалено {deleted_count[0]} устаревших записей статистики")
-    return f"Deleted {deleted_count[0]} records"
+    Statics.objects.filter(date__lt=cutoff_date).delete()
