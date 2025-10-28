@@ -4,24 +4,9 @@
 <div class="container mt-4">
     {% if report_data and report_data.report_data %}
     <div class="d-flex flex-column mb-3">
-        <h4 class="mb-0 text-center text-primary">
-            {% if report_type == 'stocks' %}
-                <i class="fa fa-boxes mr-2"></i>Отчет по остаткам - Кабинет {{ cab_num }}
-            {% elif report_type == 'cluster_stocks' %}
-                <i class="fa fa-layer-group mr-2"></i>Остатки по кластерам - Кабинет {{ cab_num }}
-            {% elif report_type == 'orders' %}
-                <i class="fa fa-shopping-cart mr-2"></i>Отчет по заказам - Кабинет {{ cab_num }}
-            {% elif report_type == 'needs' %}
-                <i class="fa fa-chart-line mr-2"></i>Потребности - Кабинет {{ cab_num }}
-            {% elif report_type == 'turnover' %}
-                <i class="fa fa-exchange-alt mr-2"></i>Оборачиваемость - Кабинет {{ cab_num }}
-            {% else %}
-                <i class="fa fa-chart-bar mr-2"></i>Отчет - Кабинет {{ cab_num }}
-            {% endif %}
-        </h4>
-        <p class="mb-0 text-center text-muted">
+        <h4 class="mb-0 text-center text-muted">
             <strong>Период данных:</strong> с {{ date_from|format_date_string|default:"..." }} по {{ date_to|format_date_string|default:"..." }}
-        </p>
+        </h4>
         <p class="mb-0 text-center text-muted">Найдено записей: {{ report_data.report_data|length|add:"-1"|default:"0" }}</p>
     </div>
 
