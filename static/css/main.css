@@ -1445,3 +1445,100 @@ th[style*="writing-mode: vertical-lr"] span {
     border-left: 4px solid var(--accent-orange);
     margin: 1rem 0;
 }
+
+/* СТИЛИ ДЛЯ ФИКСИРОВАННЫХ СТОЛБЦОВ В ТАБЛИЦАХ */
+/* Фиксированные столбцы для таблиц без сравнения (первые 3 столбца) */
+table.dataTable tbody tr td:nth-child(-n+3),
+table.dataTable thead tr th:nth-child(-n+3) {
+    background-color: var(--bg-card) !important;
+    font-weight: 500;
+    position: sticky;
+    left: 0;
+    z-index: 5;
+}
+
+/* Фиксированные столбцы для таблиц с сравнением (первые 6 столбцов) */
+table.dataTable tbody tr td:nth-child(-n+6),
+table.dataTable thead tr th:nth-child(-n+6) {
+    background-color: var(--bg-card) !important;
+    font-weight: 500;
+    position: sticky;
+    left: 0;
+    z-index: 5;
+}
+
+/* Убедитесь, что фиксированные столбцы имеют правильное выравнивание */
+.DTFC_LeftBodyLiner,
+.DTFC_LeftHeadLiner {
+    overflow: hidden !important;
+    background-color: var(--bg-card) !important;
+}
+
+/* Улучшение видимости границ для фиксированных столбцов */
+.DTFC_LeftWrapper .DTFC_LeftBodyWrapper table.dataTable tbody tr td,
+.DTFC_LeftWrapper .DTFC_LeftHeadWrapper table.dataTable thead tr th {
+    border-right: 2px solid var(--border-color) !important;
+    background-color: var(--bg-card) !important;
+}
+
+/* Стили для заголовков фиксированных столбцов */
+.DTFC_LeftHeadWrapper th {
+    background: linear-gradient(135deg, var(--bg-card), var(--bg-card-light)) !important;
+    color: var(--accent-blue) !important;
+    border-bottom: 2px solid var(--accent-blue) !important;
+}
+
+/* Стили для ячеек фиксированных столбцов */
+.DTFC_LeftBodyWrapper td {
+    background-color: var(--bg-card) !important;
+    color: var(--text-primary) !important;
+}
+
+/* Эффект при наведении на фиксированные столбцы */
+.DTFC_LeftBodyWrapper tbody tr:hover td {
+    background-color: rgba(0, 180, 255, 0.1) !important;
+}
+
+/* Светлая тема для фиксированных столбцов */
+body.light-theme table.dataTable tbody tr td:nth-child(-n+3),
+body.light-theme table.dataTable thead tr th:nth-child(-n+3),
+body.light-theme table.dataTable tbody tr td:nth-child(-n+6),
+body.light-theme table.dataTable thead tr th:nth-child(-n+6) {
+    background-color: var(--bg-card) !important;
+}
+
+body.light-theme .DTFC_LeftBodyLiner,
+body.light-theme .DTFC_LeftHeadLiner,
+body.light-theme .DTFC_LeftWrapper .DTFC_LeftBodyWrapper table.dataTable tbody tr td,
+body.light-theme .DTFC_LeftWrapper .DTFC_LeftHeadWrapper table.dataTable thead tr th {
+    background-color: var(--bg-card) !important;
+}
+
+body.light-theme .DTFC_LeftHeadWrapper th {
+    background: linear-gradient(135deg, var(--bg-card-light), var(--bg-card)) !important;
+    color: var(--accent-blue) !important;
+}
+
+body.light-theme .DTFC_LeftBodyWrapper td {
+    background-color: var(--bg-card) !important;
+}
+
+body.light-theme .DTFC_LeftBodyWrapper tbody tr:hover td {
+    background-color: rgba(0, 123, 255, 0.1) !important;
+}
+
+/* Адаптивность для фиксированных столбцов */
+@media (max-width: 768px) {
+    table.dataTable tbody tr td:nth-child(-n+3),
+    table.dataTable thead tr th:nth-child(-n+3),
+    table.dataTable tbody tr td:nth-child(-n+6),
+    table.dataTable thead tr th:nth-child(-n+6) {
+        position: relative;
+        left: auto;
+        z-index: auto;
+    }
+    
+    .DTFC_LeftWrapper {
+        display: none;
+    }
+}
