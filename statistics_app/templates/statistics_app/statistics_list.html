@@ -1337,6 +1337,12 @@
                     // Определяем количество фиксированных столбцов в зависимости от наличия сравнения
                     var fixedColumnsLeft = {% if stats_data_2 %}6{% else %}3{% endif %};
 
+                    // Убедимся, что таблица имеет правильную структуру для FixedColumns
+                    tableElement.css({
+                        'width': '100%',
+                        'min-width': '{% if stats_data_2 %}1800px{% else %}1200px{% endif %}'
+                    });
+
                     var table = tableElement.DataTable({
                         dom: '<"d-flex justify-content-between align-items-center mb-3"<"d-flex"B><"d-flex"f>>t',
                         buttons: [
@@ -1375,14 +1381,8 @@
                             }
                         ],
                         colReorder: {
-                            // Ограничиваем ширину отображаемого элемента
-                            fixedColumnsRight: 0,
-                            // Отключаем анимацию для уменьшения визуального размера
+                            fixedColumnsLeft: fixedColumnsLeft, // Важно: указываем фиксированные столбцы для colReorder
                             reorderCallback: function() {
-                                // Принудительно обновляем отображение
-                                this.api().columns.adjust();
-                                
-                                // Применяем стили к клонированной таблице
                                 setTimeout(function() {
                                     $('.DTCR_clonedTable').each(function() {
                                         var $clone = $(this);
@@ -1408,14 +1408,14 @@
                                 }, 10);
                             }
                         },
-                        responsive: false, // ОТКЛЮЧИТЬ RESPONSIVE для правильной работы прокрутки
+                        responsive: false,
                         paging: false,
                         searching: false,
                         info: false,
                         language: {
                             url: '//cdn.datatables.net/plug-ins/1.13.1/i18n/ru.json'
                         },
-                        scrollX: true, // ВКЛЮЧИТЬ горизонтальную прокрутку
+                        scrollX: true,
                         scrollY: '70vh',
                         scrollCollapse: true,
                         fixedColumns: {
@@ -1423,54 +1423,47 @@
                         },
                         order: [],
                         stripeClasses: [],
-                        autoWidth: false, // ОТКЛЮЧИТЬ авто-ширину
-                        // Убедитесь что таблица не пытается быть responsive
-                        responsive: false,
-                        // Принудительно установить ширину
-                        fnInitComplete: function() {
+                        autoWidth: false,
+                        fnInitComplete: function(settings, json) {
+                            console.log('DataTable initialized with FixedColumns:', fixedColumnsLeft);
                             this.api().columns.adjust();
                             forceHorizontalScroll(tableId);
+                            
+                            // Принудительно обновляем FixedColumns после инициализации
+                            setTimeout(function() {
+                                $.fn.dataTable.tables({ visible: true, api: true }).columns.adjust();
+                            }, 100);
                         },
                         drawCallback: function(settings) {
                             // Убеждаемся, что дочерние строки скрыты
                             $('.' + tableId + '-child-row').addClass('hidden');
                             
-                            // Принудительное выравнивание ширины после перерисовки
-                            var headerTable = $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table');
-                            var bodyTable = $('#' + tableId + '_wrapper .dataTables_scrollBody table');
-                            
-                            if (headerTable.length && bodyTable.length) {
-                                headerTable.width(bodyTable.width());
-                            }
-
-                            // Принудительно обновляем прокрутку
-                            forceHorizontalScroll(tableId);
-                            this.api().columns.adjust();
+                            // Принудительное обновление FixedColumns
+                            var api = this.api();
+                            setTimeout(function() {
+                                api.columns.adjust();
+                            }, 50);
                         },
                         initComplete: function() {
-                            // Синхронизация ширины после инициализации
-                            var headerTable = $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table');
-                            var bodyTable = $('#' + tableId + '_wrapper .dataTables_scrollBody table');
-                            
-                            if (headerTable.length && bodyTable.length) {
-                                headerTable.width(bodyTable.width());
-                            }
-
-                            // Принудительно включаем прокрутку
-                            forceHorizontalScroll(tableId);
-                            this.api().columns.adjust();
+                            var api = this.api();
+                            setTimeout(function() {
+                                api.columns.adjust();
+                                forceHorizontalScroll(tableId);
+                            }, 200);
                         }
                     });
 
-                    // Синхронизация ширины при изменении видимости колонок
+                    // Обработчики событий для обновления FixedColumns
                     table.on('column-visibility', function() {
                         setTimeout(function() {
-                            var headerTable = $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table');
-                            var bodyTable = $('#' + tableId + '_wrapper .dataTables_scrollBody table');
-                            
-                            if (headerTable.length && bodyTable.length) {
-                                headerTable.width(bodyTable.width());
-                            }
+                            table.columns.adjust();
+                            $.fn.dataTable.tables({ visible: true, api: true }).columns.adjust();
+                        }, 100);
+                    });
+
+                    table.on('column-reorder', function(e, settings, details) {
+                        localStorage.setItem(tableId + 'ColumnOrder', JSON.stringify(table.colReorder.order()));
+                        setTimeout(function() {
                             table.columns.adjust();
                         }, 100);
                     });
@@ -1479,11 +1472,6 @@
                     setTimeout(function() {
                         setupRowExpansion(tableId);
                     }, 100);
-
-                    // Сохранение состояния таблицы
-                    table.on('column-reorder', function(e, settings, details) {
-                        localStorage.setItem(tableId + 'ColumnOrder', JSON.stringify(table.colReorder.order()));
-                    });
 
                     // Восстановление состояния при загрузке
                     var savedOrder = localStorage.getItem(tableId + 'ColumnOrder');
