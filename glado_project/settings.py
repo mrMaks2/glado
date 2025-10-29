@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     'encrypted_model_fields',
     'payments',
     'leftovers',
+    'trafic_statistic',
 ]
 
 MIDDLEWARE = [
