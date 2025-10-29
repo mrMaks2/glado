@@ -1719,6 +1719,50 @@
                     setTimeout(applyZebraStriping, 50);
                 });
             });
+
+            // Функция для групповой зебровидности
+            function applyGroupZebraStriping() {
+                // Находим все родительские строки
+                var parentRows = $('table.table tbody tr.parent-row');
+                
+                parentRows.each(function(index) {
+                    var $parent = $(this);
+                    var rowId = $parent.data('id');
+                    
+                    // Удаляем старые классы
+                    $parent.removeClass('group-odd group-even');
+                    
+                    // Находим все дочерние строки этого родителя
+                    var $childRows = $('tr.child-row[data-parent="' + rowId + '"]');
+                    $childRows.removeClass('group-odd group-even');
+                    
+                    // Применяем классы группировки
+                    if (index % 2 === 0) {
+                        $parent.addClass('group-odd');
+                        $childRows.addClass('group-odd');
+                    } else {
+                        $parent.addClass('group-even');
+                        $childRows.addClass('group-even');
+                    }
+                });
+            }
+
+            // Применяем при загрузке
+            $(document).ready(function() {
+                applyGroupZebraStriping();
+                
+                // Применяем после действий с таблицей
+                $('table.table').on('click', '.details-control', function() {
+                    setTimeout(applyGroupZebraStriping, 50);
+                });
+                
+                // Для DataTables
+                if (typeof $.fn.DataTable !== 'undefined') {
+                    $('.table').on('draw.dt', function() {
+                        setTimeout(applyGroupZebraStriping, 100);
+                    });
+                }
+            });
             </script>
         {% endif %}
         {% endif %}
