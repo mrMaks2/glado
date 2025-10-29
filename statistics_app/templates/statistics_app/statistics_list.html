@@ -198,6 +198,196 @@
                             </tr>
                         </thead>
                         <tbody>
+                            <!-- Итоговая строка -->
+                            <tr class="total-row" style="background-color: #e3f2fd; font-weight: bold;">
+                                <td></td>
+                                <td><strong>ИТОГО</strong></td>
+                                {% if stats_data_2 %}<td></td>{% endif %}
+                                
+                                <td></td>
+                                <td></td>
+                                
+                                <!-- Заказы -->
+                                <td>{{ stats_data.totals.all.orders_count|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.orders_count|default:0 }}</td>
+                                    <td class="change-cell">{{ stats_data.totals.all.orders_count|calculate_percentage_change:stats_data_2.totals.all.orders_count }}</td>
+                                {% endif %}
+                                
+                                <td>{{ stats_data.totals.all.orders_sum|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.orders_sum|default:0 }}</td>
+                                    <td class="change-cell">{{ stats_data.totals.all.orders_sum|calculate_percentage_change:stats_data_2.totals.all.orders_sum }}</td>
+                                {% endif %}
+                                
+                                <td>{{ stats_data.totals.all.avg_order_price|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.avg_order_price|default:0 }}</td>
+                                    <td class="change-cell">{{ stats_data.totals.all.avg_order_price|calculate_percentage_change:stats_data_2.totals.all.avg_order_price }}</td>
+                                {% endif %}
+                                
+                                <!-- Выкупы -->
+                                <td>{{ stats_data.totals.all.buyouts_count|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.buyouts_count|default:0 }}</td>
+                                    <td class="change-cell">{{ stats_data.totals.all.buyouts_count|calculate_percentage_change:stats_data_2.totals.all.buyouts_count }}</td>
+                                {% endif %}
+                                
+                                <td>{{ stats_data.totals.all.buyouts_sum|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.buyouts_sum|default:0 }}</td>
+                                    <td class="change-cell">{{ stats_data.totals.all.buyouts_sum|calculate_percentage_change:stats_data_2.totals.all.buyouts_sum }}</td>
+                                {% endif %}
+                                
+                                <!-- Показы и клики -->
+                                <td>{{ stats_data.totals.all.views|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.views|default:0 }}</td>
+                                    <td class="change-cell">{{ stats_data.totals.all.views|calculate_percentage_change:stats_data_2.totals.all.views }}</td>
+                                {% endif %}
+                                
+                                <td>{{ stats_data.totals.all.clicks|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.clicks|default:0 }}</td>
+                                    <td class="change-cell">{{ stats_data.totals.all.clicks|calculate_percentage_change:stats_data_2.totals.all.clicks }}</td>
+                                {% endif %}
+                                
+                                <!-- CTR -->
+                                <td>{{ stats_data.totals.all.ctr|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.ctr|default:0 }}</td>
+                                    <td class="change-cell">{{ stats_data.totals.all.ctr|calculate_percentage_change:stats_data_2.totals.all.ctr }}</td>
+                                {% endif %}
+                                
+                                <!-- Корзины и CR -->
+                                <td>{{ stats_data.totals.all.basket|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.basket|default:0 }}</td>
+                                    <td class="change-cell">{{ stats_data.totals.all.basket|calculate_percentage_change:stats_data_2.totals.all.basket }}</td>
+                                {% endif %}
+                                
+                                <td>{{ stats_data.totals.all.cr1|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.cr1|default:0 }}</td>
+                                    <td class="change-cell">{{ stats_data.totals.all.cr1|calculate_percentage_change:stats_data_2.totals.all.cr1 }}</td>
+                                {% endif %}
+                                
+                                <td>{{ stats_data.totals.all.cr2|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.cr2|default:0 }}</td>
+                                    <td class="change-cell">{{ stats_data.totals.all.cr2|calculate_percentage_change:stats_data_2.totals.all.cr2 }}</td>
+                                {% endif %}
+                                
+                                <td>{{ stats_data.totals.all.cv|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.cv|default:0 }}</td>
+                                    <td class="change-cell">{{ stats_data.totals.all.cv|calculate_percentage_change:stats_data_2.totals.all.cv }}</td>
+                                {% endif %}
+                                
+                                <!-- ДРР -->
+                                <td>{{ stats_data.totals.all.drr_orders|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.drr_orders|default:0 }}</td>
+                                    <td class="change-cell drr-cell">{{ stats_data.totals.all.drr_orders|calculate_percentage_change:stats_data_2.totals.all.drr_orders }}</td>
+                                {% endif %}
+                                
+                                <td>{{ stats_data.totals.all.drr_buyouts|default:0 }}</td>
+                                {% if stats_data_2 %}
+                                    <td>{{ stats_data_2.totals.all.drr_buyouts|default:0 }}</td>
+                                    <td class="change-cell drr-cell">{{ stats_data.totals.all.drr_buyouts|calculate_percentage_change:stats_data_2.totals.all.drr_buyouts }}</td>
+                                {% endif %}
+
+                                <!-- Затраты на рекламу -->
+                                <td>-</td>
+                                {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
+                                
+                                <!-- CPC, CPO и CPM -->
+                                <td>-</td>
+                                {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
+                                <td>-</td>
+                                {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
+                                <td>-</td>
+                                {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <table id="statsTable" class="table" style="min-width: {% if stats_data_2 %}1800px{% else %}1200px{% endif %};">
+                        <thead class="my-custom-header">
+                            <tr>
+                                <th data-priority="1"></th> <!-- Колонка для кнопки раскрытия -->
+
+                                <!-- Даты -->
+                                <th data-priority="1">Дата</th>
+                                {% if stats_data_2 %}<th>Дата (сравн.)</th>{% endif %}
+
+                                <th>Артикул WB</th>
+                                <th>Название товара</th>
+                                
+                                <!-- Заказы -->
+                                <th>Заказы, шт</th>
+                                {% if stats_data_2 %}<th>Заказы, шт (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <th>Заказы, руб</th>
+                                {% if stats_data_2 %}<th>Заказы, руб (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <th>Средняя цена заказа, ₽</th>
+                                {% if stats_data_2 %}<th>Средняя цена заказа, ₽ (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <!-- Выкупы -->
+                                <th>Выкупы, шт</th>
+                                {% if stats_data_2 %}<th>Выкупы, шт (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <th>Выкупы, руб</th>
+                                {% if stats_data_2 %}<th>Выкупы, руб (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <!-- Показы и клики -->
+                                <th>Показы</th>
+                                {% if stats_data_2 %}<th>Показы (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <th>Клики</th>
+                                {% if stats_data_2 %}<th>Клики (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <!-- CTR -->
+                                <th>CTR, %</th>
+                                {% if stats_data_2 %}<th>CTR, % (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <!-- Корзины и CR -->
+                                <th>Корзины</th>
+                                {% if stats_data_2 %}<th>Корзины (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <th>CR1, %</th>
+                                {% if stats_data_2 %}<th>CR1, % (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <th>CR2, %</th>
+                                {% if stats_data_2 %}<th>CR2, % (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <th>CV, %</th>
+                                {% if stats_data_2 %}<th>CV, % (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <!-- ДРР -->
+                                <th>ДРР от заказов, %</th>
+                                {% if stats_data_2 %}<th>ДРР от заказов, % (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <th>ДРР от выкупов, %</th>
+                                {% if stats_data_2 %}<th>ДРР от выкупов, % (сравн.)</th><th>Изменение, %</th>{% endif %}
+
+                                <!-- Затраты на рекламу -->
+                                <th>Затраты на рекламу, ₽</th>
+                                {% if stats_data_2 %}<th>Затраты на рекламу, ₽ (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <!-- CPO и CPM -->
+                                <th>CPC, ₽</th>
+                                {% if stats_data_2 %}<th>CPC, ₽ (сравн.)</th><th>Изменение, %</th>{% endif %}
+
+                                <th>CPO, ₽</th>
+                                {% if stats_data_2 %}<th>CPO, ₽ (сравн.)</th><th>Изменение, %</th>{% endif %}
+                                
+                                <th>CPM, ₽</th>
+                                {% if stats_data_2 %}<th>CPM, ₽ (сравн.)</th><th>Изменение, %</th>{% endif %}
+                            </tr>
+                        </thead>
+                        <tbody>
                         {% for date in stats_data.dates %}
                             {% with daily_stats_for_date=stats_data.daily_stats|get_item:date %}
                             {% if daily_stats_for_date %}
@@ -1154,117 +1344,6 @@
                             {% endwith %}
                         {% endfor %}
                             
-                            <!-- Итоговая строка -->
-                            <tr class="total-row" style="background-color: #e3f2fd; font-weight: bold;">
-                                <td></td>
-                                <td><strong>ИТОГО</strong></td>
-                                {% if stats_data_2 %}<td></td>{% endif %}
-                                
-                                <td></td>
-                                <td></td>
-                                
-                                <!-- Заказы -->
-                                <td>{{ stats_data.totals.all.orders_count|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.orders_count|default:0 }}</td>
-                                    <td class="change-cell">{{ stats_data.totals.all.orders_count|calculate_percentage_change:stats_data_2.totals.all.orders_count }}</td>
-                                {% endif %}
-                                
-                                <td>{{ stats_data.totals.all.orders_sum|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.orders_sum|default:0 }}</td>
-                                    <td class="change-cell">{{ stats_data.totals.all.orders_sum|calculate_percentage_change:stats_data_2.totals.all.orders_sum }}</td>
-                                {% endif %}
-                                
-                                <td>{{ stats_data.totals.all.avg_order_price|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.avg_order_price|default:0 }}</td>
-                                    <td class="change-cell">{{ stats_data.totals.all.avg_order_price|calculate_percentage_change:stats_data_2.totals.all.avg_order_price }}</td>
-                                {% endif %}
-                                
-                                <!-- Выкупы -->
-                                <td>{{ stats_data.totals.all.buyouts_count|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.buyouts_count|default:0 }}</td>
-                                    <td class="change-cell">{{ stats_data.totals.all.buyouts_count|calculate_percentage_change:stats_data_2.totals.all.buyouts_count }}</td>
-                                {% endif %}
-                                
-                                <td>{{ stats_data.totals.all.buyouts_sum|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.buyouts_sum|default:0 }}</td>
-                                    <td class="change-cell">{{ stats_data.totals.all.buyouts_sum|calculate_percentage_change:stats_data_2.totals.all.buyouts_sum }}</td>
-                                {% endif %}
-                                
-                                <!-- Показы и клики -->
-                                <td>{{ stats_data.totals.all.views|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.views|default:0 }}</td>
-                                    <td class="change-cell">{{ stats_data.totals.all.views|calculate_percentage_change:stats_data_2.totals.all.views }}</td>
-                                {% endif %}
-                                
-                                <td>{{ stats_data.totals.all.clicks|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.clicks|default:0 }}</td>
-                                    <td class="change-cell">{{ stats_data.totals.all.clicks|calculate_percentage_change:stats_data_2.totals.all.clicks }}</td>
-                                {% endif %}
-                                
-                                <!-- CTR -->
-                                <td>{{ stats_data.totals.all.ctr|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.ctr|default:0 }}</td>
-                                    <td class="change-cell">{{ stats_data.totals.all.ctr|calculate_percentage_change:stats_data_2.totals.all.ctr }}</td>
-                                {% endif %}
-                                
-                                <!-- Корзины и CR -->
-                                <td>{{ stats_data.totals.all.basket|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.basket|default:0 }}</td>
-                                    <td class="change-cell">{{ stats_data.totals.all.basket|calculate_percentage_change:stats_data_2.totals.all.basket }}</td>
-                                {% endif %}
-                                
-                                <td>{{ stats_data.totals.all.cr1|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.cr1|default:0 }}</td>
-                                    <td class="change-cell">{{ stats_data.totals.all.cr1|calculate_percentage_change:stats_data_2.totals.all.cr1 }}</td>
-                                {% endif %}
-                                
-                                <td>{{ stats_data.totals.all.cr2|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.cr2|default:0 }}</td>
-                                    <td class="change-cell">{{ stats_data.totals.all.cr2|calculate_percentage_change:stats_data_2.totals.all.cr2 }}</td>
-                                {% endif %}
-                                
-                                <td>{{ stats_data.totals.all.cv|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.cv|default:0 }}</td>
-                                    <td class="change-cell">{{ stats_data.totals.all.cv|calculate_percentage_change:stats_data_2.totals.all.cv }}</td>
-                                {% endif %}
-                                
-                                <!-- ДРР -->
-                                <td>{{ stats_data.totals.all.drr_orders|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.drr_orders|default:0 }}</td>
-                                    <td class="change-cell drr-cell">{{ stats_data.totals.all.drr_orders|calculate_percentage_change:stats_data_2.totals.all.drr_orders }}</td>
-                                {% endif %}
-                                
-                                <td>{{ stats_data.totals.all.drr_buyouts|default:0 }}</td>
-                                {% if stats_data_2 %}
-                                    <td>{{ stats_data_2.totals.all.drr_buyouts|default:0 }}</td>
-                                    <td class="change-cell drr-cell">{{ stats_data.totals.all.drr_buyouts|calculate_percentage_change:stats_data_2.totals.all.drr_buyouts }}</td>
-                                {% endif %}
-
-                                <!-- Затраты на рекламу -->
-                                <td>-</td>
-                                {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
-                                
-                                <!-- CPC, CPO и CPM -->
-                                <td>-</td>
-                                {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
-                                <td>-</td>
-                                {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
-                                <td>-</td>
-                                {% if stats_data_2 %}<td>-</td><td>-</td>{% endif %}
-                            </tr>
                         </tbody>
                     </table>
                 </div>
