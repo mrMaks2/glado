@@ -29,8 +29,7 @@ class StocksOrdersForm(forms.Form):
         widget=forms.NumberInput(attrs={
             'class': 'form-control',
             'id': 'id_min_residual',
-            'min': '1',
-            'max': '1000'
+            'min': '0'
         })
     )
     

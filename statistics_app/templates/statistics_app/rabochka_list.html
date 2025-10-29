@@ -405,7 +405,7 @@
                                         {% if daily_stats and daily_stats.comments %}
                                             <div class="comment-container">
                                                 <div class="comment-text small" 
-                                                    style="max-height: 60px; background: rgba(0, 180, 255, 0.1); padding: 5px; border-radius: 3px; color: #FFFFFF;">
+                                                    style="max-height: 60px; background: rgba(0, 180, 255, 0.1); padding: 5px; border-radius: 3px; color: var(--text-primary);">
                                                     {{ daily_stats.comments }}
                                                 </div>
                                                 <form method="post" class="mt-1">
@@ -444,7 +444,7 @@
                                                     class="form-control form-control-sm" 
                                                     rows="2" 
                                                     placeholder="Введите комментарий..."
-                                                    style="font-size: 0.8rem; width: 100%; background: #3A3A3A; color: #FFFFFF; border: 1px solid #444;"></textarea>
+                                                    style="font-size: 0.8rem; width: 100%; background: var(--bg-card-light); color: var(--text-primary); border: 1px solid var(--border-color);"></textarea>
                                         </div>
                                         <button type="submit" name="add_comment" class="btn btn-sm btn-success" style="padding: 0.06rem 0.15rem; font-size: 0.7rem; background-color: transparent; border: none; outline: none;">
                                             <img src="{% static 'images/save.png' %}" alt="Save Img" width="20" height="20">
