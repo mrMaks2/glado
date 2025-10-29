@@ -3,13 +3,12 @@ from django.shortcuts import render
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 from django.utils import timezone
-from datetime import timedelta, datetime
-from django.db.models import Count, Q, Avg
-from django.contrib.humanize.templatetags.humanize import intcomma
+from datetime import timedelta
+from django.db.models import Count, Q
 import json
 
 from accounts.models import TrafficSource, User
-from accounts.utils.traffic_analysis import get_traffic_stats, get_top_converting_sources, get_user_acquisition_data
+from accounts.utils.traffic_analysis import get_traffic_stats, get_top_converting_sources
 
 def is_staff_user(user):
     return user.is_staff or user.is_superuser
@@ -146,7 +145,7 @@ def get_campaign_stats(days=30):
     """Статистика по кампаниям"""
     start_date = timezone.now() - timedelta(days=days)
     
-    return TrafficSource.objects.filter(
+    campaigns = TrafficSource.objects.filter(
         first_visit__gte=start_date
     ).exclude(utm_campaign__isnull=True).exclude(utm_campaign='').values(
         'utm_campaign', 'utm_source', 'utm_medium'
@@ -154,9 +153,16 @@ def get_campaign_stats(days=30):
         visits=Count('id'),
         conversions=Count('id', filter=Q(converted=True)),
         unique_users=Count('user', distinct=True)
-    ).annotate(
-        conversion_rate=Avg('converted') * 100
     ).order_by('-visits')
+    
+    # Вычисляем conversion_rate в Python
+    for campaign in campaigns:
+        campaign['conversion_rate'] = round(
+            (campaign['conversions'] / campaign['visits'] * 100) if campaign['visits'] > 0 else 0, 
+            2
+        )
+    
+    return list(campaigns)
 
 def get_user_acquisition_stats(days=30):
     """Статистика привлечения пользователей"""
@@ -191,11 +197,17 @@ def get_source_effectiveness_stats(days=30):
     ).values('utm_source').annotate(
         total_visits=Count('id'),
         conversions=Count('id', filter=Q(converted=True))
-    ).annotate(
-        conversion_rate=Count('converted') * 100.0 / Count('id')
-    ).order_by('-conversion_rate')
+    ).order_by('-conversions')
     
-    return list(effectiveness)
+    # Вычисляем conversion_rate в Python
+    for source in effectiveness:
+        source['conversion_rate'] = round(
+            (source['conversions'] / source['total_visits'] * 100) if source['total_visits'] > 0 else 0, 
+            2
+        )
+    
+    # Сортируем по conversion_rate
+    return sorted(effectiveness, key=lambda x: x['conversion_rate'], reverse=True)
 
 def get_today_traffic_stats():
     """Статистика за сегодня"""
@@ -281,7 +293,7 @@ def get_anonymous_traffic_stats(days=30):
     """Статистика по анонимному трафику"""
     start_date = timezone.now() - timedelta(days=days)
     
-    return TrafficSource.objects.filter(
+    stats = TrafficSource.objects.filter(
         first_visit__gte=start_date,
         user__isnull=True  # Только анонимный трафик
     ).values(
@@ -290,3 +302,12 @@ def get_anonymous_traffic_stats(days=30):
         total_visits=Count('id'),
         conversions=Count('id', filter=Q(converted=True)),
     ).order_by('-total_visits')
+    
+    # Вычисляем conversion_rate для анонимного трафика
+    for stat in stats:
+        stat['conversion_rate'] = round(
+            (stat['conversions'] / stat['total_visits'] * 100) if stat['total_visits'] > 0 else 0, 
+            2
+        )
+    
+    return list(stats)
