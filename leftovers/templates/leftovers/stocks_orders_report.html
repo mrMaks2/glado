@@ -30,7 +30,7 @@
                         <div class="col-md-6 my-2">
                             <h6 class="text-primary">Тип отчета:</h6>
                             <div class="form-group">
-                                <select name="{{ form.report_type.name }}" class="form-control" required>
+                                <select name="{{ form.report_type.name }}" id="id_report_type" class="form-control" required>
                                     <option value="" disabled selected hidden>Выберите тип отчета</option>
                                     {% for choice in form.report_type.field.choices %}
                                         <option value="{{ choice.0 }}" 
@@ -61,6 +61,39 @@
                                         {% endfor %}
                                     </div>
                                 {% endif %}
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Дополнительные поля для потребностей (изначально скрыты) -->
+                    <div id="needsFields" class="row" style="display: none;">
+                        <div class="col-md-6 my-2">
+                            <h6 class="text-primary">Минимальный остаток:</h6>
+                            <div class="form-group">
+                                {{ form.min_residual }}
+                                {% if form.min_residual.errors %}
+                                    <div class="text-danger small">
+                                        {% for error in form.min_residual.errors %}
+                                            {{ error }}
+                                        {% endfor %}
+                                    </div>
+                                {% endif %}
+                                <small class="form-text text-muted">Минимальное количество товара для поддержания на складе</small>
+                            </div>
+                        </div>
+
+                        <div class="col-md-6 my-2">
+                            <h6 class="text-primary">Период расчета:</h6>
+                            <div class="form-group">
+                                {{ form.period_multiplier }}
+                                {% if form.period_multiplier.errors %}
+                                    <div class="text-danger small">
+                                        {% for error in form.period_multiplier.errors %}
+                                            {{ error }}
+                                        {% endfor %}
+                                    </div>
+                                {% endif %}
+                                <small class="form-text text-muted">Период для расчета потребностей (1 период = 14 дней)</small>
                             </div>
                         </div>
                     </div>
@@ -99,6 +132,23 @@
             const form = document.getElementById('reportForm');
             const submitBtn = document.getElementById('submitBtn');
             const reportTableContainer = document.getElementById('reportTableContainer');
+            const reportTypeSelect = document.getElementById('id_report_type');
+            const needsFields = document.getElementById('needsFields');
+            
+            // Функция для показа/скрытия дополнительных полей
+            function toggleNeedsFields() {
+                if (reportTypeSelect.value === 'needs') {
+                    needsFields.style.display = 'flex';
+                } else {
+                    needsFields.style.display = 'none';
+                }
+            }
+            
+            // Инициализация при загрузке
+            toggleNeedsFields();
+            
+            // Обработчик изменения типа отчета
+            reportTypeSelect.addEventListener('change', toggleNeedsFields);
             
             // Создаем контейнер для алертов если его нет
             function ensureAlertsContainer() {

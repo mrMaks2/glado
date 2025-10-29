@@ -1,6 +1,7 @@
 from django.shortcuts import render
 from .tasks import get_stocks_data_async, get_orders_data_async, get_needs_data_async, get_turnover_data_async, get_cluster_stocks_data_async
 from .forms import StocksOrdersForm
+from .models import UserResidual
 from celery.result import AsyncResult
 import datetime
 import logging
@@ -29,6 +30,21 @@ def stocks_orders_report_async(request):
             # Получаем ID токена, а не сам объект
             cab_num = cab_token.id if cab_token else None
             
+            # Для отчета "Потребности" получаем дополнительные параметры
+            min_residual = None
+            period_multiplier = 1
+            
+            if report_type == 'needs':
+                min_residual = form.cleaned_data.get('min_residual', 50)
+                period_multiplier = int(form.cleaned_data.get('period_multiplier', 1))
+                
+                # Сохраняем минимальный остаток в БД
+                if min_residual and request.user.is_authenticated:
+                    UserResidual.objects.update_or_create(
+                        user=request.user,
+                        defaults={'min_residual': min_residual}
+                    )
+            
             if not cab_num:
                 error_msg = 'Не выбран кабинет (токен)'
                 if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
@@ -47,12 +63,13 @@ def stocks_orders_report_async(request):
                 # Запускаем асинхронную задачу
                 if report_type == 'stocks':
                     task = get_stocks_data_async.delay(cab_num)
-                elif report_type == 'cluster_stocks':  # НОВЫЙ ТИП ОТЧЕТА
+                elif report_type == 'cluster_stocks':
                     task = get_cluster_stocks_data_async.delay(cab_num)
                 elif report_type == 'orders':
                     task = get_orders_data_async.delay(cab_num)
                 elif report_type == 'needs':
-                    task = get_needs_data_async.delay(cab_num)
+                    # Передаем дополнительные параметры для потребностей
+                    task = get_needs_data_async.delay(cab_num, min_residual, period_multiplier)
                 elif report_type == 'turnover':
                     task = get_turnover_data_async.delay(cab_num)
                 else:
@@ -70,6 +87,11 @@ def stocks_orders_report_async(request):
                     'date_to': date_to.strftime('%Y-%m-%d'),
                 }
                 
+                # Добавляем параметры для потребностей
+                if report_type == 'needs':
+                    task_info['min_residual'] = min_residual
+                    task_info['period_multiplier'] = period_multiplier
+                
                 request.session['current_task'] = task_info
                 request.session.modified = True
                 
@@ -82,7 +104,7 @@ def stocks_orders_report_async(request):
                 })
             else:
                 # Обычный POST запрос
-                return _handle_sync_post(request, form, report_type, cab_num, date_from, date_to)
+                return _handle_sync_post(request, form, report_type, cab_num, date_from, date_to, min_residual, period_multiplier)
         else:
             error_msg = 'Пожалуйста, исправьте ошибки в форме'
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
@@ -109,7 +131,18 @@ def stocks_orders_report_async(request):
                     cab_num = task_info.get('cab_num')
                     date_from = task_info.get('date_from')
                     
-                    report_data = prepare_report_data(result_data, report_type, cab_num, date_from)
+                    # Передаем дополнительные параметры для потребностей
+                    min_residual = task_info.get('min_residual', 50)
+                    period_multiplier = task_info.get('period_multiplier', 1)
+                    
+                    report_data = prepare_report_data(
+                        result_data, 
+                        report_type, 
+                        cab_num, 
+                        date_from,
+                        min_residual,
+                        period_multiplier
+                    )
                     
                     if report_data:
                         context.update({
@@ -122,7 +155,7 @@ def stocks_orders_report_async(request):
         
         return render(request, 'leftovers/stocks_orders_report.html', context)
 
-def _handle_sync_post(request, form, report_type, cab_num, date_from, date_to):
+def _handle_sync_post(request, form, report_type, cab_num, date_from, date_to, min_residual=None, period_multiplier=1):
     """Обработка синхронного POST запроса"""
     if report_type == 'stocks':
         task = get_stocks_data_async.delay(cab_num)
@@ -131,7 +164,7 @@ def _handle_sync_post(request, form, report_type, cab_num, date_from, date_to):
     elif report_type == 'orders':
         task = get_orders_data_async.delay(cab_num)
     elif report_type == 'needs':
-        task = get_needs_data_async.delay(cab_num)
+        task = get_needs_data_async.delay(cab_num, min_residual, period_multiplier)
     elif report_type == 'turnover':
         task = get_turnover_data_async.delay(cab_num)
     
@@ -143,6 +176,11 @@ def _handle_sync_post(request, form, report_type, cab_num, date_from, date_to):
         'date_to': date_to.strftime('%Y-%m-%d'),
         'status': 'processing'
     }
+    
+    # Добавляем параметры для потребностей
+    if report_type == 'needs':
+        task_info['min_residual'] = min_residual
+        task_info['period_multiplier'] = period_multiplier
     
     request.session['current_task'] = task_info
     request.session.modified = True
@@ -158,7 +196,7 @@ def _handle_sync_post(request, form, report_type, cab_num, date_from, date_to):
     }
     return render(request, 'leftovers/stocks_orders_report.html', context)
 
-def prepare_report_data(raw_data, report_type, cab_num, date_from):
+def prepare_report_data(raw_data, report_type, cab_num, date_from, min_residual=50, period_multiplier=1):
     """
     Подготавливает данные для отображения в отчете
     """
@@ -174,7 +212,7 @@ def prepare_report_data(raw_data, report_type, cab_num, date_from):
         elif report_type == 'needs':
             stocks_data = raw_data.get('stocks_data', [])
             orders_data = raw_data.get('orders_data', [])
-            return get_needs_report_data(stocks_data, orders_data)
+            return get_needs_report_data(stocks_data, orders_data, period_multiplier, min_residual)
         elif report_type == 'turnover':
             stocks_data = raw_data.get('stocks_data', [])
             orders_data = raw_data.get('orders_data', [])
@@ -537,7 +575,7 @@ def get_orders_report_data(orders_data):
         'regions': regions
     }
 
-def get_needs_report_data(stocks_data, orders_data, period_multiplier=1):
+def get_needs_report_data(stocks_data, orders_data, period_multiplier=1, min_residual=50):
     """Подготавливает данные для отчета по потребностям (только потребности)"""
     
     # Получаем данные по остаткам и заказам для расчета потребностей
@@ -577,12 +615,13 @@ def get_needs_report_data(stocks_data, orders_data, period_multiplier=1):
         supplier_article = stock_info.get('supplier_article') or order_info.get('supplier_article', '')
         subject = stock_info.get('subject', '')
         
-        # Рассчитываем потребности с учетом периода
+        # Рассчитываем потребности с учетом периода и минимального остатка
         needs = calculate_needs(
             stock_info, 
             order_info, 
             orders_report['regions'],
-            period_multiplier
+            period_multiplier,
+            min_residual  # Передаем минимальный остаток
         )
         
         # Считаем общую потребность
@@ -605,18 +644,21 @@ def get_needs_report_data(stocks_data, orders_data, period_multiplier=1):
     
     return {
         'report_data': report_data,
-        'regions': orders_report['regions']
+        'regions': orders_report['regions'],
+        'min_residual': min_residual,
+        'period_multiplier': period_multiplier
     }
 
-def calculate_needs(stock_info, order_info, regions, period_multiplier=1):
+def calculate_needs(stock_info, order_info, regions, period_multiplier=1, min_residual=50):
     """
     Рассчитывает потребности на основе остатков и заказов по формуле:
-    =ЕСЛИ(И(А>10;В>10;В<А*N);А*N-В;ЕСЛИ(И(В<10;А<50);50-В;ЕСЛИ(И(В<20;А>0);А*N;0)))
+    =ЕСЛИ(И(А>10;В>10;В<А*N);А*N-В;ЕСЛИ(И(В<10;А<M);M-В;ЕСЛИ(И(В<20;А>0);А*N;0)))
     
     Где:
     А - количество заказов по артикулу в регионе
     В - остатки товара в регионе  
     N - период кратный 14 дням (period_multiplier)
+    M - минимальный остаток (min_residual)
     """
     needs = {}
     
@@ -633,6 +675,9 @@ def calculate_needs(stock_info, order_info, regions, period_multiplier=1):
         # N - период (по умолчанию 1, что соответствует 14 дням)
         N = period_multiplier
         
+        # M - минимальный остаток
+        M = min_residual
+        
         # Применяем формулу
         if (region_orders > 10 and 
             region_stock > 10 and 
@@ -640,16 +685,16 @@ def calculate_needs(stock_info, order_info, regions, period_multiplier=1):
             # Случай 1: Есть заказы и остатки, но остатков недостаточно
             need = region_orders * N - region_stock
         
-        elif (region_stock < 10 and region_orders < 50):
-            # Случай 2: Мало остатков и мало заказов - добиваем до минимального уровня 50
-            need = 50 - region_stock
+        elif (region_stock < 10 and region_orders < M):
+            # Случай 2: Мало остатков и мало заказов - добиваем до минимального уровня M
+            need = M - region_stock
         
         elif (region_stock < 20 and region_orders > 0):
             # Случай 3: Очень мало остатков, но есть заказы - планируем на период
             need = region_orders * N
         
         else:
-            # Случай 4: Во всех остачных случаях потребность 0
+            # Случай 4: Во всех остальных случаях потребность 0
             need = 0
         
         # Округляем и убеждаемся, что потребность не отрицательная
@@ -1029,8 +1074,19 @@ def check_task_status(request, task_id):
                 date_from = task_info.get('date_from')
                 date_to = task_info.get('date_to')
                 
+                # Получаем дополнительные параметры для потребностей
+                min_residual = task_info.get('min_residual', 50)
+                period_multiplier = task_info.get('period_multiplier', 1)
+                
                 # Подготавливаем данные для отображения
-                report_data = prepare_report_data(result_data, report_type, cab_num, date_from)
+                report_data = prepare_report_data(
+                    result_data, 
+                    report_type, 
+                    cab_num, 
+                    date_from,
+                    min_residual,
+                    period_multiplier
+                )
                 
                 if report_data:
                     # Рендерим HTML таблицы

@@ -126,9 +126,10 @@ def get_orders_data_async(self, cab_num):
         return []
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=300)
-def get_needs_data_async(self, cab_num):
+def get_needs_data_async(self, cab_num, min_residual=50, period_multiplier=1):
     """
     Асинхронная задача для получения данных о потребностях (остатки + заказы)
+    с поддержкой параметров минимального остатка и периода
     """
     try:
         # Автоматически рассчитываем даты: с 14 дней назад по вчера
@@ -136,7 +137,7 @@ def get_needs_data_async(self, cab_num):
         date_from = today - datetime.timedelta(days=14)
         date_from_str = date_from.strftime('%Y-%m-%d')
         
-        logger.info(f"Асинхронное получение данных для потребностей кабинета {cab_num}")
+        logger.info(f"Асинхронное получение данных для потребностей кабинета {cab_num}, мин.остаток: {min_residual}, период: {period_multiplier}")
         
         # Получаем оба типа данных
         stocks_data = asyncio.run(get_stocks_data(cab_num, date_from_str))
@@ -146,14 +147,16 @@ def get_needs_data_async(self, cab_num):
         
         return {
             'stocks_data': stocks_data,
-            'orders_data': orders_data
+            'orders_data': orders_data,
+            'min_residual': min_residual,
+            'period_multiplier': period_multiplier
         }
         
     except Exception as exc:
         logger.error(f"Ошибка в асинхронной задаче получения потребностей: {exc}")
         if self.request.retries < self.max_retries:
             raise self.retry(exc=exc)
-        return {'stocks_data': [], 'orders_data': []}
+        return {'stocks_data': [], 'orders_data': [], 'min_residual': min_residual, 'period_multiplier': period_multiplier}
 
 async def get_stocks_data(cab_num, date_from_str):
     """
