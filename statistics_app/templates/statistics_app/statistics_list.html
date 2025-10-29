@@ -1720,48 +1720,53 @@
                 });
             });
 
-            // Функция для групповой зебровидности
+            // Функция для правильной групповой зебровидности
             function applyGroupZebraStriping() {
                 // Находим все родительские строки
                 var parentRows = $('table.table tbody tr.parent-row');
                 
+                // Сбрасываем все классы
+                $('table.table tbody tr').removeClass('group-odd group-even group-odd-child group-even-child');
+                
                 parentRows.each(function(index) {
                     var $parent = $(this);
-                    var rowId = $parent.data('id');
+                    var parentId = $parent.data('id');
                     
-                    // Удаляем старые классы
-                    $parent.removeClass('group-odd group-even');
+                    // Находим ВСЕ дочерние строки этого родителя
+                    var $childRows = $('tr.child-row[data-parent="' + parentId + '"]');
                     
-                    // Находим все дочерние строки этого родителя
-                    var $childRows = $('tr.child-row[data-parent="' + rowId + '"]');
-                    $childRows.removeClass('group-odd group-even');
-                    
-                    // Применяем классы группировки
                     if (index % 2 === 0) {
+                        // Четная группа
                         $parent.addClass('group-odd');
-                        $childRows.addClass('group-odd');
+                        $childRows.addClass('group-odd-child');
                     } else {
+                        // Нечетная группа
                         $parent.addClass('group-even');
-                        $childRows.addClass('group-even');
+                        $childRows.addClass('group-even-child');
                     }
                 });
             }
 
             // Применяем при загрузке
             $(document).ready(function() {
-                applyGroupZebraStriping();
+                setTimeout(applyGroupZebraStriping, 200);
                 
-                // Применяем после действий с таблицей
+                // Применяем после раскрытия/скрытия строк
                 $('table.table').on('click', '.details-control', function() {
-                    setTimeout(applyGroupZebraStriping, 50);
+                    setTimeout(applyGroupZebraStriping, 100);
                 });
                 
                 // Для DataTables
                 if (typeof $.fn.DataTable !== 'undefined') {
                     $('.table').on('draw.dt', function() {
-                        setTimeout(applyGroupZebraStriping, 100);
+                        setTimeout(applyGroupZebraStriping, 300);
                     });
                 }
+            });
+
+            // Также применяем при смене темы
+            $(document).on('themeChanged', function() {
+                setTimeout(applyGroupZebraStriping, 500);
             });
             </script>
         {% endif %}
