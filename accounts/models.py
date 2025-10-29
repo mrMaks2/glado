@@ -113,7 +113,8 @@ class User(AuthUser):
 
 class TrafficSource(models.Model):
     """Модель для отслеживания источников трафика пользователей"""
-    user = models.ForeignKey(AuthUser, on_delete=models.CASCADE, related_name='traffic_sources')
+    user = models.ForeignKey(AuthUser, on_delete=models.CASCADE, related_name='traffic_sources', null=True, blank=True)
+    visitor_id = models.CharField(max_length=36, blank=True, null=True, db_index=True) 
     session_key = models.CharField(max_length=40, db_index=True)
     
     # UTM-метки
@@ -140,7 +141,6 @@ class TrafficSource(models.Model):
     class Meta:
         verbose_name = "Источник трафика"
         verbose_name_plural = "Источники трафика"
-        unique_together = ['user', 'session_key']
         indexes = [
             models.Index(fields=['utm_source', 'utm_medium']),
             models.Index(fields=['first_visit']),
