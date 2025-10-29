@@ -7,32 +7,36 @@
 <div class="container-fluid py-4">
     <!-- Заголовок и фильтры -->
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <h1 class="h3 mb-0">📊 Дашборд трафика</h1>
+        <h1 class="h3 mb-0 text-primary"><i class="fas fa-chart-bar me-2"></i>Дашборд трафика</h1>
         <div class="d-flex gap-2">
-            <select id="periodSelect" class="form-select form-select-sm" style="width: auto;">
+            <select id="periodSelect" class="form-select form-select-sm bg-card text-primary border-color" style="width: auto;">
                 <option value="7" {% if selected_period == 7 %}selected{% endif %}>7 дней</option>
                 <option value="30" {% if selected_period == 30 %}selected{% endif %}>30 дней</option>
                 <option value="90" {% if selected_period == 90 %}selected{% endif %}>90 дней</option>
             </select>
-            <a href="{% url 'trafic_statistic:realtime_traffic' %}" class="btn btn-outline-primary btn-sm">🔄 Реальное время</a>
-            <a href="{% url 'trafic_statistic:user_acquisition_dashboard' %}?period={{ selected_period }}" class="btn btn-outline-success btn-sm">👥 Привлечение</a>
+            <a href="{% url 'trafic_statistic:realtime_traffic' %}" class="btn btn-outline-primary btn-sm glados-btn">
+                <i class="fas fa-sync-alt me-1"></i> Реальное время
+            </a>
+            <a href="{% url 'trafic_statistic:user_acquisition_dashboard' %}?period={{ selected_period }}" class="btn btn-outline-success btn-sm">
+                <i class="fas fa-users me-1"></i> Привлечение
+            </a>
         </div>
     </div>
 
     <!-- KPI карточки -->
     <div class="row mb-4">
         <div class="col-xl-3 col-md-6 mb-4">
-            <div class="card border-left-primary shadow h-100 py-2">
+            <div class="card border-left-primary shadow h-100 py-2 bg-card">
                 <div class="card-body">
                     <div class="row no-gutters align-items-center">
                         <div class="col mr-2">
                             <div class="text-xs font-weight-bold text-primary text-uppercase mb-1">
-                                Всего визитов
+                                <i class="fas fa-eye me-1"></i>Всего визитов
                             </div>
-                            <div class="h5 mb-0 font-weight-bold text-gray-800">{{ total_visits|intcomma }}</div>
+                            <div class="h5 mb-0 font-weight-bold text-primary">{{ total_visits|intcomma }}</div>
                         </div>
                         <div class="col-auto">
-                            <i class="fas fa-eye fa-2x text-gray-300"></i>
+                            <i class="fas fa-chart-line fa-2x text-primary opacity-50"></i>
                         </div>
                     </div>
                 </div>
@@ -40,17 +44,17 @@
         </div>
 
         <div class="col-xl-3 col-md-6 mb-4">
-            <div class="card border-left-success shadow h-100 py-2">
+            <div class="card border-left-success shadow h-100 py-2 bg-card">
                 <div class="card-body">
                     <div class="row no-gutters align-items-center">
                         <div class="col mr-2">
                             <div class="text-xs font-weight-bold text-success text-uppercase mb-1">
-                                Конверсий
+                                <i class="fas fa-user-check me-1"></i>Конверсий
                             </div>
-                            <div class="h5 mb-0 font-weight-bold text-gray-800">{{ total_conversions|intcomma }}</div>
+                            <div class="h5 mb-0 font-weight-bold text-success">{{ total_conversions|intcomma }}</div>
                         </div>
                         <div class="col-auto">
-                            <i class="fas fa-user-check fa-2x text-gray-300"></i>
+                            <i class="fas fa-trophy fa-2x text-success opacity-50"></i>
                         </div>
                     </div>
                 </div>
@@ -58,17 +62,17 @@
         </div>
 
         <div class="col-xl-3 col-md-6 mb-4">
-            <div class="card border-left-info shadow h-100 py-2">
+            <div class="card border-left-info shadow h-100 py-2 bg-card">
                 <div class="card-body">
                     <div class="row no-gutters align-items-center">
                         <div class="col mr-2">
                             <div class="text-xs font-weight-bold text-info text-uppercase mb-1">
-                                Конверсия
+                                <i class="fas fa-percentage me-1"></i>Конверсия
                             </div>
-                            <div class="h5 mb-0 font-weight-bold text-gray-800">{{ overall_conversion_rate }}%</div>
+                            <div class="h5 mb-0 font-weight-bold text-info">{{ overall_conversion_rate }}%</div>
                         </div>
                         <div class="col-auto">
-                            <i class="fas fa-percentage fa-2x text-gray-300"></i>
+                            <i class="fas fa-chart-pie fa-2x text-info opacity-50"></i>
                         </div>
                     </div>
                 </div>
@@ -76,17 +80,17 @@
         </div>
 
         <div class="col-xl-3 col-md-6 mb-4">
-            <div class="card border-left-warning shadow h-100 py-2">
+            <div class="card border-left-warning shadow h-100 py-2 bg-card">
                 <div class="card-body">
                     <div class="row no-gutters align-items-center">
                         <div class="col mr-2">
                             <div class="text-xs font-weight-bold text-warning text-uppercase mb-1">
-                                Активных источников
+                                <i class="fas fa-source me-1"></i>Активных источников
                             </div>
-                            <div class="h5 mb-0 font-weight-bold text-gray-800">{{ stats|length }}</div>
+                            <div class="h5 mb-0 font-weight-bold text-warning">{{ stats|length }}</div>
                         </div>
                         <div class="col-auto">
-                            <i class="fas fa-chart-line fa-2x text-gray-300"></i>
+                            <i class="fas fa-rocket fa-2x text-warning opacity-50"></i>
                         </div>
                     </div>
                 </div>
@@ -97,30 +101,30 @@
     <!-- Воронка конверсии -->
     <div class="row mb-4">
         <div class="col-12">
-            <div class="card shadow">
-                <div class="card-header py-3">
-                    <h6 class="m-0 font-weight-bold text-primary">🔄 Воронка конверсии</h6>
+            <div class="card shadow bg-card">
+                <div class="card-header py-3 glados-header">
+                    <h6 class="m-0 font-weight-bold"><i class="fas fa-funnel-dollar me-2"></i>Воронка конверсии</h6>
                 </div>
                 <div class="card-body">
                     <div class="row text-center">
                         <div class="col-md-4 mb-3">
-                            <div class="border rounded p-3 bg-light">
+                            <div class="border rounded p-3 bg-card-light">
                                 <h3 class="text-primary">{{ anonymous_visits|intcomma }}</h3>
-                                <p class="text-muted mb-0">Анонимные визиты</p>
+                                <p class="text-muted mb-0"><i class="fas fa-user-secret me-1"></i>Анонимные визиты</p>
                                 <small class="text-muted">(до регистрации)</small>
                             </div>
                         </div>
                         <div class="col-md-4 mb-3">
                             <div class="border rounded p-3 bg-info text-white">
                                 <h3>{{ total_conversions|intcomma }}</h3>
-                                <p class="mb-0">Конверсии</p>
+                                <p class="mb-0"><i class="fas fa-user-check me-1"></i>Конверсии</p>
                                 <small>(регистрации/входы)</small>
                             </div>
                         </div>
                         <div class="col-md-4 mb-3">
                             <div class="border rounded p-3 {% if conversion_funnel_rate > 5 %}bg-success{% else %}bg-warning{% endif %} text-white">
                                 <h3>{{ conversion_funnel_rate }}%</h3>
-                                <p class="mb-0">Конверсия из трафика</p>
+                                <p class="mb-0"><i class="fas fa-chart-line me-1"></i>Конверсия из трафика</p>
                                 <small>Общая эффективность</small>
                             </div>
                         </div>
@@ -130,12 +134,12 @@
                     <div class="mt-3">
                         <div class="progress" style="height: 30px;">
                             <div class="progress-bar bg-primary" style="width: 100%">
-                                100% Анонимные визиты ({{ anonymous_visits|intcomma }})
+                                <i class="fas fa-user-secret me-1"></i>100% Анонимные визиты ({{ anonymous_visits|intcomma }})
                             </div>
                         </div>
                         <div class="progress mt-2" style="height: 30px;">
                             <div class="progress-bar bg-success" style="width: {{ conversion_funnel_rate }}%">
-                                {{ conversion_funnel_rate }}% Конверсии ({{ total_conversions|intcomma }})
+                                <i class="fas fa-user-check me-1"></i>{{ conversion_funnel_rate }}% Конверсии ({{ total_conversions|intcomma }})
                             </div>
                         </div>
                     </div>
@@ -147,9 +151,9 @@
     <!-- Графики -->
     <div class="row mb-4">
         <div class="col-xl-8">
-            <div class="card shadow mb-4">
-                <div class="card-header py-3">
-                    <h6 class="m-0 font-weight-bold text-primary">Динамика трафика и конверсий</h6>
+            <div class="card shadow mb-4 bg-card">
+                <div class="card-header py-3 glados-header">
+                    <h6 class="m-0 font-weight-bold"><i class="fas fa-chart-line me-2"></i>Динамика трафика и конверсий</h6>
                 </div>
                 <div class="card-body">
                     <div class="chart-area">
@@ -160,37 +164,37 @@
         </div>
 
         <div class="col-xl-4">
-            <div class="card shadow mb-4">
-                <div class="card-header py-3">
-                    <h6 class="m-0 font-weight-bold text-primary">Топ кампаний</h6>
+            <div class="card shadow mb-4 bg-card">
+                <div class="card-header py-3 glados-header">
+                    <h6 class="m-0 font-weight-bold"><i class="fas fa-trophy me-2"></i>Топ кампаний</h6>
                 </div>
                 <div class="card-body">
                     <div class="table-responsive">
                         <table class="table table-sm table-borderless">
                             <thead>
                                 <tr>
-                                    <th>Кампания</th>
-                                    <th>Визиты</th>
-                                    <th>Конв.</th>
+                                    <th class="text-primary">Кампания</th>
+                                    <th class="text-primary">Визиты</th>
+                                    <th class="text-primary">Конв.</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {% for campaign in campaign_stats %}
                                 <tr>
-                                    <td>
+                                    <td class="text-primary">
                                         <small class="text-muted">{{ campaign.utm_source }} / </small>
                                         {{ campaign.utm_campaign|truncatechars:20 }}
                                     </td>
-                                    <td>{{ campaign.visits }}</td>
+                                    <td class="text-primary">{{ campaign.visits }}</td>
                                     <td>
                                         <span class="badge {% if campaign.conversion_rate > 5 %}bg-success{% else %}bg-warning{% endif %}">
-                                            {{ campaign.conversions }}
+                                            <i class="fas fa-user-check me-1"></i>{{ campaign.conversions }}
                                         </span>
                                     </td>
                                 </tr>
                                 {% empty %}
                                 <tr>
-                                    <td colspan="3" class="text-center text-muted">Нет данных о кампаниях</td>
+                                    <td colspan="3" class="text-center text-muted"><i class="fas fa-info-circle me-1"></i>Нет данных о кампаниях</td>
                                 </tr>
                                 {% endfor %}
                             </tbody>
@@ -202,55 +206,55 @@
     </div>
 
     <!-- Детальная таблица -->
-    <div class="card shadow mb-4">
-        <div class="card-header py-3">
-            <h6 class="m-0 font-weight-bold text-primary">Детальная статистика по источникам</h6>
+    <div class="card shadow mb-4 bg-card">
+        <div class="card-header py-3 glados-header">
+            <h6 class="m-0 font-weight-bold"><i class="fas fa-table me-2"></i>Детальная статистика по источникам</h6>
         </div>
         <div class="card-body">
             <div class="table-responsive">
                 <table class="table table-bordered table-hover" id="dataTable" width="100%" cellspacing="0">
-                    <thead class="thead-light">
+                    <thead>
                         <tr>
-                            <th>Источник</th>
-                            <th>Тип трафика</th>
-                            <th>Визиты</th>
-                            <th>Конверсии</th>
-                            <th>Конверсия %</th>
-                            <th>Уник. пользователи</th>
-                            <th>Эффективность</th>
+                            <th class="text-primary"><i class="fas fa-source me-1"></i>Источник</th>
+                            <th class="text-primary"><i class="fas fa-tag me-1"></i>Тип трафика</th>
+                            <th class="text-primary"><i class="fas fa-eye me-1"></i>Визиты</th>
+                            <th class="text-primary"><i class="fas fa-user-check me-1"></i>Конверсии</th>
+                            <th class="text-primary"><i class="fas fa-percentage me-1"></i>Конверсия %</th>
+                            <th class="text-primary"><i class="fas fa-users me-1"></i>Уник. пользователи</th>
+                            <th class="text-primary"><i class="fas fa-chart-line me-1"></i>Эффективность</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for stat in stats %}
                         <tr>
-                            <td>
+                            <td class="text-primary">
                                 <strong>{{ stat.utm_source|default:"direct" }}</strong>
                                 {% if stat.utm_campaign %}
                                 <br><small class="text-muted">{{ stat.utm_campaign }}</small>
                                 {% endif %}
                             </td>
-                            <td>{{ stat.utm_medium|default:"direct" }}</td>
-                            <td>{{ stat.total_visits|intcomma }}</td>
-                            <td>{{ stat.conversions|intcomma }}</td>
+                            <td class="text-primary">{{ stat.utm_medium|default:"direct" }}</td>
+                            <td class="text-primary">{{ stat.total_visits|intcomma }}</td>
+                            <td class="text-primary">{{ stat.conversions|intcomma }}</td>
                             <td>
                                 <span class="badge {% if stat.conversion_rate > 10 %}bg-success{% elif stat.conversion_rate > 3 %}bg-warning{% else %}bg-danger{% endif %}">
-                                    {{ stat.conversion_rate }}%
+                                    <i class="fas fa-percentage me-1"></i>{{ stat.conversion_rate }}%
                                 </span>
                             </td>
-                            <td>{{ stat.unique_users|intcomma }}</td>
+                            <td class="text-primary">{{ stat.unique_users|intcomma }}</td>
                             <td>
                                 {% if stat.conversion_rate > 10 %}
-                                <span class="text-success">✅ Высокая</span>
+                                <span class="text-success"><i class="fas fa-check-circle me-1"></i>Высокая</span>
                                 {% elif stat.conversion_rate > 3 %}
-                                <span class="text-warning">⚠️ Средняя</span>
+                                <span class="text-warning"><i class="fas fa-exclamation-triangle me-1"></i>Средняя</span>
                                 {% else %}
-                                <span class="text-danger">❌ Низкая</span>
+                                <span class="text-danger"><i class="fas fa-times-circle me-1"></i>Низкая</span>
                                 {% endif %}
                             </td>
                         </tr>
                         {% empty %}
                         <tr>
-                            <td colspan="7" class="text-center">Нет данных за выбранный период</td>
+                            <td colspan="7" class="text-center text-muted"><i class="fas fa-info-circle me-1"></i>Нет данных за выбранный период</td>
                         </tr>
                         {% endfor %}
                     </tbody>
