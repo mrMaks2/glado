@@ -1337,12 +1337,7 @@
                     // Определяем количество фиксированных столбцов в зависимости от наличия сравнения
                     var fixedColumnsLeft = {% if stats_data_2 %}6{% else %}3{% endif %};
 
-                    // Убедимся, что таблица имеет правильную структуру для FixedColumns
-                    tableElement.css({
-                        'width': '100%',
-                        'min-width': '{% if stats_data_2 %}1800px{% else %}1200px{% endif %}'
-                    });
-
+                    // Сначала инициализируем DataTable БЕЗ fixedColumns
                     var table = tableElement.DataTable({
                         dom: '<"d-flex justify-content-between align-items-center mb-3"<"d-flex"B><"d-flex"f>>t',
                         buttons: [
@@ -1350,7 +1345,7 @@
                                 extend: 'colvis',
                                 text: 'Видимость столбцов',
                                 className: 'btn-sm btn-outline-secondary me-2 dt-button-custom',
-                                columns: ':gt(' + (fixedColumnsLeft - 1) + ')' // Исключаем фиксированные столбцы
+                                columns: ':gt(' + (fixedColumnsLeft - 1) + ')'
                             },
                             {
                                 extend: 'collection',
@@ -1381,7 +1376,7 @@
                             }
                         ],
                         colReorder: {
-                            fixedColumnsLeft: fixedColumnsLeft, // Важно: указываем фиксированные столбцы для colReorder
+                            fixedColumnsLeft: fixedColumnsLeft,
                             reorderCallback: function() {
                                 setTimeout(function() {
                                     $('.DTCR_clonedTable').each(function() {
@@ -1418,31 +1413,16 @@
                         scrollX: true,
                         scrollY: '70vh',
                         scrollCollapse: true,
-                        fixedColumns: {
-                            left: fixedColumnsLeft // Динамическое количество фиксированных столбцов
-                        },
                         order: [],
                         stripeClasses: [],
                         autoWidth: false,
                         fnInitComplete: function(settings, json) {
-                            console.log('DataTable initialized with FixedColumns:', fixedColumnsLeft);
+                            console.log('DataTable initialized, now initializing FixedColumns');
                             this.api().columns.adjust();
                             forceHorizontalScroll(tableId);
-                            
-                            // Принудительно обновляем FixedColumns после инициализации
-                            setTimeout(function() {
-                                $.fn.dataTable.tables({ visible: true, api: true }).columns.adjust();
-                            }, 100);
                         },
                         drawCallback: function(settings) {
-                            // Убеждаемся, что дочерние строки скрыты
                             $('.' + tableId + '-child-row').addClass('hidden');
-                            
-                            // Принудительное обновление FixedColumns
-                            var api = this.api();
-                            setTimeout(function() {
-                                api.columns.adjust();
-                            }, 50);
                         },
                         initComplete: function() {
                             var api = this.api();
@@ -1453,11 +1433,29 @@
                         }
                     });
 
-                    // Обработчики событий для обновления FixedColumns
+                    // ТЕПЕРЬ ИНИЦИАЛИЗИРУЕМ FixedColumns ОТДЕЛЬНО
+                    setTimeout(function() {
+                        console.log('Initializing FixedColumns with left:', fixedColumnsLeft);
+                        var fixedColumns = new $.fn.dataTable.FixedColumns(table, {
+                            leftColumns: fixedColumnsLeft
+                        });
+                        
+                        // Сохраняем экземпляр FixedColumns для последующего использования
+                        table.fixedColumns = fixedColumns;
+                        
+                        // Принудительно обновляем отображение
+                        table.columns.adjust();
+                        $.fn.dataTable.tables({ visible: true, api: true }).columns.adjust();
+                    }, 300);
+
+                    // Обработчики событий
                     table.on('column-visibility', function() {
                         setTimeout(function() {
                             table.columns.adjust();
-                            $.fn.dataTable.tables({ visible: true, api: true }).columns.adjust();
+                            if (table.fixedColumns) {
+                                // Обновляем FixedColumns при изменении видимости колонок
+                                $.fn.dataTable.tables({ visible: true, api: true }).columns.adjust();
+                            }
                         }, 100);
                     });
 
@@ -1465,15 +1463,18 @@
                         localStorage.setItem(tableId + 'ColumnOrder', JSON.stringify(table.colReorder.order()));
                         setTimeout(function() {
                             table.columns.adjust();
+                            if (table.fixedColumns) {
+                                $.fn.dataTable.tables({ visible: true, api: true }).columns.adjust();
+                            }
                         }, 100);
                     });
 
-                    // Настройка раскрытия строк после инициализации DataTable
+                    // Настройка раскрытия строк
                     setTimeout(function() {
                         setupRowExpansion(tableId);
                     }, 100);
 
-                    // Восстановление состояния при загрузке
+                    // Восстановление состояния
                     var savedOrder = localStorage.getItem(tableId + 'ColumnOrder');
                     if (savedOrder) {
                         table.colReorder.order(JSON.parse(savedOrder));
