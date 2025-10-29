@@ -127,67 +127,81 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
     border-top-right-radius: 15px;
 }
 
-/* ЗЕБРОВИДНЫЕ ТАБЛИЦЫ */
+/* ЗЕБРОВИДНОСТЬ ПО ГРУППАМ (РОДИТЕЛЬ + ДОЧЕРНИЕ СТРОКИ) */
 .table tbody tr {
     transition: all 0.3s ease;
 }
 
-/* Зебровидность для обычных строк */
-.table tbody tr:nth-of-type(odd) {
+/* Групповая зебровидность - родитель и его дети одного цвета */
+.table tbody tr.parent-row:nth-of-type(odd),
+.table tbody tr.parent-row:nth-of-type(odd) ~ tr.child-row {
     background-color: var(--bg-card) !important;
 }
 
-.table tbody tr:nth-of-type(even) {
-    background-color: var(--bg-card-light) !important;
-}
-
-/* Темная тема - уточненные цвета */
-body:not(.light-theme) .table tbody tr:nth-of-type(odd) {
-    background-color: #2D2D2D !important;
-}
-
-body:not(.light-theme) .table tbody tr:nth-of-type(even) {
-    background-color: #363636 !important;
-}
-
-/* Светлая тема - уточненные цвета */
-body.light-theme .table tbody tr:nth-of-type(odd) {
-    background-color: #ffffff !important;
-}
-
-body.light-theme .table tbody tr:nth-of-type(even) {
-    background-color: #f8f9fa !important;
-}
-
-/* Принудительные стили для зебровидности */
-.table tbody tr.odd {
-    background-color: var(--bg-card) !important;
-}
-
-.table tbody tr.even {
+.table tbody tr.parent-row:nth-of-type(even),
+.table tbody tr.parent-row:nth-of-type(even) ~ tr.child-row {
     background-color: var(--bg-card-light) !important;
 }
 
 /* Темная тема */
-body:not(.light-theme) .table tbody tr.odd {
+body:not(.light-theme) .table tbody tr.parent-row:nth-of-type(odd),
+body:not(.light-theme) .table tbody tr.parent-row:nth-of-type(odd) ~ tr.child-row {
     background-color: #2D2D2D !important;
 }
 
-body:not(.light-theme) .table tbody tr.even {
+body:not(.light-theme) .table tbody tr.parent-row:nth-of-type(even),
+body:not(.light-theme) .table tbody tr.parent-row:nth-of-type(even) ~ tr.child-row {
     background-color: #363636 !important;
 }
 
 /* Светлая тема */
-body.light-theme .table tbody tr.odd {
+body.light-theme .table tbody tr.parent-row:nth-of-type(odd),
+body.light-theme .table tbody tr.parent-row:nth-of-type(odd) ~ tr.child-row {
     background-color: #ffffff !important;
 }
 
-body.light-theme .table tbody tr.even {
+body.light-theme .table tbody tr.parent-row:nth-of-type(even),
+body.light-theme .table tbody tr.parent-row:nth-of-type(even) ~ tr.child-row {
     background-color: #f8f9fa !important;
 }
 
-/* Стили при наведении - должны переопределять зебровидность */
-.table tbody tr:hover {
+/* Принудительные классы для JavaScript */
+.table tbody tr.parent-row.group-odd,
+.table tbody tr.child-row.group-odd {
+    background-color: var(--bg-card) !important;
+}
+
+.table tbody tr.parent-row.group-even,
+.table tbody tr.child-row.group-even {
+    background-color: var(--bg-card-light) !important;
+}
+
+/* Темная тема для принудительных классов */
+body:not(.light-theme) .table tbody tr.parent-row.group-odd,
+body:not(.light-theme) .table tbody tr.child-row.group-odd {
+    background-color: #2D2D2D !important;
+}
+
+body:not(.light-theme) .table tbody tr.parent-row.group-even,
+body:not(.light-theme) .table tbody tr.child-row.group-even {
+    background-color: #363636 !important;
+}
+
+/* Светлая тема для принудительных классов */
+body.light-theme .table tbody tr.parent-row.group-odd,
+body.light-theme .table tbody tr.child-row.group-odd {
+    background-color: #ffffff !important;
+}
+
+body.light-theme .table tbody tr.parent-row.group-even,
+body.light-theme .table tbody tr.child-row.group-even {
+    background-color: #f8f9fa !important;
+}
+
+/* Стили при наведении */
+.table tbody tr.parent-row:hover,
+.table tbody tr.parent-row:hover ~ tr.child-row,
+.table tbody tr.child-row:hover {
     background-color: rgba(0, 180, 255, 0.15) !important;
     transform: translateY(-1px);
 }
