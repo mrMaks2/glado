@@ -1334,6 +1334,9 @@
                     // Восстанавливаем строки в правильном порядке
                     tbody.append(rows);
 
+                    // Определяем количество фиксированных столбцов в зависимости от наличия сравнения
+                    var fixedColumnsLeft = {% if stats_data_2 %}6{% else %}3{% endif %};
+
                     var table = tableElement.DataTable({
                         dom: '<"d-flex justify-content-between align-items-center mb-3"<"d-flex"B><"d-flex"f>>t',
                         buttons: [
@@ -1341,7 +1344,7 @@
                                 extend: 'colvis',
                                 text: 'Видимость столбцов',
                                 className: 'btn-sm btn-outline-secondary me-2 dt-button-custom',
-                                columns: ':gt(1)'
+                                columns: ':gt(' + (fixedColumnsLeft - 1) + ')' // Исключаем фиксированные столбцы
                             },
                             {
                                 extend: 'collection',
@@ -1416,7 +1419,7 @@
                         scrollY: '70vh',
                         scrollCollapse: true,
                         fixedColumns: {
-                            left: 2
+                            left: fixedColumnsLeft // Динамическое количество фиксированных столбцов
                         },
                         order: [],
                         stripeClasses: [],
