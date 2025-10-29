@@ -28,6 +28,7 @@ def traffic_dashboard(request):
     # Основная статистика
     stats = get_traffic_stats(days=days)
     top_sources = get_top_converting_sources(limit=15)
+    anonymous_stats = get_anonymous_traffic_stats(days=days)
     
     # Общая статистика
     total_visits = sum(stat['total_visits'] for stat in stats)
@@ -36,6 +37,10 @@ def traffic_dashboard(request):
     
     # Статистика по дням (для графиков)
     daily_stats = get_daily_traffic_stats(days)
+
+    # Расчет воронки конверсии
+    anonymous_visits = sum(stat['total_visits'] for stat in anonymous_stats)
+    conversion_funnel_rate = round((total_conversions / anonymous_visits * 100), 2) if anonymous_visits > 0 else 0
     
     # Топ кампаний
     campaign_stats = get_campaign_stats(days)
@@ -43,11 +48,14 @@ def traffic_dashboard(request):
     context = {
         'stats': stats,
         'top_sources': top_sources,
+        'anonymous_stats': anonymous_stats,
         'daily_stats': json.dumps(daily_stats),
         'campaign_stats': campaign_stats[:10],
         'total_visits': total_visits,
         'total_conversions': total_conversions,
+        'anonymous_visits': anonymous_visits,
         'overall_conversion_rate': overall_conversion_rate,
+        'conversion_funnel_rate': conversion_funnel_rate,
         'selected_period': days,
     }
     
@@ -268,3 +276,17 @@ def realtime_traffic_api(request):
     }
     
     return JsonResponse(data)
+
+def get_anonymous_traffic_stats(days=30):
+    """Статистика по анонимному трафику"""
+    start_date = timezone.now() - timedelta(days=days)
+    
+    return TrafficSource.objects.filter(
+        first_visit__gte=start_date,
+        user__isnull=True  # Только анонимный трафик
+    ).values(
+        'utm_source', 'utm_medium'
+    ).annotate(
+        total_visits=Count('id'),
+        conversions=Count('id', filter=Q(converted=True)),
+    ).order_by('-total_visits')

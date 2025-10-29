@@ -51,16 +51,18 @@ def registration_view(request):
         if form.is_valid():
             new_user = form.save()
             
-            # ОТМЕТКА КОНВЕРСИИ - пользователь зарегистрировался
+            # ОТМЕТКА КОНВЕРСИИ - улучшенная версия
             try:
                 traffic_sources = TrafficSource.objects.filter(
                     session_key=request.session.session_key
                 )
                 for traffic_source in traffic_sources:
-                    traffic_source.mark_converted()
-                    logger.info(f"User {new_user.username} converted from {traffic_source.utm_source}")
+                    if not traffic_source.converted:
+                        traffic_source.user = new_user  # Привязываем пользователя
+                        traffic_source.mark_converted()
+                        logger.info(f"User {new_user.username} converted from {traffic_source.utm_source}")
             except Exception as e:
-                logger.info(f"Error marking conversion: {e}")
+                logger.error(f"Error marking conversion: {e}")
             
             # Аутентификация и логин
             user = authenticate(

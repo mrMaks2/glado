@@ -73,15 +73,20 @@ class TrafficTrackingMiddleware:
     def _save_traffic_source(self, request):
         """Сохранение данных о трафике в БД"""
         try:
-            # Проверяем, не сохраняли ли уже для этого пользователя и сессии
+            # Для анонимных пользователей используем visitor_id
+            user_field = request.user if request.user.is_authenticated else None
+            session_key = request.session.session_key
+            visitor_id = request.session.get('visitor_id')
+            
+            # Проверяем, не сохраняли ли уже для этой сессии
             if not TrafficSource.objects.filter(
-                user=request.user, 
-                session_key=request.session.session_key
+                session_key=session_key
             ).exists():
                 
                 TrafficSource.objects.create(
-                    user=request.user,
-                    session_key=request.session.session_key,
+                    user=user_field,  # Может быть None для анонимных
+                    session_key=session_key,
+                    visitor_id=visitor_id,  # Добавить это поле в модель
                     utm_source=request.session.get('utm_source'),
                     utm_medium=request.session.get('utm_medium'),
                     utm_campaign=request.session.get('utm_campaign'),
@@ -92,7 +97,6 @@ class TrafficTrackingMiddleware:
                     ip_address=request.session.get('ip_address'),
                     user_agent=request.session.get('user_agent'),
                 )
-                print(f"Traffic source saved for user: {request.user.username}")
                 
         except Exception as e:
             print(f"Error saving traffic source: {e}")
