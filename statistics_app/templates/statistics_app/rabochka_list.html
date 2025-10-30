@@ -469,36 +469,4 @@
         </div>
     </div>
 {% endif %}
-<script>
-    // Функция для принудительного применения зебровидности
-    function applyZebraStriping() {
-        setTimeout(function() {
-            $('table.table tbody tr').each(function(index) {
-                $(this).removeClass('odd even');
-                if (index % 2 === 0) {
-                    $(this).addClass('odd');
-                } else {
-                    $(this).addClass('even');
-                }
-            });
-        }, 100);
-    }
-
-    // Применяем зебровидность при загрузке и после действий с таблицей
-    $(document).ready(function() {
-        applyZebraStriping();
-        
-        // Применяем после инициализации DataTables
-        if (typeof $.fn.DataTable !== 'undefined') {
-            $('.table').on('draw.dt', function() {
-                applyZebraStriping();
-            });
-        }
-        
-        // Применяем после раскрытия/скрытия строк
-        $('table.table').on('click', '.details-control', function() {
-            setTimeout(applyZebraStriping, 50);
-        });
-    });
-</script>
 {% endblock %}
