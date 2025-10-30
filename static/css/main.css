@@ -127,44 +127,55 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
     border-top-right-radius: 15px;
 }
 
-/* УБРАТЬ ВСЕ СТАРЫЕ СТИЛИ ЗЕБРОВИДНОСТИ */
-.table tbody tr.parent-row:nth-of-type(4n+1),
-.table tbody tr.parent-row:nth-of-type(4n+1) + tr.child-row,
-.table tbody tr.parent-row:nth-of-type(4n+1) + tr.child-row + tr.child-row,
-.table tbody tr.parent-row:nth-of-type(4n+3),
-.table tbody tr.parent-row:nth-of-type(4n+3) + tr.child-row,
-.table tbody tr.parent-row:nth-of-type(4n+3) + tr.child-row + tr.child-row {
-    background-color: inherit !important;
-}
-
-/* ПРОСТАЯ И НАДЕЖНАЯ ГРУППОВАЯ ЗЕБРОВИДНОСТЬ */
-/* Темная тема */
-body:not(.light-theme) .table tbody tr.group-0,
-body:not(.light-theme) .table tbody tr.group-0-child {
+/* ПРАВИЛЬНАЯ ЗЕБРОВИДНОСТЬ ДЛЯ DATATABLES С ГРУППАМИ */
+/* Стили для строк, которые создает DataTables */
+#statsTable tbody tr.even.group-0,
+#statsTable tbody tr.odd.group-0,
+#statsTable tbody tr.group-0 {
     background-color: #2D2D2D !important;
 }
 
-body:not(.light-theme) .table tbody tr.group-1,
-body:not(.light-theme) .table tbody tr.group-1-child {
+#statsTable tbody tr.even.group-1,
+#statsTable tbody tr.odd.group-1, 
+#statsTable tbody tr.group-1 {
+    background-color: #363636 !important;
+}
+
+/* Стили для дочерних строк - наследуют цвет родителя */
+#statsTable tbody tr.group-0-child {
+    background-color: #2D2D2D !important;
+}
+
+#statsTable tbody tr.group-1-child {
     background-color: #363636 !important;
 }
 
 /* Светлая тема */
-body.light-theme .table tbody tr.group-0,
-body.light-theme .table tbody tr.group-0-child {
+body.light-theme #statsTable tbody tr.even.group-0,
+body.light-theme #statsTable tbody tr.odd.group-0,
+body.light-theme #statsTable tbody tr.group-0 {
     background-color: #ffffff !important;
 }
 
-body.light-theme .table tbody tr.group-1,
-body.light-theme .table tbody tr.group-1-child {
+body.light-theme #statsTable tbody tr.even.group-1,
+body.light-theme #statsTable tbody tr.odd.group-1,
+body.light-theme #statsTable tbody tr.group-1 {
     background-color: #f8f9fa !important;
 }
 
-/* Стили при наведении */
-.table tbody tr.group-0:hover,
-.table tbody tr.group-0-child:hover,
-.table tbody tr.group-1:hover,
-.table tbody tr.group-1-child:hover {
+body.light-theme #statsTable tbody tr.group-0-child {
+    background-color: #ffffff !important;
+}
+
+body.light-theme #statsTable tbody tr.group-1-child {
+    background-color: #f8f9fa !important;
+}
+
+/* При наведении - для всех строк группы */
+#statsTable tbody tr.group-0:hover,
+#statsTable tbody tr.group-0-child:hover,
+#statsTable tbody tr.group-1:hover,
+#statsTable tbody tr.group-1-child:hover {
     background-color: rgba(0, 180, 255, 0.15) !important;
 }
 
