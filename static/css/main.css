@@ -127,62 +127,18 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
     border-top-right-radius: 15px;
 }
 
-/* ЗЕБРОВИДНОСТЬ ПО ГРУППАМ (РОДИТЕЛЬ + ДОЧЕРНИЕ СТРОКИ) */
-.table tbody tr {
-    transition: all 0.3s ease;
-}
-
-/* Групповая зебровидность - каждая группа (родитель + дети) одного цвета */
+/* УБРАТЬ СТАРЫЕ СТИЛИ ЗЕБРОВИДНОСТИ ПО ГРУППАМ */
 .table tbody tr.parent-row:nth-of-type(4n+1),
 .table tbody tr.parent-row:nth-of-type(4n+1) + tr.child-row,
-.table tbody tr.parent-row:nth-of-type(4n+1) + tr.child-row + tr.child-row {
-    background-color: var(--bg-card) !important;
-}
-
+.table tbody tr.parent-row:nth-of-type(4n+1) + tr.child-row + tr.child-row,
 .table tbody tr.parent-row:nth-of-type(4n+3),
 .table tbody tr.parent-row:nth-of-type(4n+3) + tr.child-row,
 .table tbody tr.parent-row:nth-of-type(4n+3) + tr.child-row + tr.child-row {
-    background-color: var(--bg-card-light) !important;
+    background-color: inherit !important;
 }
 
-/* Темная тема */
-body:not(.light-theme) .table tbody tr.parent-row:nth-of-type(4n+1),
-body:not(.light-theme) .table tbody tr.parent-row:nth-of-type(4n+1) + tr.child-row,
-body:not(.light-theme) .table tbody tr.parent-row:nth-of-type(4n+1) + tr.child-row + tr.child-row {
-    background-color: #2D2D2D !important;
-}
-
-body:not(.light-theme) .table tbody tr.parent-row:nth-of-type(4n+3),
-body:not(.light-theme) .table tbody tr.parent-row:nth-of-type(4n+3) + tr.child-row,
-body:not(.light-theme) .table tbody tr.parent-row:nth-of-type(4n+3) + tr.child-row + tr.child-row {
-    background-color: #363636 !important;
-}
-
-/* Светлая тема */
-body.light-theme .table tbody tr.parent-row:nth-of-type(4n+1),
-body.light-theme .table tbody tr.parent-row:nth-of-type(4n+1) + tr.child-row,
-body.light-theme .table tbody tr.parent-row:nth-of-type(4n+1) + tr.child-row + tr.child-row {
-    background-color: #ffffff !important;
-}
-
-body.light-theme .table tbody tr.parent-row:nth-of-type(4n+3),
-body.light-theme .table tbody tr.parent-row:nth-of-type(4n+3) + tr.child-row,
-body.light-theme .table tbody tr.parent-row:nth-of-type(4n+3) + tr.child-row + tr.child-row {
-    background-color: #f8f9fa !important;
-}
-
-/* Принудительные классы через JavaScript */
-.table tbody tr.group-odd,
-.table tbody tr.group-odd-child {
-    background-color: var(--bg-card) !important;
-}
-
-.table tbody tr.group-even,
-.table tbody tr.group-even-child {
-    background-color: var(--bg-card-light) !important;
-}
-
-/* Темная тема для принудительных классов */
+/* НОВАЯ ГРУППОВАЯ ЗЕБРОВИДНОСТЬ */
+/* Темная тема - базовые цвета */
 body:not(.light-theme) .table tbody tr.group-odd,
 body:not(.light-theme) .table tbody tr.group-odd-child {
     background-color: #2D2D2D !important;
@@ -193,7 +149,7 @@ body:not(.light-theme) .table tbody tr.group-even-child {
     background-color: #363636 !important;
 }
 
-/* Светлая тема для принудительных классов */
+/* Светлая тема - базовые цвета */
 body.light-theme .table tbody tr.group-odd,
 body.light-theme .table tbody tr.group-odd-child {
     background-color: #ffffff !important;
@@ -202,6 +158,24 @@ body.light-theme .table tbody tr.group-odd-child {
 body.light-theme .table tbody tr.group-even,
 body.light-theme .table tbody tr.group-even-child {
     background-color: #f8f9fa !important;
+}
+
+/* Стили при наведении - для всей группы */
+.table tbody tr.group-odd:hover,
+.table tbody tr.group-odd-child:hover,
+.table tbody tr.group-even:hover,
+.table tbody tr.group-even-child:hover {
+    background-color: rgba(0, 180, 255, 0.15) !important;
+}
+
+/* Специальные стили для раскрытых строк */
+.parent-row.shown {
+    background-color: rgba(0, 180, 255, 0.1) !important;
+}
+
+.parent-row.shown.group-odd,
+.parent-row.shown.group-even {
+    background-color: rgba(0, 180, 255, 0.1) !important;
 }
 
 /* Стили при наведении */
