@@ -1350,289 +1350,399 @@
             </div>
 
             <script>
-
-            $(document).ready(function() {
-                // Функция для обработки раскрытия/скрытия строк
-                function setupRowExpansion(tableId) {
-                    $('#' + tableId + ' tbody').on('click', 'td.details-control', function () {
-                        var tr = $(this).closest('tr');
-                        var rowId = tr.data('id');
-                        var childRows = $('tr[data-parent="' + rowId + '"]');
+                $(document).ready(function() {
+                    // Функция для правильной групповой зебровидности
+                    function applyGroupZebraStriping() {
+                        // Находим все родительские строки
+                        var parentRows = $('table.table tbody tr.parent-row');
                         
-                        if (tr.hasClass('shown')) {
-                            // Скрываем дочерние строки
-                            childRows.addClass('hidden');
-                            tr.removeClass('shown');
-                            $(this).html('<i class="fa fa-plus-circle text-primary" style="cursor: pointer;"></i>');
-                        } else {
-                            // Показываем дочерние строки
-                            childRows.removeClass('hidden');
-                            tr.addClass('shown');
-                            $(this).html('<i class="fa fa-minus-circle text-danger" style="cursor: pointer;"></i>');
-                        }
-                    });
-                }
-
-                // Функция для принудительного включения прокрутки
-                function forceHorizontalScroll(tableId) {
-                    setTimeout(function() {
-                        var scrollBody = $('#' + tableId + '_wrapper .dataTables_scrollBody');
-                        var scrollHead = $('#' + tableId + '_wrapper .dataTables_scrollHead');
+                        // Сбрасываем все классы
+                        $('table.table tbody tr').removeClass('group-odd group-even group-odd-child group-even-child');
                         
-                        if (scrollBody.length) {
-                            // Принудительно устанавливаем стили для прокрутки
-                            scrollBody.css({
-                                'overflow-x': 'auto !important',
-                                'overflow-y': 'auto !important',
-                                'width': '100% !important'
-                            });
+                        parentRows.each(function(index) {
+                            var $parent = $(this);
+                            var parentId = $parent.data('id');
                             
-                            // Принудительно обновляем ширину таблицы
-                            var table = $('#' + tableId);
-                            if (table.length) {
-                                table.css({
-                                    'min-width': '1200px !important',
+                            // Находим ВСЕ дочерние строки этого родителя
+                            var $childRows = $('tr.child-row[data-parent="' + parentId + '"]');
+                            
+                            if (index % 2 === 0) {
+                                // Четная группа (индекс 0, 2, 4...)
+                                $parent.addClass('group-odd');
+                                $childRows.addClass('group-odd-child');
+                            } else {
+                                // Нечетная группа (индекс 1, 3, 5...)
+                                $parent.addClass('group-even');
+                                $childRows.addClass('group-even-child');
+                            }
+                        });
+                    }
+
+                    // Улучшенная функция для принудительного применения зебровидности
+                    function applyZebraStriping() {
+                        setTimeout(function() {
+                            // Сначала применяем групповую зебровидность
+                            applyGroupZebraStriping();
+                            
+                            // Затем стандартная зебровидность для строк без групп
+                            $('table.table tbody tr:not(.parent-row):not(.child-row)').each(function(index) {
+                                $(this).removeClass('odd even');
+                                if (index % 2 === 0) {
+                                    $(this).addClass('odd');
+                                } else {
+                                    $(this).addClass('even');
+                                }
+                            });
+                        }, 100);
+                    }
+
+                    // Функция для обработки раскрытия/скрытия строк с обновлением зебровидности
+                    function setupRowExpansion(tableId) {
+                        $('#' + tableId + ' tbody').on('click', 'td.details-control', function () {
+                            var tr = $(this).closest('tr');
+                            var rowId = tr.data('id');
+                            var childRows = $('tr[data-parent="' + rowId + '"]');
+                            
+                            if (tr.hasClass('shown')) {
+                                // Скрываем дочерние строки
+                                childRows.addClass('hidden');
+                                tr.removeClass('shown');
+                                $(this).html('<i class="fa fa-plus-circle text-primary" style="cursor: pointer;"></i>');
+                            } else {
+                                // Показываем дочерние строки
+                                childRows.removeClass('hidden');
+                                tr.addClass('shown');
+                                $(this).html('<i class="fa fa-minus-circle text-danger" style="cursor: pointer;"></i>');
+                            }
+                            
+                            // Обновляем зебровидность после изменения видимости
+                            setTimeout(applyGroupZebraStriping, 50);
+                        });
+                    }
+
+                    // Функция для принудительного включения прокрутки
+                    function forceHorizontalScroll(tableId) {
+                        setTimeout(function() {
+                            var scrollBody = $('#' + tableId + '_wrapper .dataTables_scrollBody');
+                            var scrollHead = $('#' + tableId + '_wrapper .dataTables_scrollHead');
+                            
+                            if (scrollBody.length) {
+                                // Принудительно устанавливаем стили для прокрутки
+                                scrollBody.css({
+                                    'overflow-x': 'auto !important',
+                                    'overflow-y': 'auto !important',
                                     'width': '100% !important'
                                 });
-                            }
-                            
-                            // Принудительно обновляем ширину для внутренних элементов
-                            $('#' + tableId + '_wrapper .dataTables_scrollHeadInner').css('width', '100% !important');
-                            $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table').css('min-width', '1200px !important');
-                            $('#' + tableId + '_wrapper .dataTables_scrollBody table').css('min-width', '1200px !important');
-                        }
-                    }, 100);
-                }
-                // Функция для инициализации таблицы с правильным порядком строк
-                function initDataTable(tableId) {
-                    // Сохраняем исходный порядок строк перед инициализацией DataTable
-                    var tableElement = $('#' + tableId);
-                    var tbody = tableElement.find('tbody');
-                    var rows = tbody.find('tr').detach();
-                    
-                    // Восстанавливаем строки в правильном порядке
-                    tbody.append(rows);
-
-                    var table = tableElement.DataTable({
-                        dom: '<"d-flex justify-content-between align-items-center mb-3"<"d-flex"B><"d-flex"f>>t',
-                        buttons: [
-                            {
-                                extend: 'colvis',
-                                text: 'Видимость столбцов',
-                                className: 'btn-sm btn-outline-secondary me-2 dt-button-custom',
-                                columns: ':gt(1)'
-                            },
-                            {
-                                extend: 'collection',
-                                text: 'Экспорт',
-                                className: 'btn-sm btn-outline-primary dt-button-custom',
-                                buttons: [
-                                    {
-                                        extend: 'copy',
-                                        text: 'Копировать',
-                                        className: 'dt-button'
-                                    },
-                                    {
-                                        extend: 'excel',
-                                        text: 'Excel',
-                                        className: 'dt-button'
-                                    },
-                                    {
-                                        extend: 'csv',
-                                        text: 'CSV',
-                                        className: 'dt-button'
-                                    },
-                                    {
-                                        extend: 'print',
-                                        text: 'Печать',
-                                        className: 'dt-button'
-                                    }
-                                ]
-                            }
-                        ],
-                        colReorder: {
-                            // Ограничиваем ширину отображаемого элемента
-                            fixedColumnsRight: 0,
-                            // Отключаем анимацию для уменьшения визуального размера
-                            reorderCallback: function() {
-                                // Принудительно обновляем отображение
-                                this.api().columns.adjust();
                                 
-                                // Применяем стили к клонированной таблице
-                                setTimeout(function() {
-                                    $('.DTCR_clonedTable').each(function() {
-                                        var $clone = $(this);
-                                        $clone.css({
-                                            'max-width': '150px',
-                                            'min-width': 'auto', 
-                                            'width': 'auto'
-                                        });
-                                        
-                                        $clone.find('table').css({
-                                            'max-width': '150px',
-                                            'min-width': 'auto',
-                                            'width': 'auto'
-                                        });
-                                        
-                                        $clone.find('th').css({
-                                            'font-size': '10px',
-                                            'padding': '2px 6px',
-                                            'max-width': '140px',
-                                            'line-height': '1.1'
-                                        });
+                                // Принудительно обновляем ширину таблицы
+                                var table = $('#' + tableId);
+                                if (table.length) {
+                                    table.css({
+                                        'min-width': '1200px !important',
+                                        'width': '100% !important'
                                     });
-                                }, 10);
+                                }
+                                
+                                // Принудительно обновляем ширину для внутренних элементов
+                                $('#' + tableId + '_wrapper .dataTables_scrollHeadInner').css('width', '100% !important');
+                                $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table').css('min-width', '1200px !important');
+                                $('#' + tableId + '_wrapper .dataTables_scrollBody table').css('min-width', '1200px !important');
                             }
-                        },
-                        responsive: false, // ОТКЛЮЧИТЬ RESPONSIVE для правильной работы прокрутки
-                        paging: false,
-                        searching: false,
-                        info: false,
-                        language: {
-                            url: '//cdn.datatables.net/plug-ins/1.13.1/i18n/ru.json'
-                        },
-                        scrollX: true, // ВКЛЮЧИТЬ горизонтальную прокрутку
-                        scrollY: '70vh',
-                        scrollCollapse: true,
-                        fixedColumns: {
-                            left: 2
-                        },
-                        order: [],
-                        stripeClasses: [],
-                        autoWidth: false, // ОТКЛЮЧИТЬ авто-ширину
-                        // Убедитесь что таблица не пытается быть responsive
-                        responsive: false,
-                        // Принудительно установить ширину
-                        fnInitComplete: function() {
-                            this.api().columns.adjust();
-                            forceHorizontalScroll(tableId);
-                        },
-                        drawCallback: function(settings) {
-                            // Убеждаемся, что дочерние строки скрыты
-                            $('.' + tableId + '-child-row').addClass('hidden');
-                            
-                            // Принудительное выравнивание ширины после перерисовки
-                            var headerTable = $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table');
-                            var bodyTable = $('#' + tableId + '_wrapper .dataTables_scrollBody table');
-                            
-                            if (headerTable.length && bodyTable.length) {
-                                headerTable.width(bodyTable.width());
-                            }
-
-                            // Принудительно обновляем прокрутку
-                            forceHorizontalScroll(tableId);
-                            this.api().columns.adjust();
-                        },
-                        initComplete: function() {
-                            // Синхронизация ширины после инициализации
-                            var headerTable = $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table');
-                            var bodyTable = $('#' + tableId + '_wrapper .dataTables_scrollBody table');
-                            
-                            if (headerTable.length && bodyTable.length) {
-                                headerTable.width(bodyTable.width());
-                            }
-
-                            // Принудительно включаем прокрутку
-                            forceHorizontalScroll(tableId);
-                            this.api().columns.adjust();
-                        }
-                    });
-
-                    // Синхронизация ширины при изменении видимости колонок
-                    table.on('column-visibility', function() {
-                        setTimeout(function() {
-                            var headerTable = $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table');
-                            var bodyTable = $('#' + tableId + '_wrapper .dataTables_scrollBody table');
-                            
-                            if (headerTable.length && bodyTable.length) {
-                                headerTable.width(bodyTable.width());
-                            }
-                            table.columns.adjust();
                         }, 100);
-                    });
-
-                    // Настройка раскрытия строк после инициализации DataTable
-                    setTimeout(function() {
-                        setupRowExpansion(tableId);
-                    }, 100);
-
-                    // Сохранение состояния таблицы
-                    table.on('column-reorder', function(e, settings, details) {
-                        localStorage.setItem(tableId + 'ColumnOrder', JSON.stringify(table.colReorder.order()));
-                    });
-
-                    // Восстановление состояния при загрузке
-                    var savedOrder = localStorage.getItem(tableId + 'ColumnOrder');
-                    if (savedOrder) {
-                        table.colReorder.order(JSON.parse(savedOrder));
                     }
 
-                    return table;
+                    // Функция для инициализации таблицы с правильным порядком строк
+                    function initDataTable(tableId) {
+                        // Сохраняем исходный порядок строк перед инициализацией DataTable
+                        var tableElement = $('#' + tableId);
+                        var tbody = tableElement.find('tbody');
+                        var rows = tbody.find('tr').detach();
+                        
+                        // Восстанавливаем строки в правильном порядке
+                        tbody.append(rows);
+
+                        var table = tableElement.DataTable({
+                            dom: '<"d-flex justify-content-between align-items-center mb-3"<"d-flex"B><"d-flex"f>>t',
+                            buttons: [
+                                {
+                                    extend: 'colvis',
+                                    text: 'Видимость столбцов',
+                                    className: 'btn-sm btn-outline-secondary me-2 dt-button-custom',
+                                    columns: ':gt(1)'
+                                },
+                                {
+                                    extend: 'collection',
+                                    text: 'Экспорт',
+                                    className: 'btn-sm btn-outline-primary dt-button-custom',
+                                    buttons: [
+                                        {
+                                            extend: 'copy',
+                                            text: 'Копировать',
+                                            className: 'dt-button'
+                                        },
+                                        {
+                                            extend: 'excel',
+                                            text: 'Excel',
+                                            className: 'dt-button'
+                                        },
+                                        {
+                                            extend: 'csv',
+                                            text: 'CSV',
+                                            className: 'dt-button'
+                                        },
+                                        {
+                                            extend: 'print',
+                                            text: 'Печать',
+                                            className: 'dt-button'
+                                        }
+                                    ]
+                                }
+                            ],
+                            colReorder: {
+                                // Ограничиваем ширину отображаемого элемента
+                                fixedColumnsRight: 0,
+                                // Отключаем анимацию для уменьшения визуального размера
+                                reorderCallback: function() {
+                                    // Принудительно обновляем отображение
+                                    this.api().columns.adjust();
+                                    
+                                    // Применяем стили к клонированной таблице
+                                    setTimeout(function() {
+                                        $('.DTCR_clonedTable').each(function() {
+                                            var $clone = $(this);
+                                            $clone.css({
+                                                'max-width': '150px',
+                                                'min-width': 'auto', 
+                                                'width': 'auto'
+                                            });
+                                            
+                                            $clone.find('table').css({
+                                                'max-width': '150px',
+                                                'min-width': 'auto',
+                                                'width': 'auto'
+                                            });
+                                            
+                                            $clone.find('th').css({
+                                                'font-size': '10px',
+                                                'padding': '2px 6px',
+                                                'max-width': '140px',
+                                                'line-height': '1.1'
+                                            });
+                                        });
+                                    }, 10);
+                                }
+                            },
+                            responsive: false, // ОТКЛЮЧИТЬ RESPONSIVE для правильной работы прокрутки
+                            paging: false,
+                            searching: false,
+                            info: false,
+                            language: {
+                                url: '//cdn.datatables.net/plug-ins/1.13.1/i18n/ru.json'
+                            },
+                            scrollX: true, // ВКЛЮЧИТЬ горизонтальную прокрутку
+                            scrollY: '70vh',
+                            scrollCollapse: true,
+                            fixedColumns: {
+                                left: 2
+                            },
+                            order: [],
+                            stripeClasses: [],
+                            autoWidth: false, // ОТКЛЮЧИТЬ авто-ширину
+                            // Убедитесь что таблица не пытается быть responsive
+                            responsive: false,
+                            // Принудительно установить ширину
+                            fnInitComplete: function() {
+                                this.api().columns.adjust();
+                                forceHorizontalScroll(tableId);
+                            },
+                            drawCallback: function(settings) {
+                                // Убеждаемся, что дочерние строки скрыты
+                                $('.' + tableId + '-child-row').addClass('hidden');
+                                
+                                // Принудительное выравнивание ширины после перерисовки
+                                var headerTable = $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table');
+                                var bodyTable = $('#' + tableId + '_wrapper .dataTables_scrollBody table');
+                                
+                                if (headerTable.length && bodyTable.length) {
+                                    headerTable.width(bodyTable.width());
+                                }
+
+                                // Принудительно обновляем прокрутку
+                                forceHorizontalScroll(tableId);
+                                this.api().columns.adjust();
+
+                                // Обновляем зебровидность после перерисовки
+                                setTimeout(applyGroupZebraStriping, 100);
+                            },
+                            initComplete: function() {
+                                // Синхронизация ширины после инициализации
+                                var headerTable = $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table');
+                                var bodyTable = $('#' + tableId + '_wrapper .dataTables_scrollBody table');
+                                
+                                if (headerTable.length && bodyTable.length) {
+                                    headerTable.width(bodyTable.width());
+                                }
+
+                                // Принудительно включаем прокрутку
+                                forceHorizontalScroll(tableId);
+                                this.api().columns.adjust();
+
+                                // Применяем зебровидность после инициализации
+                                setTimeout(applyGroupZebraStriping, 200);
+                            }
+                        });
+
+                        // Синхронизация ширины при изменении видимости колонок
+                        table.on('column-visibility', function() {
+                            setTimeout(function() {
+                                var headerTable = $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table');
+                                var bodyTable = $('#' + tableId + '_wrapper .dataTables_scrollBody table');
+                                
+                                if (headerTable.length && bodyTable.length) {
+                                    headerTable.width(bodyTable.width());
+                                }
+                                table.columns.adjust();
+                                
+                                // Обновляем зебровидность
+                                applyGroupZebraStriping();
+                            }, 100);
+                        });
+
+                        // Настройка раскрытия строк после инициализации DataTable
+                        setTimeout(function() {
+                            setupRowExpansion(tableId);
+                            applyGroupZebraStriping();
+                        }, 100);
+
+                        // Сохранение состояния таблицы
+                        table.on('column-reorder', function(e, settings, details) {
+                            localStorage.setItem(tableId + 'ColumnOrder', JSON.stringify(table.colReorder.order()));
+                            
+                            // Обновляем зебровидность после перестановки колонок
+                            setTimeout(applyGroupZebraStriping, 50);
+                        });
+
+                        // Восстановление состояния при загрузке
+                        var savedOrder = localStorage.getItem(tableId + 'ColumnOrder');
+                        if (savedOrder) {
+                            table.colReorder.order(JSON.parse(savedOrder));
+                        }
+
+                        return table;
+                    }
+
+                    // Инициализация основной таблицы
+                    var table = initDataTable('statsTable');
+                    setTimeout(optimizeColumnReorder, 100);
+
+                    // Применяем зебровидность при загрузке
+                    setTimeout(applyGroupZebraStriping, 300);
+                    
+                    // Применяем после инициализации DataTables
+                    if (typeof $.fn.DataTable !== 'undefined') {
+                        $('.table').on('draw.dt', function() {
+                            setTimeout(applyGroupZebraStriping, 200);
+                        });
+                    }
+                    
+                    // Применяем после раскрытия/скрытия строк
+                    $('table.table').on('click', '.details-control', function() {
+                        setTimeout(applyGroupZebraStriping, 100);
+                    });
+
+                    // Также применяем при смене темы
+                    $(document).on('themeChanged', function() {
+                        setTimeout(applyGroupZebraStriping, 500);
+                    });
+                });
+
+                // Функция сброса настроек
+                function resetTableColumns() {
+                    localStorage.removeItem('statsTableColumnOrder');
+                    localStorage.removeItem('statsTable2ColumnOrder');
+                    location.reload();
                 }
 
-                // Инициализация основной таблицы
-                var table = initDataTable('statsTable');
-                setTimeout(optimizeColumnReorder, 100);
-
-            });
-
-            // Функция сброса настроек
-            function resetTableColumns() {
-                localStorage.removeItem('statsTableColumnOrder');
-                localStorage.removeItem('statsTable2ColumnOrder');
-                location.reload();
-            }
-
-            // Функция для применения цветов к ячейкам изменений
-            function applyChangeCellColoring() {
-                document.querySelectorAll('.change-cell').forEach(function(cell) {
-                    const text = cell.textContent.trim();
-                    
-                    // Удаляем предыдущие классы
-                    cell.classList.remove('positive', 'negative');
-                    
-                    if (text === '-' || text === '0%') {
+                // Функция для применения цветов к ячейкам изменений
+                function applyChangeCellColoring() {
+                    document.querySelectorAll('.change-cell').forEach(function(cell) {
+                        const text = cell.textContent.trim();
+                        
+                        // Удаляем предыдущие классы
+                        cell.classList.remove('positive', 'negative');
+                        
+                        if (text === '-' || text === '0%') {
+                            cell.style.backgroundColor = '';
+                            cell.style.color = '';
+                            return;
+                        }
+                        
+                        const isDrrCell = cell.classList.contains('drr-cell');
+                        
+                        if (text.includes('+')) {
+                            if (isDrrCell) {
+                                cell.classList.add('positive');
+                            } else {
+                                cell.classList.add('positive');
+                            }
+                        } else if (text.includes('-')) {
+                            if (isDrrCell) {
+                                cell.classList.add('negative');
+                            } else {
+                                cell.classList.add('negative');
+                            }
+                        }
+                        
+                        // Убираем inline стили, чтобы работали CSS классы
                         cell.style.backgroundColor = '';
                         cell.style.color = '';
-                        return;
-                    }
-                    
-                    const isDrrCell = cell.classList.contains('drr-cell');
-                    
-                    if (text.includes('+')) {
-                        if (isDrrCell) {
-                            cell.classList.add('positive');
-                        } else {
-                            cell.classList.add('positive');
-                        }
-                    } else if (text.includes('-')) {
-                        if (isDrrCell) {
-                            cell.classList.add('negative');
-                        } else {
-                            cell.classList.add('negative');
-                        }
-                    }
-                    
-                    // Убираем inline стили, чтобы работали CSS классы
-                    cell.style.backgroundColor = '';
-                    cell.style.color = '';
-                });
-            }
+                    });
+                }
 
-            applyChangeCellColoring();
+                applyChangeCellColoring();
 
-            function optimizeColumnReorder() {
-                // Переопределяем создание клонированной таблицы
-                if ($.fn.dataTable.ColReorder) {
-                    var originalCreate = $.fn.dataTable.ColReorder.prototype._createClone;
-                    
-                    $.fn.dataTable.ColReorder.prototype._createClone = function ( cell ) {
-                        var clone = originalCreate.call(this, cell);
+                function optimizeColumnReorder() {
+                    // Переопределяем создание клонированной таблицы
+                    if ($.fn.dataTable.ColReorder) {
+                        var originalCreate = $.fn.dataTable.ColReorder.prototype._createClone;
                         
-                        // Применяем стили к клонированной таблице
-                        setTimeout(function() {
-                            $('.DTCR_clonedTable').each(function() {
-                                var $clone = $(this);
+                        $.fn.dataTable.ColReorder.prototype._createClone = function ( cell ) {
+                            var clone = originalCreate.call(this, cell);
+                            
+                            // Применяем стили к клонированной таблице
+                            setTimeout(function() {
+                                $('.DTCR_clonedTable').each(function() {
+                                    var $clone = $(this);
+                                    $clone.css({
+                                        'max-width': '150px',
+                                        'min-width': 'auto',
+                                        'width': 'auto'
+                                    });
+                                    
+                                    $clone.find('table').css({
+                                        'max-width': '150px',
+                                        'min-width': 'auto',
+                                        'width': 'auto'
+                                    });
+                                    
+                                    $clone.find('th').css({
+                                        'font-size': '10px',
+                                        'padding': '2px 6px',
+                                        'max-width': '140px',
+                                        'line-height': '1.1'
+                                    });
+                                });
+                            }, 10);
+                            
+                            return clone;
+                        };
+                    }
+                    
+                    // Также применяем стили при каждом движении мыши
+                    $(document).on('mousemove', function() {
+                        $('.DTCR_clonedTable').each(function() {
+                            var $clone = $(this);
+                            if ($clone.is(':visible')) {
                                 $clone.css({
                                     'max-width': '150px',
                                     'min-width': 'auto',
@@ -1640,7 +1750,7 @@
                                 });
                                 
                                 $clone.find('table').css({
-                                    'max-width': '150px',
+                                    'max-width': '150px', 
                                     'min-width': 'auto',
                                     'width': 'auto'
                                 });
@@ -1651,123 +1761,13 @@
                                     'max-width': '140px',
                                     'line-height': '1.1'
                                 });
-                            });
-                        }, 10);
-                        
-                        return clone;
-                    };
-                }
-                
-                // Также применяем стили при каждом движении мыши
-                $(document).on('mousemove', function() {
-                    $('.DTCR_clonedTable').each(function() {
-                        var $clone = $(this);
-                        if ($clone.is(':visible')) {
-                            $clone.css({
-                                'max-width': '150px',
-                                'min-width': 'auto',
-                                'width': 'auto'
-                            });
-                            
-                            $clone.find('table').css({
-                                'max-width': '150px', 
-                                'min-width': 'auto',
-                                'width': 'auto'
-                            });
-                            
-                            $clone.find('th').css({
-                                'font-size': '10px',
-                                'padding': '2px 6px',
-                                'max-width': '140px',
-                                'line-height': '1.1'
-                            });
-                        }
-                    });
-                });
-            }
-
-            // Вызываем функцию оптимизации
-            optimizeColumnReorder();
-
-            // Функция для принудительного применения зебровидности
-            function applyZebraStriping() {
-                setTimeout(function() {
-                    $('table.table tbody tr').each(function(index) {
-                        $(this).removeClass('odd even');
-                        if (index % 2 === 0) {
-                            $(this).addClass('odd');
-                        } else {
-                            $(this).addClass('even');
-                        }
-                    });
-                }, 100);
-            }
-
-            // Применяем зебровидность при загрузке и после действий с таблицей
-            $(document).ready(function() {
-                applyZebraStriping();
-                
-                // Применяем после инициализации DataTables
-                if (typeof $.fn.DataTable !== 'undefined') {
-                    $('.table').on('draw.dt', function() {
-                        applyZebraStriping();
+                            }
+                        });
                     });
                 }
-                
-                // Применяем после раскрытия/скрытия строк
-                $('table.table').on('click', '.details-control', function() {
-                    setTimeout(applyZebraStriping, 50);
-                });
-            });
 
-            // Функция для правильной групповой зебровидности
-            function applyGroupZebraStriping() {
-                // Находим все родительские строки
-                var parentRows = $('table.table tbody tr.parent-row');
-                
-                // Сбрасываем все классы
-                $('table.table tbody tr').removeClass('group-odd group-even group-odd-child group-even-child');
-                
-                parentRows.each(function(index) {
-                    var $parent = $(this);
-                    var parentId = $parent.data('id');
-                    
-                    // Находим ВСЕ дочерние строки этого родителя
-                    var $childRows = $('tr.child-row[data-parent="' + parentId + '"]');
-                    
-                    if (index % 2 === 0) {
-                        // Четная группа
-                        $parent.addClass('group-odd');
-                        $childRows.addClass('group-odd-child');
-                    } else {
-                        // Нечетная группа
-                        $parent.addClass('group-even');
-                        $childRows.addClass('group-even-child');
-                    }
-                });
-            }
-
-            // Применяем при загрузке
-            $(document).ready(function() {
-                setTimeout(applyGroupZebraStriping, 200);
-                
-                // Применяем после раскрытия/скрытия строк
-                $('table.table').on('click', '.details-control', function() {
-                    setTimeout(applyGroupZebraStriping, 100);
-                });
-                
-                // Для DataTables
-                if (typeof $.fn.DataTable !== 'undefined') {
-                    $('.table').on('draw.dt', function() {
-                        setTimeout(applyGroupZebraStriping, 300);
-                    });
-                }
-            });
-
-            // Также применяем при смене темы
-            $(document).on('themeChanged', function() {
-                setTimeout(applyGroupZebraStriping, 500);
-            });
+                // Вызываем функцию оптимизации
+                optimizeColumnReorder();
             </script>
         {% endif %}
         {% endif %}
