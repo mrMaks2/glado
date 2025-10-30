@@ -87,7 +87,7 @@
                 {% with article_index=forloop.counter0 %}
                 <h5 class="mt-4">Артикул: {{ article_number }} - {{ product_names|index:article_index|default:"Название не найдено" }}</h5>
                 
-                <table id="statsTable{{ article_index }}" class="table" style="min-width: 1200px;">
+                <table id="statsTable{{ article_index }}" class="table table-striped" style="min-width: 1200px;">
                     <thead class="my-custom-header">
                         <tr>
                             <th style="min-width: 350px;">{{ article_number }}</th>
