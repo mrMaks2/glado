@@ -1,6 +1,5 @@
 from django.contrib.auth.models import User as AuthUser
 from django.db import models
-from encrypted_model_fields.fields import EncryptedCharField
 from django.utils import timezone
 
 class UserProfile(models.Model):
