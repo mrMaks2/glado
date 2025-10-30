@@ -127,7 +127,7 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
     border-top-right-radius: 15px;
 }
 
-/* УБРАТЬ СТАРЫЕ СТИЛИ ЗЕБРОВИДНОСТИ ПО ГРУППАМ */
+/* УБРАТЬ ВСЕ СТАРЫЕ СТИЛИ ЗЕБРОВИДНОСТИ */
 .table tbody tr.parent-row:nth-of-type(4n+1),
 .table tbody tr.parent-row:nth-of-type(4n+1) + tr.child-row,
 .table tbody tr.parent-row:nth-of-type(4n+1) + tr.child-row + tr.child-row,
@@ -137,51 +137,35 @@ nav.navbar .navbar-nav > li.nav-item.active > a.nav-link#brand {
     background-color: inherit !important;
 }
 
-/* НОВАЯ ГРУППОВАЯ ЗЕБРОВИДНОСТЬ */
-/* Темная тема - базовые цвета */
-body:not(.light-theme) .table tbody tr.group-odd,
-body:not(.light-theme) .table tbody tr.group-odd-child {
+/* ПРОСТАЯ И НАДЕЖНАЯ ГРУППОВАЯ ЗЕБРОВИДНОСТЬ */
+/* Темная тема */
+body:not(.light-theme) .table tbody tr.group-0,
+body:not(.light-theme) .table tbody tr.group-0-child {
     background-color: #2D2D2D !important;
 }
 
-body:not(.light-theme) .table tbody tr.group-even,
-body:not(.light-theme) .table tbody tr.group-even-child {
+body:not(.light-theme) .table tbody tr.group-1,
+body:not(.light-theme) .table tbody tr.group-1-child {
     background-color: #363636 !important;
 }
 
-/* Светлая тема - базовые цвета */
-body.light-theme .table tbody tr.group-odd,
-body.light-theme .table tbody tr.group-odd-child {
+/* Светлая тема */
+body.light-theme .table tbody tr.group-0,
+body.light-theme .table tbody tr.group-0-child {
     background-color: #ffffff !important;
 }
 
-body.light-theme .table tbody tr.group-even,
-body.light-theme .table tbody tr.group-even-child {
+body.light-theme .table tbody tr.group-1,
+body.light-theme .table tbody tr.group-1-child {
     background-color: #f8f9fa !important;
 }
 
-/* Стили при наведении - для всей группы */
-.table tbody tr.group-odd:hover,
-.table tbody tr.group-odd-child:hover,
-.table tbody tr.group-even:hover,
-.table tbody tr.group-even-child:hover {
-    background-color: rgba(0, 180, 255, 0.15) !important;
-}
-
-/* Специальные стили для раскрытых строк */
-.parent-row.shown {
-    background-color: rgba(0, 180, 255, 0.1) !important;
-}
-
-.parent-row.shown.group-odd,
-.parent-row.shown.group-even {
-    background-color: rgba(0, 180, 255, 0.1) !important;
-}
-
 /* Стили при наведении */
-.table tbody tr:hover {
+.table tbody tr.group-0:hover,
+.table tbody tr.group-0-child:hover,
+.table tbody tr.group-1:hover,
+.table tbody tr.group-1-child:hover {
     background-color: rgba(0, 180, 255, 0.15) !important;
-    transform: translateY(-1px);
 }
 
 .table thead {
