@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {% block title %}GlaDO System. DATA is not a lie!{% endblock %}
 {% block content %}
+{% load subscription_tags %}
 <!-- Hero Section -->
 <section class="hero-section text-center position-relative overflow-hidden">
     <div class="container">
@@ -56,12 +57,15 @@
                             <h2 class="h3 mb-3">Добро пожаловать, <span class="username-highlight">{{ username }}</span></h2>
                             
                             <div class="hero-buttons">
-                                <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary btn-lg mx-2 mb-2 glados-btn">
-                                    <i class="fa fa-rocket mr-2"></i>Активировать подписку
-                                </a>
-                                <a href="{% url 'api_tokens:api_token_register' %}" class="btn btn-outline-info btn-lg mx-2 mb-2">
-                                    <i class="fa fa-key mr-2"></i>Добавить API токен
-                                </a>
+                                {% if user|can_access_premium %}
+                                    <a href="{% url 'api_tokens:api_token_register' %}" class="btn btn-outline-info btn-lg mx-2 mb-2">
+                                        <i class="fa fa-key mr-2"></i>Добавить API токен
+                                    </a>
+                                {% else %}
+                                    <a href="{% url 'payments:subscription_plans' %}" class="btn btn-primary btn-lg mx-2 mb-2 glados-btn">
+                                        <i class="fa fa-rocket mr-2"></i>Активировать подписку
+                                    </a>
+                                {% endif %}
                             </div>
                         </div>
                     {% else %}
@@ -151,7 +155,7 @@
                                     <p class="mb-2"></p>
                                     <ul class="list-unstyled small text-muted">
                                         <li><i class="fa fa-shield text-info mr-1"></i> Безопасная оплата через Т-Банк</li>
-                                        <li><i class="fa fa-bolt text-warning mr-1"></i> Мгновенная активация</li>
+                                        <li><i class="fa fa-bolt text-warning mr-1"></i> Быстрая активация</li>
                                     </ul>
                                 </div>
                             </div>
