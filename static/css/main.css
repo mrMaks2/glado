@@ -1452,7 +1452,16 @@ th[style*="writing-mode: vertical-lr"] span {
 }
 
 .striped-group-2 {
-    background-color: rgba(0, 180, 255, 0.05) !important;
+    background-color: var(--bg-card-light) !important;
+}
+
+/* Убедимся, что стили применяются принудительно */
+.table tbody tr.striped-group-1 {
+    background-color: var(--bg-card) !important;
+}
+
+.table tbody tr.striped-group-2 {
+    background-color: var(--bg-card-light) !important;
 }
 
 .striped-group-1:hover,
@@ -1462,11 +1471,19 @@ th[style*="writing-mode: vertical-lr"] span {
 
 /* Для светлой темы */
 body.light-theme .striped-group-1 {
-    background-color: var(--bg-card) !important;
+    background-color: #ffffff !important;
 }
 
 body.light-theme .striped-group-2 {
-    background-color: rgba(0, 123, 255, 0.05) !important;
+    background-color: #f8f9fa !important;
+}
+
+body.light-theme .table tbody tr.striped-group-1 {
+    background-color: #ffffff !important;
+}
+
+body.light-theme .table tbody tr.striped-group-2 {
+    background-color: #f8f9fa !important;
 }
 
 body.light-theme .striped-group-1:hover,
