@@ -1446,19 +1446,19 @@ th[style*="writing-mode: vertical-lr"] span {
     margin: 1rem 0;
 }
 
-/* ЗЕБРОВИДНОСТЬ ТАБЛИЦ */
+/* ЗЕБРОВИДНОСТЬ ТАБЛИЦ - ИСПРАВЛЕННАЯ ВЕРСИЯ */
 .table tbody tr:not(.table-info):not(.table-warning) {
     background-color: var(--bg-card) !important;
 }
 
 /* Четные строки, исключая специальные */
-.table tbody tr:not(.table-info):not(.table-warning):nth-of-type(2n) {
+.table tbody tr:not(.table-info):not(.table-warning):nth-of-type(even) {
     background-color: var(--bg-card-light) !important;
 }
 
-/* Hover эффекты */
+/* Hover эффекты - УБИРАЕМ !important чтобы JavaScript мог работать */
 .table tbody tr:not(.table-info):not(.table-warning):hover {
-    background-color: rgba(0, 180, 255, 0.1) !important;
+    background-color: rgba(0, 180, 255, 0.1);
 }
 
 /* Специальные строки */
@@ -1470,20 +1470,20 @@ th[style*="writing-mode: vertical-lr"] span {
     background-color: rgba(255, 123, 0, 0.1) !important;
 }
 
-/* СВЕТЛАЯ ТЕМА */
+/* СВЕТЛАЯ ТЕМА - ИСПРАВЛЕННАЯ ВЕРСИЯ */
 body.light-theme .table tbody tr:not(.table-info):not(.table-warning) {
-    background-color: var(--bg-card) !important;
+    background-color: var(--bg-card);
 }
 
-body.light-theme .table tbody tr:not(.table-info):not(.table-warning):nth-of-type(2n) {
-    background-color: var(--bg-card-light) !important;
+body.light-theme .table tbody tr:not(.table-info):not(.table-warning):nth-of-type(even) {
+    background-color: var(--bg-card-light);
 }
 
+/* Hover для светлой темы - БЕЗ !important */
 body.light-theme .table tbody tr:not(.table-info):not(.table-warning):hover {
-    background-color: rgba(0, 123, 255, 0.1) !important;
+    background-color: rgba(0, 123, 255, 0.1);
 }
 
-/* Для светлой темы */
 body.light-theme .table tbody tr.table-info {
     background-color: rgba(0, 123, 255, 0.15) !important;
 }
