@@ -1446,13 +1446,14 @@ th[style*="writing-mode: vertical-lr"] span {
     margin: 1rem 0;
 }
 
-/* ЗЕБРОВИДНОСТЬ ТАБЛИЦ - УПРОЩЕННАЯ ВЕРСИЯ */
+/* ЗЕБРОВИДНОСТЬ ТАБЛИЦ - УЛУЧШЕННАЯ ВЕРСИЯ */
 .table tbody tr {
-    background-color: var(--bg-card);
+    background-color: var(--bg-card) !important;
 }
 
-.table tbody tr:nth-child(even) {
-    background-color: var(--bg-card-light);
+/* Четные строки */
+.table tbody tr:nth-of-type(even) {
+    background-color: var(--bg-card-light) !important;
 }
 
 /* Hover эффекты */
@@ -1460,49 +1461,65 @@ th[style*="writing-mode: vertical-lr"] span {
     background-color: rgba(0, 180, 255, 0.1) !important;
 }
 
-/* Специальные строки */
-.table tbody tr.table-info {
+/* Специальные строки - должны переопределять зебровидность */
+.table tbody tr.table-info,
+.table tbody tr.table-info:nth-of-type(even),
+.table tbody tr.table-info:nth-of-type(odd) {
     background-color: rgba(0, 180, 255, 0.2) !important;
 }
 
-.table tbody tr.table-warning {
+.table tbody tr.table-warning,
+.table tbody tr.table-warning:nth-of-type(even),
+.table tbody tr.table-warning:nth-of-type(odd) {
     background-color: rgba(255, 123, 0, 0.1) !important;
 }
 
 /* Hover для специальных строк */
-.table tbody tr.table-info:hover {
+.table tbody tr.table-info:hover,
+.table tbody tr.table-info:nth-of-type(even):hover,
+.table tbody tr.table-info:nth-of-type(odd):hover {
     background-color: rgba(0, 180, 255, 0.3) !important;
 }
 
-.table tbody tr.table-warning:hover {
+.table tbody tr.table-warning:hover,
+.table tbody tr.table-warning:nth-of-type(even):hover,
+.table tbody tr.table-warning:nth-of-type(odd):hover {
     background-color: rgba(255, 123, 0, 0.2) !important;
 }
 
 /* СВЕТЛАЯ ТЕМА */
 body.light-theme .table tbody tr {
-    background-color: var(--bg-card);
+    background-color: var(--bg-card) !important;
 }
 
-body.light-theme .table tbody tr:nth-child(even) {
-    background-color: var(--bg-card-light);
+body.light-theme .table tbody tr:nth-of-type(even) {
+    background-color: var(--bg-card-light) !important;
 }
 
 body.light-theme .table tbody tr:hover {
     background-color: rgba(0, 123, 255, 0.1) !important;
 }
 
-body.light-theme .table tbody tr.table-info {
+body.light-theme .table tbody tr.table-info,
+body.light-theme .table tbody tr.table-info:nth-of-type(even),
+body.light-theme .table tbody tr.table-info:nth-of-type(odd) {
     background-color: rgba(0, 123, 255, 0.15) !important;
 }
 
-body.light-theme .table tbody tr.table-warning {
+body.light-theme .table tbody tr.table-warning,
+body.light-theme .table tbody tr.table-warning:nth-of-type(even),
+body.light-theme .table tbody tr.table-warning:nth-of-type(odd) {
     background-color: rgba(255, 123, 0, 0.1) !important;
 }
 
-body.light-theme .table tbody tr.table-info:hover {
+body.light-theme .table tbody tr.table-info:hover,
+body.light-theme .table tbody tr.table-info:nth-of-type(even):hover,
+body.light-theme .table tbody tr.table-info:nth-of-type(odd):hover {
     background-color: rgba(0, 123, 255, 0.25) !important;
 }
 
-body.light-theme .table tbody tr.table-warning:hover {
+body.light-theme .table tbody tr.table-warning:hover,
+body.light-theme .table tbody tr.table-warning:nth-of-type(even):hover,
+body.light-theme .table tbody tr.table-warning:nth-of-type(odd):hover {
     background-color: rgba(255, 123, 0, 0.2) !important;
 }

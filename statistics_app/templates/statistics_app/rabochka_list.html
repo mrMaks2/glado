@@ -469,4 +469,62 @@
         </div>
     </div>
 {% endif %}
+<script>
+// Функция для коррекции зебровидности в таблицах с rowspan
+function fixRowspanZebra() {
+    document.querySelectorAll('.table').forEach(table => {
+        const rows = table.querySelectorAll('tbody tr:not(.table-info):not(.table-warning)');
+        let visibleIndex = 0;
+        
+        rows.forEach(row => {
+            // Пропускаем строки с rowspan (они считаются как одна видимая строка)
+            const hasRowspan = row.querySelector('td[rowspan]');
+            
+            if (!hasRowspan) {
+                // Сбрасываем фон
+                row.style.backgroundColor = '';
+                
+                // Применяем зебровидность
+                if (visibleIndex % 2 === 1) {
+                    row.style.backgroundColor = 'var(--bg-card-light)';
+                }
+                visibleIndex++;
+            } else {
+                // Для строк с rowspan сбрасываем любой установленный фон
+                row.style.backgroundColor = '';
+            }
+        });
+    });
+}
+
+// Применяем при загрузке и смене темы
+document.addEventListener('DOMContentLoaded', function() {
+    fixRowspanZebra();
+    
+    // Наблюдаем за изменениями в таблицах
+    const observer = new MutationObserver(function(mutations) {
+        mutations.forEach(function(mutation) {
+            if (mutation.type === 'childList') {
+                setTimeout(fixRowspanZebra, 10);
+            }
+        });
+    });
+    
+    document.querySelectorAll('.table').forEach(table => {
+        observer.observe(table, { childList: true, subtree: true });
+    });
+});
+
+// Обновляем при смене темы
+document.addEventListener('themeChanged', fixRowspanZebra);
+
+// Создаем кастомное событие для смены темы
+const originalThemeHandler = document.getElementById('theme-toggle').onchange;
+document.getElementById('theme-toggle').onchange = function(e) {
+    if (originalThemeHandler) originalThemeHandler.call(this, e);
+    setTimeout(function() {
+        document.dispatchEvent(new CustomEvent('themeChanged'));
+    }, 100);
+};
+</script>
 {% endblock %}
