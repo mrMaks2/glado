@@ -122,7 +122,7 @@
                         </button>
                     </div>
 
-                    <table id="statsTable" class="table" style="min-width: {% if stats_data_2 %}1800px{% else %}1200px{% endif %};">
+                    <table id="statsTable" class="table" style="min-width: {% if stats_data_2 %}1850px{% else %}1250px{% endif %};">
                         <thead class="my-custom-header">
                             <tr>
                                 <th data-priority="1"></th> <!-- Колонка для кнопки раскрытия -->
@@ -312,7 +312,7 @@
                         </tbody>
                     </table>
 
-                    <table id="statsTable" class="table" style="min-width: {% if stats_data_2 %}1800px{% else %}1200px{% endif %};">
+                    <table id="statsTable" class="table" style="min-width: {% if stats_data_2 %}1850px{% else %}1250px{% endif %};">
                         <thead class="my-custom-header">
                             <tr>
                                 <th data-priority="1"></th> <!-- Колонка для кнопки раскрытия -->
@@ -323,6 +323,7 @@
 
                                 <th>Артикул WB</th>
                                 <th>Название товара</th>
+                                <th>Изображение</th>
                                 
                                 <!-- Заказы -->
                                 <th>Заказы, шт</th>
@@ -428,6 +429,19 @@
 
                                         <td>{{ day_stats.all.article }}</td>
                                         <td>{{ day_stats.all.product_name }}</td>
+                                        <td>
+                                            {% if day_stats.all.img_url %}
+                                                <img src="{{ day_stats.all.img_url }}" alt="{{ day_stats.all.product_name }}" class="mini-image" 
+                                                    onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                                                <div class="mini-image-placeholder" style="display: none;">
+                                                    <i class="fas fa-image"></i>
+                                                </div>
+                                            {% else %}
+                                                <div class="mini-image-placeholder">
+                                                    <i class="fas fa-image"></i>
+                                                </div>
+                                            {% endif %}
+                                        </td>
                                         
                                         <!-- Заказы -->
                                         <td>{{ day_stats.all.orders_count|default:0 }}</td>
@@ -728,6 +742,7 @@
                                         <td><em>Рекламные кампании</em></td>
                                         <td></td>
                                         {% if stats_data_2 %}<td></td>{% endif %}
+                                        <td></td>
                                         <td></td>
                                         
                                         <!-- Заказы -->
@@ -1113,6 +1128,7 @@
                                         <td></td>
                                         {% if stats_data_2 %}<td></td>{% endif %}
                                         <td></td>
+                                        <td></td>
                                         
                                         <!-- Заказы -->
                                         <td>{{ day_stats.all.organic_orders_count|default:0 }}</td>
@@ -1494,7 +1510,7 @@
                             scrollY: '70vh',
                             scrollCollapse: true,
                             fixedColumns: {
-                                left: 2
+                                left: 3
                             },
                             order: [],
                             stripeClasses: [],
