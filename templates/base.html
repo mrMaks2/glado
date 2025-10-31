@@ -328,18 +328,23 @@
       function refreshTableStyles() {
           // Принудительно перерисовываем все таблицы
           document.querySelectorAll('.table').forEach(table => {
-              // Временное отключение и включение отображения для перерисовки
-              const originalDisplay = table.style.display;
-              table.style.display = 'none';
+              // Сохраняем текущие классы
+              const originalClasses = table.className;
+              
+              // Временно добавляем и убираем класс для принудительной перерисовки
+              table.classList.add('theme-refresh');
               // Принудительная перерисовка
               void table.offsetWidth;
-              table.style.display = originalDisplay || '';
+              table.classList.remove('theme-refresh');
           });
           
-          // Перекрашиваем ячейки
+          // Перекрашиваем ячейки и исправляем зебровидность
           setTimeout(function() {
               if (typeof applyChangeCellColoring === 'function') {
                   applyChangeCellColoring();
+              }
+              if (typeof fixRowspanZebra === 'function') {
+                  fixRowspanZebra();
               }
           }, 50);
       }
