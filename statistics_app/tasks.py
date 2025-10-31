@@ -22,7 +22,6 @@ logger = logging.getLogger('statistics_app.tasks')
 
 url_all_campaigns = 'https://advert-api.wildberries.ru/adv/v1/promotion/count' # GET
 url_info_campaign_nmID = 'https://advert-api.wildberries.ru/adv/v1/promotion/adverts' # POST
-url_info_manual_campaign = 'https://advert-api.wildberries.ru/adv/v0/auction/adverts' # GET
 url_info_campaign_stats = 'https://advert-api.wildberries.ru/adv/v3/fullstats' # GET
 url_create_report = 'https://seller-analytics-api.wildberries.ru/api/v2/nm-report/downloads' # POST
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders' # GET
@@ -581,7 +580,7 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
         date_start_str = day_for_start.strftime('%Y-%m-%d')
         date_end_str = yesterday.strftime('%Y-%m-%d')
         
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientSession(total=60)) as session:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
             try:
                 # Параллельное выполнение независимых запросов с повторными попытками
                 orders_task = get_orders_data_async_with_retry(date_start_str, headers_advertisings, session)
@@ -590,7 +589,7 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
                 
                 orders_data, sales_data, all_campaigns_response = await asyncio.gather(
                     orders_task, sales_task, campaigns_task,
-                    return_exceptions=True
+                    return_exceptions=True  # ✅ ДОБАВЛЕНО: Обрабатываем исключения в gather
                 )
                 
                 # Обработка исключений из gather
@@ -604,7 +603,7 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
                     logger.error(f"Ошибка получения кампаний: {all_campaigns_response}")
                     all_campaigns_response = None
                 
-                # Проверка критических данных
+                # 🔧 ИСПРАВЛЕНИЕ: Улучшенная проверка критических данных
                 critical_data_missing = await check_critical_data_missing(
                     orders_data, sales_data, all_campaigns_response, user.username
                 )
@@ -645,15 +644,8 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
                 stats_task = get_campaigns_stats_async_with_retry(
                     search_advertIds, rack_advertIds, date_start_str, date_end_str, headers_advertisings, session
                 )
-                
-                # ОБНОВЛЕНО: Используем разные методы для разных типов кампаний
-                search_task = make_batched_requests_async_with_retry(
-                    url_info_campaign_nmID, search_advertIds, headers_advertisings, session, method='POST'
-                )
-                rack_task = make_batched_requests_async_with_retry(
-                    url_info_manual_campaign, rack_advertIds, headers_advertisings, session, method='GET'
-                )
-                
+                search_task = make_batched_requests_async_with_retry(url_info_campaign_nmID, search_advertIds, headers_advertisings, session)
+                rack_task = make_batched_requests_async_with_retry(url_info_campaign_nmID, rack_advertIds, headers_advertisings, session)
                 report_task = create_and_get_report_async_with_retry(date_start_str, date_end_str, headers_advertisings, session)
                 cart_task = get_product_cart_list_async_with_retry(headers_advertisings, session)
                 
@@ -791,11 +783,11 @@ async def get_campaigns_stats_async_with_retry(search_advertIds, rack_advertIds,
                 return []
     return []
 
-async def make_batched_requests_async_with_retry(url, advert_ids, headers, session, method='POST', max_retries=2):
+async def make_batched_requests_async_with_retry(url, advert_ids, headers, session, max_retries=2):
     """Выполняет батчевые запросы с повторными попытками"""
     for attempt in range(max_retries):
         try:
-            results = await make_batched_requests_async(url, advert_ids, headers, session, method=method)
+            results = await make_batched_requests_async(url, advert_ids, headers, session)
             if results is not None:
                 return results
             elif attempt < max_retries - 1:
@@ -1029,14 +1021,13 @@ async def filter_campaigns_by_user_articles(all_campaigns_list, user_articles, h
 async def get_campaign_articles_async(advert_ids, headers, session, campaign_type):
     """
     Асинхронно получает артикулы из кампании по advert_ids
-    с учетом нового формата для кампаний с ручной ставкой
     """
     articles = set()
     try:
         if not advert_ids:
             return articles
             
-        advert_details = await get_advert_detail_async(advert_ids, headers, session, campaign_type)
+        advert_details = await get_advert_detail_async(advert_ids, headers, session)
         if not advert_details:
             logger.info('Список advert_details пуст')
             return articles
@@ -1045,19 +1036,13 @@ async def get_campaign_articles_async(advert_ids, headers, session, campaign_typ
             if not isinstance(advert, dict):
                 continue
                 
-            if campaign_type == 9:  # Поисковые кампании (старый формат)
+            if campaign_type == 9:  # Поисковые кампании
                 if 'unitedParams' in advert and advert['unitedParams']:
                     for param in advert['unitedParams']:
                         if 'nms' in param:
                             articles.update(map(str, param['nms']))
-            elif campaign_type == 8:  # Кампании на полке (новый формат)
-                # Новый формат данных для кампаний с ручной ставкой
-                if 'nm_settings' in advert and advert['nm_settings']:
-                    for nm_setting in advert['nm_settings']:
-                        if 'nm_id' in nm_setting:
-                            articles.add(str(nm_setting['nm_id']))
-                # Также проверяем старый формат на случай обратной совместимости
-                elif 'autoParams' in advert and advert['autoParams']:
+            elif campaign_type == 8:  # Кампании на полке
+                if 'autoParams' in advert and advert['autoParams']:
                     auto_params = advert['autoParams']
                     if 'nms' in auto_params:
                         articles.update(map(str, auto_params['nms']))
@@ -1065,32 +1050,19 @@ async def get_campaign_articles_async(advert_ids, headers, session, campaign_typ
     except Exception as e:
         logger.warning(f"Ошибка получения артикулов кампании: {e}")
     
-    logger.info(f"Извлечено артикулов из кампании типа {campaign_type}: {len(articles)}")
+    logger.info(f"Извлечено артикулов из кампании: {len(articles)}")
     return articles
 
-async def get_advert_detail_async(advert_ids, headers, session, campaign_type=None):
+async def get_advert_detail_async(advert_ids, headers, session):
     """
     Асинхронно получает детальную информацию о рекламном объявлении
-    с учетом типа кампании
     """
     try:
-        if campaign_type == 8:  # Кампании на полке (с ручной ставкой)
-            # Используем GET запрос для кампаний с ручной ставкой
-            response = await make_async_request(
-                session, url_info_manual_campaign, headers, 
-                params={'ids': ','.join(map(str, advert_ids))}, 
-                method='GET'
-            )
-            if response and isinstance(response, dict) and 'adverts' in response:
-                return response['adverts']
-            return response
-        else:
-            # Для поисковых кампаний используем старый POST метод
-            response = await make_async_request(
-                session, url_info_campaign_nmID, headers, 
-                advert_ids, 'POST'
-            )
-            return response
+        response = await make_async_request(
+            session, url_info_campaign_nmID, headers, 
+            advert_ids, 'POST'
+        )
+        return response
     except Exception as e:
         logger.warning(f"Ошибка получения деталей объявления {advert_ids}: {e}")
     return None
@@ -1197,38 +1169,13 @@ async def create_and_get_report_async(date_start, date_end, headers, session):
         logger.error(f"Ошибка при работе с отчетом: {e}")
         return None
     
-async def make_batched_requests_async(url, advert_ids, headers, session, method='POST'):
-    """
-    Универсальная функция для выполнения batch запросов с повторными попытками
-    """
+async def make_batched_requests_async(url, advert_ids, headers, session):
     results = []
-    batch_size = 50 if method == 'POST' else 50  # Для GET тоже 50, как в документации
-    
-    for i in range(0, len(advert_ids), batch_size):
-        batch = advert_ids[i:i + batch_size]
-        
-        try:
-            if method.upper() == 'POST':
-                response = await make_async_request(session, url, headers, batch, 'POST')
-            elif method.upper() == 'GET':
-                # Для GET запросов передаем IDs как query параметр
-                params = {'ids': ','.join(map(str, batch))}
-                response = await make_async_request(session, url, headers, params=params, method='GET')
-            else:
-                raise ValueError(f"Unsupported HTTP method: {method}")
-            
-            if response:
-                # Обрабатываем разный формат ответа для разных эндпоинтов
-                if method.upper() == 'GET' and isinstance(response, dict) and 'adverts' in response:
-                    results.extend(response['adverts'])
-                elif isinstance(response, list):
-                    results.extend(response)
-                else:
-                    logger.warning(f"Неожиданный формат ответа для {url}: {type(response)}")
-        except Exception as e:
-            logger.error(f"Ошибка при batch запросе к {url}: {e}")
-            continue
-    
+    for i in range(0, len(advert_ids), 50):
+        batch = advert_ids[i:i+50]
+        response = await make_async_request(session, url, headers, batch, 'POST')
+        if response:
+            results.extend(response)
     return results
 
 async def process_zip_report_async(response_content, session):
@@ -1670,7 +1617,6 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
 def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campaign_dict, report_data, article_number, date_str):
     """
     Извлекает статистику для конкретного артикула и даты
-    с поддержкой нового формата для кампаний с ручной ставкой
     """
     # Инициализируем статистику нулевыми значениями
     stats = {
@@ -1732,7 +1678,7 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
                 logger.warning(f"Ошибка обработки отчета для {article_number}: {e}")
                 continue
     
-    # Обрабатываем данные кампаний - ОБНОВЛЕННАЯ ЛОГИКА
+    # Обрабатываем данные кампаний - ИСПРАВЛЕННАЯ ЛОГИКА
     if campaign_stats and isinstance(campaign_stats, list):
         for campaign_stat in campaign_stats:
             if not isinstance(campaign_stat, dict):
@@ -1742,14 +1688,11 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
             if not advert_id:
                 continue
                 
-            # Определяем тип кампании с учетом нового формата
+            # Определяем тип кампании
             campaign_type = None
             if advert_id in search_campaign_dict:
                 campaign_type = 'search'
             elif advert_id in rack_campaign_dict:
-                campaign_type = 'rack'
-            # Проверяем новый формат ID для кампаний на полке
-            elif str(advert_id) in rack_campaign_dict:
                 campaign_type = 'rack'
             
             if not campaign_type:
@@ -1836,18 +1779,12 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
 def convert_campaigns_to_dict(campaigns_list):
     """
     Преобразует список кампаний в словарь для быстрого поиска
-    с поддержкой нового формата для кампаний с ручной ставкой
     """
     campaign_dict = {}
     if campaigns_list:
         for campaign in campaigns_list:
-            if isinstance(campaign, dict):
-                # Для поисковых кампаний (старый формат)
-                if 'advertId' in campaign:
-                    campaign_dict[campaign['advertId']] = campaign
-                # Для кампаний на полке (новый формат)
-                elif 'id' in campaign:
-                    campaign_dict[campaign['id']] = campaign
+            if isinstance(campaign, dict) and 'advertId' in campaign:
+                campaign_dict[campaign['advertId']] = campaign
     return campaign_dict
 
 @shared_task
