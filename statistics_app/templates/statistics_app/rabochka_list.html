@@ -460,7 +460,7 @@
             </div>
         </div>
         {% endif %}
-    {% endif %} 
+    {% endif %}
 {% else %}
     <div class="row container-fluid vh-100 d-flex justify-content-center align-items-center">
         <div class="col-md-10 col-lg-8 text-center">
@@ -469,4 +469,50 @@
         </div>
     </div>
 {% endif %}
+<script>
+// Функция для применения зебровидности к сложным таблицам
+function applyZebraStriping() {
+    document.querySelectorAll('.table').forEach(table => {
+        const rows = table.querySelectorAll('tbody tr:not(.table-info):not(.table-warning)');
+        let visibleRowIndex = 0;
+        
+        rows.forEach((row, index) => {
+            // Пропускаем строки с rowspan (они считаются за одну видимую строку)
+            const hasRowspan = row.querySelector('td[rowspan]');
+            
+            if (!hasRowspan) {
+                if (visibleRowIndex % 2 === 0) {
+                    row.style.backgroundColor = '';
+                } else {
+                    if (document.body.classList.contains('light-theme')) {
+                        row.style.backgroundColor = 'var(--bg-card-light)';
+                    } else {
+                        row.style.backgroundColor = 'var(--bg-card-light)';
+                    }
+                }
+                visibleRowIndex++;
+            } else {
+                // Для строк с rowspan сбрасываем фон
+                row.style.backgroundColor = '';
+            }
+        });
+    });
+}
+
+// Применяем зебровидность при загрузке и при смене темы
+document.addEventListener('DOMContentLoaded', function() {
+    applyZebraStriping();
+    
+    // Переприменяем при смене темы
+    const themeToggle = document.getElementById('theme-toggle');
+    if (themeToggle) {
+        themeToggle.addEventListener('change', function() {
+            setTimeout(applyZebraStriping, 100);
+        });
+    }
+});
+
+// Также применяем при изменении размера окна (на всякий случай)
+window.addEventListener('resize', applyZebraStriping);
+</script>
 {% endblock %}
