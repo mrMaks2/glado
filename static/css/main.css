@@ -1447,67 +1447,38 @@ th[style*="writing-mode: vertical-lr"] span {
 }
 
 /* ЗЕБРОВИДНОСТЬ ТАБЛИЦ */
-.table tbody tr {
+.table tbody tr:not(.table-info):not(.table-warning) {
     background-color: var(--bg-card) !important;
 }
 
-/* Четные строки (начиная с первой видимой строки данных) */
-.table tbody tr:nth-of-type(2n) {
+/* Четные строки, исключая специальные */
+.table tbody tr:not(.table-info):not(.table-warning):nth-of-type(2n) {
     background-color: var(--bg-card-light) !important;
 }
 
-/* Сохраняем hover эффекты */
-.table tbody tr:hover {
+/* Hover эффекты */
+.table tbody tr:not(.table-info):not(.table-warning):hover {
     background-color: rgba(0, 180, 255, 0.1) !important;
 }
 
-/* Исключаем специальные строки из зебровидности */
-.table tbody tr.table-info,
-.table tbody tr.table-warning {
-    background-color: inherit !important;
-}
-
-.table tbody tr.table-info:hover,
-.table tbody tr.table-warning:hover {
-    background-color: inherit !important;
-}
-
-/* Для строк с комментариями */
+/* Специальные строки */
 .table tbody tr.table-info {
     background-color: rgba(0, 180, 255, 0.2) !important;
 }
 
-/* Для строк формы добавления комментариев */
 .table tbody tr.table-warning {
     background-color: rgba(255, 123, 0, 0.1) !important;
 }
 
-/* Специальные стили для таблиц с rowspan */
-.table tbody tr:has(td[rowspan]) {
+/* СВЕТЛАЯ ТЕМА */
+body.light-theme .table tbody tr:not(.table-info):not(.table-warning) {
     background-color: var(--bg-card) !important;
 }
 
-/* СВЕТЛАЯ ТЕМА - ЗЕБРОВИДНОСТЬ */
-body.light-theme .table tbody tr {
-    background-color: var(--bg-card) !important;
-}
-
-body.light-theme .table tbody tr:nth-of-type(2n) {
+body.light-theme .table tbody tr:not(.table-info):not(.table-warning):nth-of-type(2n) {
     background-color: var(--bg-card-light) !important;
 }
 
-body.light-theme .table tbody tr:hover {
+body.light-theme .table tbody tr:not(.table-info):not(.table-warning):hover {
     background-color: rgba(0, 123, 255, 0.1) !important;
-}
-
-body.light-theme .table tbody tr.table-info {
-    background-color: rgba(0, 123, 255, 0.15) !important;
-}
-
-body.light-theme .table tbody tr.table-warning {
-    background-color: rgba(255, 193, 7, 0.15) !important;
-}
-
-body.light-theme .table tbody tr:has(td[rowspan]) {
-    background-color: var(--bg-card) !important;
 }
