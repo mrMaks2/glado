@@ -470,63 +470,147 @@
     </div>
 {% endif %}
 <script>
-// Простая и надежная функция для зебровидности
-function simpleZebraStriping() {
+// Надежная функция для применения зебровидности
+function applyReliableZebraStriping() {
+    console.log('Applying zebra striping...');
+    
     document.querySelectorAll('.table').forEach(table => {
-        const rows = table.querySelectorAll('tbody tr:not(.table-info):not(.table-warning)');
-        let dataRowIndex = 0;
+        const tbody = table.querySelector('tbody');
+        if (!tbody) return;
         
-        rows.forEach((row, index) => {
-            // Пропускаем первую строку с rowspan (изображение)
-            if (index === 0 && row.querySelector('td[rowspan="18"]')) {
-                return;
-            }
+        // Находим все строки данных (исключая специальные)
+        const dataRows = Array.from(tbody.querySelectorAll('tr:not(.table-info):not(.table-warning)'));
+        
+        // Фильтруем строки с данными (исключаем строку с rowspan)
+        const filteredRows = dataRows.filter(row => !row.querySelector('td[rowspan="18"]'));
+        
+        console.log(`Found ${filteredRows.length} data rows for zebra striping`);
+        
+        // Применяем зебровидность
+        filteredRows.forEach((row, index) => {
+            // Удаляем предыдущие атрибуты
+            row.removeAttribute('data-zebra-type');
+            row.removeAttribute('data-original-bg');
             
-            // Сбрасываем классы
-            row.classList.remove('dynamic-zebra-even', 'dynamic-zebra-odd');
+            // Определяем тип строки (четная/нечетная)
+            const zebraType = index % 2 === 0 ? 'odd' : 'even';
+            row.setAttribute('data-zebra-type', zebraType);
             
-            // Добавляем соответствующий класс
-            if (dataRowIndex % 2 === 1) {
-                row.classList.add('dynamic-zebra-even');
+            // Принудительно устанавливаем цвет через style
+            if (zebraType === 'even') {
                 row.style.backgroundColor = 'var(--bg-card-light)';
             } else {
-                row.classList.add('dynamic-zebra-odd');
                 row.style.backgroundColor = 'var(--bg-card)';
             }
-            dataRowIndex++;
             
-            // Добавляем hover эффект
-            row.addEventListener('mouseenter', function() {
-                this.classList.add('dynamic-hover');
-                if (document.body.classList.contains('light-theme')) {
-                    this.style.backgroundColor = 'rgba(0, 123, 255, 0.15)';
-                } else {
-                    this.style.backgroundColor = 'rgba(0, 180, 255, 0.15)';
-                }
-            });
-            
-            row.addEventListener('mouseleave', function() {
-                this.classList.remove('dynamic-hover');
-                if (this.classList.contains('dynamic-zebra-even')) {
-                    this.style.backgroundColor = 'var(--bg-card-light)';
-                } else {
-                    this.style.backgroundColor = 'var(--bg-card)';
-                }
-            });
+            // Сохраняем исходный цвет
+            row.setAttribute('data-original-bg', row.style.backgroundColor);
         });
     });
 }
 
-// Инициализация
-document.addEventListener('DOMContentLoaded', function() {
-    simpleZebraStriping();
+// Функция для обновления цветов при смене темы
+function updateColorsForTheme() {
+    const isLightTheme = document.body.classList.contains('light-theme');
+    console.log(`Updating colors for ${isLightTheme ? 'light' : 'dark'} theme`);
     
+    document.querySelectorAll('.table tbody tr[data-zebra-type]').forEach(row => {
+        const zebraType = row.getAttribute('data-zebra-type');
+        
+        if (zebraType === 'even') {
+            row.style.backgroundColor = 'var(--bg-card-light)';
+        } else {
+            row.style.backgroundColor = 'var(--bg-card)';
+        }
+    });
+}
+
+// Инициализация при загрузке
+document.addEventListener('DOMContentLoaded', function() {
+    console.log('DOM loaded, initializing zebra striping...');
+    
+    // Первоначальное применение зебровидности
+    setTimeout(() => {
+        applyReliableZebraStriping();
+    }, 100);
+    
+    // Обработчик переключения темы
     const themeToggle = document.getElementById('theme-toggle');
     if (themeToggle) {
         themeToggle.addEventListener('change', function() {
-            setTimeout(simpleZebraStriping, 200);
+            console.log('Theme toggle changed, waiting for CSS update...');
+            
+            // Даем время для применения CSS переменных
+            setTimeout(() => {
+                applyReliableZebraStriping();
+                updateColorsForTheme();
+            }, 300);
         });
     }
 });
+
+// Дублирующая инициализация после полной загрузки страницы
+window.addEventListener('load', function() {
+    console.log('Page fully loaded, applying zebra striping...');
+    setTimeout(() => {
+        applyReliableZebraStriping();
+    }, 200);
+});
+
+// Обновление при изменении размера окна
+window.addEventListener('resize', function() {
+    setTimeout(applyReliableZebraStriping, 50);
+});
+
+// Наблюдение за изменениями в DOM
+function observeDOMChanges() {
+    const observer = new MutationObserver(function(mutations) {
+        let shouldUpdate = false;
+        
+        mutations.forEach(function(mutation) {
+            if (mutation.type === 'childList') {
+                mutation.addedNodes.forEach(function(node) {
+                    if (node.nodeType === 1 && (node.classList.contains('table') || node.querySelector('.table'))) {
+                        shouldUpdate = true;
+                    }
+                });
+            }
+        });
+        
+        if (shouldUpdate) {
+            console.log('DOM changed, updating zebra striping...');
+            setTimeout(applyReliableZebraStriping, 100);
+        }
+    });
+    
+    observer.observe(document.body, {
+        childList: true,
+        subtree: true
+    });
+}
+
+// Запускаем наблюдение
+document.addEventListener('DOMContentLoaded', observeDOMChanges);
+
+// Альтернативный подход - периодическая проверка
+function initializeThemeWatcher() {
+    let currentTheme = document.body.classList.contains('light-theme') ? 'light' : 'dark';
+    
+    setInterval(() => {
+        const newTheme = document.body.classList.contains('light-theme') ? 'light' : 'dark';
+        
+        if (newTheme !== currentTheme) {
+            console.log(`Theme changed from ${currentTheme} to ${newTheme}`);
+            currentTheme = newTheme;
+            setTimeout(() => {
+                applyReliableZebraStriping();
+                updateColorsForTheme();
+            }, 200);
+        }
+    }, 500);
+}
+
+// Запускаем наблюдатель темы
+document.addEventListener('DOMContentLoaded', initializeThemeWatcher);
 </script>
 {% endblock %}

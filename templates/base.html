@@ -408,6 +408,41 @@
       // Инициализируем стили таблиц при загрузке
       setTimeout(refreshTableStyles, 200);
   });
+
+    // Дополнительная гарантия работы при смене темы
+    document.addEventListener('DOMContentLoaded', function() {
+        const themeToggle = document.getElementById('theme-toggle');
+        
+        if (themeToggle) {
+            // Перехватываем изменение темы и принудительно обновляем таблицы
+            const originalHandler = themeToggle.onchange;
+            themeToggle.onchange = function(e) {
+                if (originalHandler) originalHandler.call(this, e);
+                
+                // Принудительное обновление через несколько этапов
+                setTimeout(() => {
+                    // Первое обновление
+                    if (window.applyReliableZebraStriping) {
+                        window.applyReliableZebraStriping();
+                    }
+                    
+                    // Второе обновление после полного применения CSS
+                    setTimeout(() => {
+                        if (window.applyReliableZebraStriping) {
+                            window.applyReliableZebraStriping();
+                        }
+                    }, 500);
+                }, 100);
+            };
+        }
+        
+        // Глобальная функция для принудительного обновления
+        window.forceRefreshTables = function() {
+            if (window.applyReliableZebraStriping) {
+                window.applyReliableZebraStriping();
+            }
+        };
+    });
     </script>
   </body>
 </html>
