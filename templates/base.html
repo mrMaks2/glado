@@ -309,75 +309,103 @@
     });
 
     document.addEventListener('DOMContentLoaded', function() {
-        const themeToggle = document.getElementById('theme-toggle');
-        const currentTheme = localStorage.getItem('theme') || 'dark';
-        
-        // Применяем сохраненную тему
-        if (currentTheme === 'light') {
-            document.body.classList.add('light-theme');
-            themeToggle.checked = true;
-        }
+      const themeToggle = document.getElementById('theme-toggle');
+      const currentTheme = localStorage.getItem('theme') || 'dark';
+      
+      // Применяем сохраненную тему
+      if (currentTheme === 'light') {
+          document.body.classList.add('light-theme');
+          themeToggle.checked = true;
+      }
 
-        setTimeout(function() {
-            if (typeof applyChangeCellColoring === 'function') {
-                applyChangeCellColoring();
-            }
-        }, 500);
-        
-        // Обработчик переключения темы
-        themeToggle.addEventListener('change', function() {
-            if (this.checked) {
-                document.body.classList.add('light-theme');
-                localStorage.setItem('theme', 'light');
-                
-                // Отправляем запрос на сервер для сохранения темы в сессии
-                fetch('/theme/toggle/', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRFToken': getCookie('csrftoken')
-                    },
-                    body: JSON.stringify({theme: 'light'})
-                });
-            } else {
-                document.body.classList.remove('light-theme');
-                localStorage.setItem('theme', 'dark');
-                
-                // Отправляем запрос на сервер для сохранения темы в сессии
-                fetch('/theme/toggle/', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRFToken': getCookie('csrftoken')
-                    },
-                    body: JSON.stringify({theme: 'dark'})
-                });
-            }
-            
-            // Перекрашиваем ячейки после смены темы
-            setTimeout(function() {
-                if (typeof applyChangeCellColoring === 'function') {
-                    applyChangeCellColoring();
-                }
-            }, 100);
-        });
-        
-        // Функция для получения CSRF токена
-        function getCookie(name) {
-            let cookieValue = null;
-            if (document.cookie && document.cookie !== '') {
-                const cookies = document.cookie.split(';');
-                for (let i = 0; i < cookies.length; i++) {
-                    const cookie = cookies[i].trim();
-                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
-                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
-                        break;
-                    }
-                }
-            }
-            return cookieValue;
-        }
-    });
+      setTimeout(function() {
+          if (typeof applyChangeCellColoring === 'function') {
+              applyChangeCellColoring();
+          }
+      }, 500);
+      
+      // Функция для принудительного обновления стилей таблиц
+      function refreshTableStyles() {
+          // Принудительно перерисовываем все таблицы
+          document.querySelectorAll('.table').forEach(table => {
+              // Временное отключение и включение отображения для перерисовки
+              const originalDisplay = table.style.display;
+              table.style.display = 'none';
+              // Принудительная перерисовка
+              void table.offsetWidth;
+              table.style.display = originalDisplay || '';
+          });
+          
+          // Перекрашиваем ячейки
+          setTimeout(function() {
+              if (typeof applyChangeCellColoring === 'function') {
+                  applyChangeCellColoring();
+              }
+              if (typeof applyZebraStriping === 'function') {
+                  applyZebraStriping();
+              }
+          }, 50);
+      }
+      
+      // Обработчик переключения темы
+      themeToggle.addEventListener('change', function() {
+          if (this.checked) {
+              document.body.classList.add('light-theme');
+              localStorage.setItem('theme', 'light');
+              
+              // Отправляем запрос на сервер для сохранения темы в сессии
+              fetch('/theme/toggle/', {
+                  method: 'POST',
+                  headers: {
+                      'Content-Type': 'application/json',
+                      'X-CSRFToken': getCookie('csrftoken')
+                  },
+                  body: JSON.stringify({theme: 'light'})
+              }).then(() => {
+                  // Обновляем стили таблиц после успешного сохранения темы
+                  refreshTableStyles();
+              });
+          } else {
+              document.body.classList.remove('light-theme');
+              localStorage.setItem('theme', 'dark');
+              
+              // Отправляем запрос на сервер для сохранения темы в сессии
+              fetch('/theme/toggle/', {
+                  method: 'POST',
+                  headers: {
+                      'Content-Type': 'application/json',
+                      'X-CSRFToken': getCookie('csrftoken')
+                  },
+                  body: JSON.stringify({theme: 'dark'})
+              }).then(() => {
+                  // Обновляем стили таблиц после успешного сохранения темы
+                  refreshTableStyles();
+              });
+          }
+          
+          // Дублируем обновление на случай если запрос завершится быстро
+          setTimeout(refreshTableStyles, 100);
+      });
+      
+      // Функция для получения CSRF токена
+      function getCookie(name) {
+          let cookieValue = null;
+          if (document.cookie && document.cookie !== '') {
+              const cookies = document.cookie.split(';');
+              for (let i = 0; i < cookies.length; i++) {
+                  const cookie = cookies[i].trim();
+                  if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                      cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                      break;
+                  }
+              }
+          }
+          return cookieValue;
+      }
+      
+      // Инициализируем стили таблиц при загрузке
+      setTimeout(refreshTableStyles, 200);
+  });
     </script>
   </body>
 </html>
