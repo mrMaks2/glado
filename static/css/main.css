@@ -1647,3 +1647,64 @@ body.light-theme .table tbody tr.table-warning:hover {
 body.light-theme .table tbody tr.dynamic-hover {
     background-color: rgba(0, 123, 255, 0.15) !important;
 }
+
+/* ГАРАНТИРОВАННАЯ РАБОТА ЗЕБРОВИДНОСТИ И HOVER В ОБЕИХ ТЕМАХ */
+
+/* Базовые стили для зебровидности */
+.table tbody tr[data-zebra-type="even"] {
+    background-color: var(--bg-card-light) !important;
+}
+
+.table tbody tr[data-zebra-type="odd"] {
+    background-color: var(--bg-card) !important;
+}
+
+/* Hover эффекты */
+.table tbody tr[data-zebra-type]:hover {
+    background-color: rgba(0, 180, 255, 0.15) !important;
+}
+
+/* Светлая тема hover */
+body.light-theme .table tbody tr[data-zebra-type]:hover {
+    background-color: rgba(0, 123, 255, 0.15) !important;
+}
+
+/* Специальные строки (комментарии) */
+.table tbody tr.table-info {
+    background-color: rgba(0, 180, 255, 0.2) !important;
+}
+
+.table tbody tr.table-warning {
+    background-color: rgba(255, 123, 0, 0.1) !important;
+}
+
+/* Hover для специальных строк */
+.table tbody tr.table-info:hover {
+    background-color: rgba(0, 180, 255, 0.3) !important;
+}
+
+.table tbody tr.table-warning:hover {
+    background-color: rgba(255, 123, 0, 0.2) !important;
+}
+
+/* Светлая тема для специальных строк */
+body.light-theme .table tbody tr.table-info {
+    background-color: rgba(0, 123, 255, 0.15) !important;
+}
+
+body.light-theme .table tbody tr.table-warning {
+    background-color: rgba(255, 123, 0, 0.1) !important;
+}
+
+body.light-theme .table tbody tr.table-info:hover {
+    background-color: rgba(0, 123, 255, 0.25) !important;
+}
+
+body.light-theme .table tbody tr.table-warning:hover {
+    background-color: rgba(255, 123, 0, 0.2) !important;
+}
+
+/* Принудительные стили для гарантии работы */
+.table tbody tr {
+    transition: background-color 0.3s ease !important;
+}
