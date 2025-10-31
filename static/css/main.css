@@ -1528,7 +1528,7 @@ body.light-theme table.table tbody tr:hover {
     background-color: rgba(0, 123, 255, 0.1) !important;
 }
 
-/* СТИЛИ ДЛЯ МИНИАТЮРНЫХ ИЗОБРАЖЕНИЙ */
+/* СТИЛИ ДЛЯ МИНИАТЮРНЫХ ИЗОБРАЖЕНИЙ И ВСПЛЫВАЮЩЕГО ОКНА */
 .mini-image {
     width: 30px !important;
     height: 30px !important;
@@ -1537,6 +1537,15 @@ body.light-theme table.table tbody tr:hover {
     border: 1px solid var(--border-color);
     max-width: 30px !important;
     max-height: 30px !important;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    position: relative;
+}
+
+.mini-image:hover {
+    transform: scale(1.1);
+    border-color: var(--accent-blue);
+    box-shadow: 0 0 8px rgba(0, 180, 255, 0.5);
 }
 
 .mini-image-placeholder {
@@ -1550,20 +1559,68 @@ body.light-theme table.table tbody tr:hover {
     justify-content: center;
     color: var(--text-secondary);
     font-size: 10px;
+    cursor: default;
 }
 
-/* Светлая тема для миниатюр */
-body.light-theme .mini-image {
-    border: 1px solid var(--border-color);
+/* Всплывающее окно с изображением */
+.image-popup {
+    position: absolute;
+    z-index: 10000;
+    display: none;
+    background: var(--bg-card);
+    border: 2px solid var(--accent-blue);
+    border-radius: 8px;
+    box-shadow: 0 8px 25px rgba(0, 180, 255, 0.3);
+    padding: 10px;
+    animation: fadeIn 0.3s ease;
+    max-width: 300px;
 }
 
-body.light-theme .mini-image-placeholder {
-    background-color: var(--bg-card-light);
-    border: 1px dashed var(--border-color);
-    color: var(--text-secondary);
+@keyframes fadeIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
 }
 
-/* Адаптивность для мобильных устройств */
+.image-popup-content {
+    max-width: 280px;
+    max-height: 280px;
+    object-fit: contain;
+    border-radius: 5px;
+}
+
+.image-popup-caption {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--text-primary);
+    text-align: center;
+    font-weight: 500;
+    max-width: 280px;
+    word-wrap: break-word;
+}
+
+/* Индикатор загрузки */
+.image-loading {
+    width: 280px;
+    height: 200px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent-blue);
+    font-size: 14px;
+}
+
+/* Светлая тема для всплывающего окна */
+body.light-theme .image-popup {
+    background: var(--bg-card);
+    border: 2px solid var(--accent-blue);
+    box-shadow: 0 8px 25px rgba(0, 123, 255, 0.3);
+}
+
+body.light-theme .image-popup-caption {
+    color: var(--text-primary);
+}
+
+/* Адаптивность */
 @media (max-width: 768px) {
     .mini-image {
         width: 25px !important;
@@ -1576,5 +1633,24 @@ body.light-theme .mini-image-placeholder {
         width: 25px !important;
         height: 25px !important;
         font-size: 8px;
+    }
+    
+    .image-popup {
+        max-width: 250px;
+    }
+    
+    .image-popup-content {
+        max-width: 230px;
+        max-height: 230px;
+    }
+    
+    .image-popup-caption {
+        max-width: 230px;
+        font-size: 11px;
+    }
+    
+    .image-loading {
+        width: 230px;
+        height: 160px;
     }
 }

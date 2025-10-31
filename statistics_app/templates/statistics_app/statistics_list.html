@@ -1704,6 +1704,93 @@
                 }
                 // Вызываем функцию оптимизации
                 optimizeColumnReorder();
+
+                // Функция для создания и управления всплывающим окном
+                function initImagePopups() {
+                    let popup = document.getElementById('imagePopup');
+                    
+                    // Создаем всплывающее окно если его нет
+                    if (!popup) {
+                        popup = document.createElement('div');
+                        popup.id = 'imagePopup';
+                        popup.className = 'image-popup';
+                        popup.innerHTML = `
+                            <div class="image-loading" style="display: none;">
+                                <i class="fas fa-spinner fa-spin"></i> Загрузка...
+                            </div>
+                            <img class="image-popup-content" style="display: none;">
+                            <div class="image-popup-caption"></div>
+                        `;
+                        document.body.appendChild(popup);
+                    }
+                    
+                    const popupImg = popup.querySelector('.image-popup-content');
+                    const popupCaption = popup.querySelector('.image-popup-caption');
+                    const popupLoading = popup.querySelector('.image-loading');
+                    
+                    // Обработчики для всех миниатюр
+                    document.querySelectorAll('.mini-image').forEach(function(img) {
+                        let hideTimeout;
+                        
+                        img.addEventListener('mouseenter', function(e) {
+                            clearTimeout(hideTimeout);
+                            
+                            const imgSrc = this.src;
+                            const productName = this.alt || this.closest('tr').querySelector('td:nth-child(4)')?.textContent || 'Изображение товара';
+                            
+                            // Позиционируем всплывающее окно
+                            const rect = this.getBoundingClientRect();
+                            popup.style.left = (rect.left + window.pageXOffset) + 'px';
+                            popup.style.top = (rect.bottom + window.pageYOffset + 5) + 'px';
+                            
+                            // Показываем индикатор загрузки
+                            popup.style.display = 'block';
+                            popupLoading.style.display = 'flex';
+                            popupImg.style.display = 'none';
+                            popupCaption.textContent = productName;
+                            
+                            // Загружаем изображение
+                            popupImg.onload = function() {
+                                popupLoading.style.display = 'none';
+                                popupImg.style.display = 'block';
+                            };
+                            
+                            popupImg.onerror = function() {
+                                popupLoading.style.display = 'none';
+                                popupCaption.textContent = 'Ошибка загрузки изображения';
+                            };
+                            
+                            popupImg.src = imgSrc;
+                        });
+                        
+                        img.addEventListener('mouseleave', function() {
+                            // Задержка перед скрытием для плавного перехода
+                            hideTimeout = setTimeout(() => {
+                                popup.style.display = 'none';
+                            }, 300);
+                        });
+                        
+                        // Предотвращаем скрытие при наведении на само всплывающее окно
+                        popup.addEventListener('mouseenter', function() {
+                            clearTimeout(hideTimeout);
+                        });
+                        
+                        popup.addEventListener('mouseleave', function() {
+                            hideTimeout = setTimeout(() => {
+                                popup.style.display = 'none';
+                            }, 300);
+                        });
+                    });
+                }
+
+                // Инициализация при загрузке страницы
+                document.addEventListener('DOMContentLoaded', function() {
+                    // Ждем немного для инициализации DataTables
+                    setTimeout(initImagePopups, 500);
+                });
+
+                // Также инициализируем при изменении темы
+                document.addEventListener('themeChanged', initImagePopups);
             </script>
         {% endif %}
         {% endif %}
