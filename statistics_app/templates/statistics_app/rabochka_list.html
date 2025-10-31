@@ -470,48 +470,30 @@
     </div>
 {% endif %}
 <script>
-// Функция для применения зебровидности к сложным таблицам
-function applyZebraStriping() {
-    document.querySelectorAll('.table').forEach(table => {
-        const rows = table.querySelectorAll('tbody tr:not(.table-info):not(.table-warning)');
-        let visibleRowIndex = 0;
-        
-        rows.forEach((row) => {
-            // Пропускаем специальные строки (комментарии и форма добавления комментариев)
-            if (row.classList.contains('table-info') || row.classList.contains('table-warning')) {
-                return;
-            }
-            
-            // Сбрасываем фон
-            row.style.backgroundColor = '';
-            
-            // Чередуем цвета только для обычных строк
-            if (visibleRowIndex % 2 === 1) {
-                if (document.body.classList.contains('light-theme')) {
-                    row.style.backgroundColor = 'var(--bg-card-light)';
-                } else {
-                    row.style.backgroundColor = 'var(--bg-card-light)';
-                }
-            }
-            visibleRowIndex++;
+// Функция для обновления стилей таблиц при смене темы
+function refreshTableStyles() {
+    // Просто запускаем небольшую задержку для применения CSS стилей
+    setTimeout(function() {
+        document.querySelectorAll('.table').forEach(table => {
+            // Принудительная перерисовка
+            table.style.display = 'none';
+            void table.offsetWidth;
+            table.style.display = '';
         });
-    });
+    }, 50);
 }
 
-// Применяем зебровидность при загрузке и при смене темы
+// Удалите старую функцию applyZebraStriping и замените на:
 document.addEventListener('DOMContentLoaded', function() {
-    applyZebraStriping();
+    refreshTableStyles();
     
     // Переприменяем при смене темы
     const themeToggle = document.getElementById('theme-toggle');
     if (themeToggle) {
         themeToggle.addEventListener('change', function() {
-            setTimeout(applyZebraStriping, 100);
+            setTimeout(refreshTableStyles, 100);
         });
     }
 });
-
-// Также применяем при изменении размера окна (на всякий случай)
-window.addEventListener('resize', applyZebraStriping);
 </script>
 {% endblock %}
