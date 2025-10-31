@@ -1523,3 +1523,49 @@ body.light-theme .table tbody tr.table-warning:nth-of-type(even):hover,
 body.light-theme .table tbody tr.table-warning:nth-of-type(odd):hover {
     background-color: rgba(255, 123, 0, 0.2) !important;
 }
+
+/* ДОПОЛНИТЕЛЬНЫЕ СТИЛИ ДЛЯ НАДЕЖНОЙ РАБОТЫ ЗЕБРОВИДНОСТИ */
+.table tbody tr:not(.table-info):not(.table-warning) {
+    transition: background-color 0.2s ease;
+}
+
+/* Гарантированная зебровидность через CSS */
+.table tbody tr:not(.table-info):not(.table-warning):nth-child(odd) {
+    background-color: var(--bg-card) !important;
+}
+
+.table tbody tr:not(.table-info):not(.table-warning):nth-child(even) {
+    background-color: var(--bg-card-light) !important;
+}
+
+/* Hover эффекты */
+.table tbody tr:not(.table-info):not(.table-warning):hover {
+    background-color: rgba(0, 180, 255, 0.1) !important;
+}
+
+/* Светлая тема */
+body.light-theme .table tbody tr:not(.table-info):not(.table-warning):hover {
+    background-color: rgba(0, 123, 255, 0.1) !important;
+}
+
+/* Переопределение для специальных строк */
+.table tbody tr.table-info,
+.table tbody tr.table-warning {
+    background-color: inherit !important;
+}
+
+.table tbody tr.table-info:hover {
+    background-color: rgba(0, 180, 255, 0.3) !important;
+}
+
+.table tbody tr.table-warning:hover {
+    background-color: rgba(255, 123, 0, 0.2) !important;
+}
+
+body.light-theme .table tbody tr.table-info:hover {
+    background-color: rgba(0, 123, 255, 0.25) !important;
+}
+
+body.light-theme .table tbody tr.table-warning:hover {
+    background-color: rgba(255, 123, 0, 0.2) !important;
+}

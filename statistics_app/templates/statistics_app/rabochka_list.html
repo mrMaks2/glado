@@ -470,61 +470,155 @@
     </div>
 {% endif %}
 <script>
-// Функция для коррекции зебровидности в таблицах с rowspan
-function fixRowspanZebra() {
+// Функция для применения зебровидности к сложным таблицам
+function applyZebraStriping() {
     document.querySelectorAll('.table').forEach(table => {
         const rows = table.querySelectorAll('tbody tr:not(.table-info):not(.table-warning)');
-        let visibleIndex = 0;
+        let visibleRowIndex = 0;
         
-        rows.forEach(row => {
-            // Пропускаем строки с rowspan (они считаются как одна видимая строка)
-            const hasRowspan = row.querySelector('td[rowspan]');
-            
-            if (!hasRowspan) {
-                // Сбрасываем фон
-                row.style.backgroundColor = '';
-                
-                // Применяем зебровидность
-                if (visibleIndex % 2 === 1) {
-                    row.style.backgroundColor = 'var(--bg-card-light)';
-                }
-                visibleIndex++;
-            } else {
-                // Для строк с rowspan сбрасываем любой установленный фон
-                row.style.backgroundColor = '';
+        rows.forEach((row) => {
+            // Пропускаем специальные строки (комментарии и форма добавления комментариев)
+            if (row.classList.contains('table-info') || row.classList.contains('table-warning')) {
+                return;
             }
+            
+            // Сбрасываем фон
+            row.style.backgroundColor = '';
+            
+            // Чередуем цвета только для обычных строк
+            if (visibleRowIndex % 2 === 1) {
+                row.style.backgroundColor = 'var(--bg-card-light)';
+            } else {
+                row.style.backgroundColor = 'var(--bg-card)';
+            }
+            visibleRowIndex++;
         });
     });
 }
 
-// Применяем при загрузке и смене темы
-document.addEventListener('DOMContentLoaded', function() {
-    fixRowspanZebra();
+// Функция для применения hover эффектов
+function applyHoverEffects() {
+    document.querySelectorAll('.table tbody tr:not(.table-info):not(.table-warning)').forEach(row => {
+        // Сохраняем оригинальный цвет фона
+        const originalColor = row.style.backgroundColor || getComputedStyle(row).backgroundColor;
+        
+        // Удаляем старые обработчики
+        row.onmouseenter = null;
+        row.onmouseleave = null;
+        
+        // Добавляем новые обработчики
+        row.onmouseenter = function() {
+            this.style.backgroundColor = document.body.classList.contains('light-theme') 
+                ? 'rgba(0, 123, 255, 0.1)' 
+                : 'rgba(0, 180, 255, 0.1)';
+        };
+        
+        row.onmouseleave = function() {
+            // Восстанавливаем оригинальный цвет
+            this.style.backgroundColor = originalColor;
+        };
+    });
+}
+
+// Функция для получения правильного цвета строки на основе позиции
+function getRowBackgroundColor(row) {
+    const rows = row.parentElement.querySelectorAll('tr:not(.table-info):not(.table-warning)');
+    const index = Array.from(rows).indexOf(row);
     
-    // Наблюдаем за изменениями в таблицах
+    return index % 2 === 1 ? 'var(--bg-card-light)' : 'var(--bg-card)';
+}
+
+// Улучшенная версия функции hover эффектов
+function applyEnhancedHoverEffects() {
+    document.querySelectorAll('.table tbody tr:not(.table-info):not(.table-warning)').forEach(row => {
+        // Удаляем старые обработчики
+        row.onmouseenter = null;
+        row.onmouseleave = null;
+        
+        // Добавляем новые обработчики
+        row.onmouseenter = function() {
+            this.dataset.originalColor = this.style.backgroundColor || getComputedStyle(this).backgroundColor;
+            this.style.backgroundColor = document.body.classList.contains('light-theme') 
+                ? 'rgba(0, 123, 255, 0.1)' 
+                : 'rgba(0, 180, 255, 0.1)';
+        };
+        
+        row.onmouseleave = function() {
+            // Восстанавливаем оригинальный цвет на основе позиции строки
+            const rows = this.parentElement.querySelectorAll('tr:not(.table-info):not(.table-warning)');
+            const index = Array.from(rows).indexOf(this);
+            
+            if (index % 2 === 1) {
+                this.style.backgroundColor = 'var(--bg-card-light)';
+            } else {
+                this.style.backgroundColor = 'var(--bg-card)';
+            }
+        };
+    });
+}
+
+// Комплексная функция для применения всех стилей таблиц
+function refreshTableStyles() {
+    applyZebraStriping();
+    applyEnhancedHoverEffects();
+    
+    // Принудительно перерисовываем таблицы
+    document.querySelectorAll('.table').forEach(table => {
+        table.style.display = 'none';
+        table.offsetHeight; // Принудительная перерисовка
+        table.style.display = '';
+    });
+}
+
+// Применяем зебровидность и hover эффекты при загрузке
+document.addEventListener('DOMContentLoaded', function() {
+    refreshTableStyles();
+    
+    // Переприменяем при смене темы
+    const themeToggle = document.getElementById('theme-toggle');
+    if (themeToggle) {
+        themeToggle.addEventListener('change', function() {
+            // Даем время для применения CSS переменных
+            setTimeout(() => {
+                refreshTableStyles();
+            }, 150);
+        });
+    }
+});
+
+// Также применяем при изменении размера окна
+window.addEventListener('resize', function() {
+    refreshTableStyles();
+});
+
+// Применяем при динамических изменениях таблиц (если они есть)
+function observeTableChanges() {
     const observer = new MutationObserver(function(mutations) {
+        let shouldRefresh = false;
         mutations.forEach(function(mutation) {
             if (mutation.type === 'childList') {
-                setTimeout(fixRowspanZebra, 10);
+                shouldRefresh = true;
             }
         });
+        
+        if (shouldRefresh) {
+            setTimeout(refreshTableStyles, 50);
+        }
     });
     
     document.querySelectorAll('.table').forEach(table => {
         observer.observe(table, { childList: true, subtree: true });
     });
-});
+}
 
-// Обновляем при смене темы
-document.addEventListener('themeChanged', fixRowspanZebra);
+// Запускаем наблюдение за изменениями
+document.addEventListener('DOMContentLoaded', observeTableChanges);
 
-// Создаем кастомное событие для смены темы
-const originalThemeHandler = document.getElementById('theme-toggle').onchange;
-document.getElementById('theme-toggle').onchange = function(e) {
-    if (originalThemeHandler) originalThemeHandler.call(this, e);
-    setTimeout(function() {
-        document.dispatchEvent(new CustomEvent('themeChanged'));
-    }, 100);
-};
+// Дополнительно: обновляем стили при загрузке AJAX контента
+if (typeof jQuery !== 'undefined') {
+    $(document).ajaxComplete(function() {
+        setTimeout(refreshTableStyles, 100);
+    });
+}
 </script>
 {% endblock %}
