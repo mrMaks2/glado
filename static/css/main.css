@@ -1528,20 +1528,20 @@ body.light-theme table.table tbody tr:hover {
     background-color: rgba(0, 123, 255, 0.1) !important;
 }
 
-/* Добавьте в конец файла main.css */
-
 /* СТИЛИ ДЛЯ МИНИАТЮРНЫХ ИЗОБРАЖЕНИЙ */
 .mini-image {
-    width: 30px;
-    height: 30px;
-    object-fit: cover;
+    width: 30px !important;
+    height: 30px !important;
+    object-fit: cover !important;
     border-radius: 3px;
     border: 1px solid var(--border-color);
+    max-width: 30px !important;
+    max-height: 30px !important;
 }
 
 .mini-image-placeholder {
-    width: 30px;
-    height: 30px;
+    width: 30px !important;
+    height: 30px !important;
     background-color: var(--bg-card-light);
     border: 1px dashed var(--border-color);
     border-radius: 3px;
@@ -1566,13 +1566,15 @@ body.light-theme .mini-image-placeholder {
 /* Адаптивность для мобильных устройств */
 @media (max-width: 768px) {
     .mini-image {
-        width: 25px;
-        height: 25px;
+        width: 25px !important;
+        height: 25px !important;
+        max-width: 25px !important;
+        max-height: 25px !important;
     }
     
     .mini-image-placeholder {
-        width: 25px;
-        height: 25px;
+        width: 25px !important;
+        height: 25px !important;
         font-size: 8px;
     }
 }

@@ -431,8 +431,10 @@
                                         <td>{{ day_stats.all.product_name }}</td>
                                         <td>
                                             {% if day_stats.all.img_url %}
-                                                <img src="{{ day_stats.all.img_url }}" alt="{{ day_stats.all.product_name }}" class="mini-image" 
-                                                    onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                                                <img src="{{ day_stats.all.img_url }}" alt="{{ day_stats.all.product_name }}" 
+                                                    class="mini-image" 
+                                                    style="width: 30px !important; height: 30px !important; object-fit: cover !important;"
+                                                    onerror="this.onerror=null; this.style.display='none';">
                                                 <div class="mini-image-placeholder" style="display: none;">
                                                     <i class="fas fa-image"></i>
                                                 </div>
