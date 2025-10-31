@@ -477,21 +477,33 @@ function fixRowspanZebra() {
         let visibleIndex = 0;
         
         rows.forEach(row => {
-            // Пропускаем строки с rowspan (они считаются как одна видимая строка)
-            const hasRowspan = row.querySelector('td[rowspan]');
+            // Проверяем, есть ли в строке ячейка с rowspan
+            const rowspanCells = row.querySelectorAll('td[rowspan]');
+            let hasLargeRowspan = false;
             
-            if (!hasRowspan) {
+            rowspanCells.forEach(cell => {
+                const rowspanValue = parseInt(cell.getAttribute('rowspan'));
+                if (rowspanValue > 1) {
+                    hasLargeRowspan = true;
+                }
+            });
+            
+            if (!hasLargeRowspan) {
                 // Сбрасываем фон
                 row.style.backgroundColor = '';
                 
                 // Применяем зебровидность
                 if (visibleIndex % 2 === 1) {
                     row.style.backgroundColor = 'var(--bg-card-light)';
+                } else {
+                    row.style.backgroundColor = 'var(--bg-card)';
                 }
                 visibleIndex++;
             } else {
-                // Для строк с rowspan сбрасываем любой установленный фон
+                // Для строк с большим rowspan сбрасываем любой установленный фон
+                // и не увеличиваем счетчик, так как эти строки занимают несколько визуальных позиций
                 row.style.backgroundColor = '';
+                // Пропускаем увеличение счетчика для этой строки
             }
         });
     });
@@ -519,12 +531,15 @@ document.addEventListener('DOMContentLoaded', function() {
 document.addEventListener('themeChanged', fixRowspanZebra);
 
 // Создаем кастомное событие для смены темы
-const originalThemeHandler = document.getElementById('theme-toggle').onchange;
-document.getElementById('theme-toggle').onchange = function(e) {
-    if (originalThemeHandler) originalThemeHandler.call(this, e);
-    setTimeout(function() {
-        document.dispatchEvent(new CustomEvent('themeChanged'));
-    }, 100);
-};
+const themeToggle = document.getElementById('theme-toggle');
+if (themeToggle) {
+    const originalThemeHandler = themeToggle.onchange;
+    themeToggle.onchange = function(e) {
+        if (originalThemeHandler) originalThemeHandler.call(this, e);
+        setTimeout(function() {
+            document.dispatchEvent(new CustomEvent('themeChanged'));
+        }, 100);
+    };
+}
 </script>
 {% endblock %}
