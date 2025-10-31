@@ -1405,24 +1405,35 @@
 
                     // Функция для применения зебровидности к группам строк
                     function applyStripedGroups() {
+                        console.log('Applying striped groups...');
+                        
                         var groupCounter = 0;
+                        var currentGroup = 0;
                         
                         $('#statsTable tbody tr').each(function(index) {
-                            if ($(this).hasClass('total-row')) {
-                                return; // Пропускаем итоговую строку
+                            var $row = $(this);
+                            
+                            // Пропускаем итоговую строку
+                            if ($row.hasClass('total-row')) {
+                                return;
                             }
                             
-                            // Если это родительская строка, увеличиваем счетчик группы
-                            if ($(this).hasClass('parent-row')) {
+                            // Если это родительская строка, начинаем новую группу
+                            if ($row.hasClass('parent-row')) {
                                 groupCounter++;
+                                currentGroup = groupCounter;
                             }
                             
                             // Определяем класс для всей группы
-                            var groupClass = groupCounter % 2 === 0 ? 'striped-group-1' : 'striped-group-2';
+                            var groupClass = currentGroup % 2 === 1 ? 'striped-group-1' : 'striped-group-2';
                             
                             // Удаляем предыдущие классы и применяем новый
-                            $(this).removeClass('striped-group-1 striped-group-2').addClass(groupClass);
+                            $row.removeClass('striped-group-1 striped-group-2').addClass(groupClass);
+                            
+                            console.log('Row', index, 'Group:', currentGroup, 'Class:', groupClass, 'Type:', $row.hasClass('parent-row') ? 'parent' : 'child');
                         });
+                        
+                        console.log('Total groups:', groupCounter);
                     }
 
                     // Функция для инициализации таблицы с правильным порядком строк
@@ -1435,20 +1446,21 @@
                         // Восстанавливаем строки в правильном порядке
                         tbody.append(rows);
 
+                        // Помечаем группы перед инициализацией DataTable
                         var groupCounter = 0;
                         
                         $('#' + tableId + ' tbody tr').each(function(index) {
-                            if ($(this).hasClass('total-row')) {
-                                return; // Пропускаем итоговую строку
+                            var $row = $(this);
+                            
+                            if ($row.hasClass('total-row')) {
+                                return;
                             }
                             
-                            // Если это родительская строка, увеличиваем счетчик группы
-                            if ($(this).hasClass('parent-row')) {
+                            if ($row.hasClass('parent-row')) {
                                 groupCounter++;
                             }
                             
-                            // Сохраняем номер группы в data-атрибуте
-                            $(this).attr('data-group', groupCounter);
+                            $row.attr('data-group', groupCounter);
                         });
 
                         var table = tableElement.DataTable({
@@ -1489,68 +1501,37 @@
                                 }
                             ],
                             colReorder: {
-                                // Ограничиваем ширину отображаемого элемента
                                 fixedColumnsRight: 0,
-                                // Отключаем анимацию для уменьшения визуального размера
                                 reorderCallback: function() {
-                                    // Принудительно обновляем отображение
                                     this.api().columns.adjust();
-                                    
-                                    // Применяем стили к клонированной таблице
-                                    setTimeout(function() {
-                                        $('.DTCR_clonedTable').each(function() {
-                                            var $clone = $(this);
-                                            $clone.css({
-                                                'max-width': '150px',
-                                                'min-width': 'auto', 
-                                                'width': 'auto'
-                                            });
-                                            
-                                            $clone.find('table').css({
-                                                'max-width': '150px',
-                                                'min-width': 'auto',
-                                                'width': 'auto'
-                                            });
-                                            
-                                            $clone.find('th').css({
-                                                'font-size': '10px',
-                                                'padding': '2px 6px',
-                                                'max-width': '140px',
-                                                'line-height': '1.1'
-                                            });
-                                        });
-                                    }, 10);
+                                    setTimeout(applyStripedGroups, 100);
                                 }
                             },
-                            responsive: false, // ОТКЛЮЧИТЬ RESPONSIVE для правильной работы прокрутки
+                            responsive: false,
                             paging: false,
                             searching: false,
                             info: false,
                             language: {
                                 url: '//cdn.datatables.net/plug-ins/1.13.1/i18n/ru.json'
                             },
-                            scrollX: true, // ВКЛЮЧИТЬ горизонтальную прокрутку
+                            scrollX: true,
                             scrollY: '70vh',
                             scrollCollapse: true,
                             fixedColumns: {
                                 left: 2
                             },
                             order: [],
-                            stripeClasses: [],
-                            autoWidth: false, // ОТКЛЮЧИТЬ авто-ширину
-                            // Убедитесь что таблица не пытается быть responsive
+                            stripeClasses: [], // Отключаем встроенную зебровидность DataTable
+                            autoWidth: false,
                             responsive: false,
-                            // Принудительно установить ширину
                             fnInitComplete: function() {
                                 this.api().columns.adjust();
                                 forceHorizontalScroll(tableId);
-                                applyStripedGroups(); // Применяем зебровидность после инициализации
+                                applyStripedGroups();
                             },
                             drawCallback: function(settings) {
-                                // Убеждаемся, что дочерние строки скрыты
-                                $('.' + tableId + '-child-row').addClass('hidden');
+                                $('.child-row').addClass('hidden');
                                 
-                                // Принудительное выравнивание ширины после перерисовки
                                 var headerTable = $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table');
                                 var bodyTable = $('#' + tableId + '_wrapper .dataTables_scrollBody table');
                                 
@@ -1558,30 +1539,66 @@
                                     headerTable.width(bodyTable.width());
                                 }
 
-                                // Принудительно обновляем прокрутку
                                 forceHorizontalScroll(tableId);
                                 this.api().columns.adjust();
-                                applyStripedGroups(); // Применяем зебровидность после перерисовки
+                                
+                                // Восстанавливаем группы после перерисовки
+                                setTimeout(function() {
+                                    var groupCounter = 0;
+                                    $('#statsTable tbody tr').each(function(index) {
+                                        var $row = $(this);
+                                        if ($row.hasClass('total-row')) return;
+                                        
+                                        if ($row.hasClass('parent-row')) {
+                                            groupCounter++;
+                                        }
+                                        $row.attr('data-group', groupCounter);
+                                    });
+                                    applyStripedGroups();
+                                }, 50);
                             },
                             createdRow: function (row, data, dataIndex) {
                                 // Восстанавливаем группу из data-атрибута
-                                var group = $(row).data('group');
+                                var $row = $(row);
+                                var group = $row.data('group');
                                 if (group) {
-                                    var groupClass = group % 2 === 0 ? 'striped-group-1' : 'striped-group-2';
-                                    $(row).addClass(groupClass);
+                                    var groupClass = group % 2 === 1 ? 'striped-group-1' : 'striped-group-2';
+                                    $row.addClass(groupClass);
                                 }
                             },
-                            
-                            rowCallback: function (row, data, index) {
-                                // Убеждаемся, что классы применяются после каждой перерисовки
-                                var group = $(row).data('group');
-                                if (group) {
-                                    var groupClass = group % 2 === 0 ? 'striped-group-1' : 'striped-group-2';
-                                    $(row).removeClass('striped-group-1 striped-group-2').addClass(groupClass);
-                                }
+                            rowCallback: function (row, data, dataIndex, rowIndex) {
+                                var $row = $(row);
+                                
+                                // Определяем тип строки и группу
+                                var isParentRow = $row.hasClass('parent-row');
+                                var isChildRow = $row.hasClass('child-row');
+                                var isTotalRow = $row.hasClass('total-row');
+                                
+                                if (isTotalRow) return;
+                                
+                                // Находим номер группы для этой строки
+                                var groupNumber = 0;
+                                var currentGroup = 0;
+                                
+                                $('#statsTable tbody tr').each(function(index) {
+                                    var $currentRow = $(this);
+                                    if ($currentRow.hasClass('total-row')) return;
+                                    
+                                    if ($currentRow.hasClass('parent-row')) {
+                                        currentGroup++;
+                                    }
+                                    
+                                    if ($currentRow.is($row)) {
+                                        groupNumber = currentGroup;
+                                        return false; // break loop
+                                    }
+                                });
+                                
+                                var groupClass = groupNumber % 2 === 1 ? 'striped-group-1' : 'striped-group-2';
+                                $row.removeClass('striped-group-1 striped-group-2').addClass(groupClass);
+                                $row.attr('data-group', groupNumber);
                             },
                             initComplete: function() {
-                                // Синхронизация ширины после инициализации
                                 var headerTable = $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table');
                                 var bodyTable = $('#' + tableId + '_wrapper .dataTables_scrollBody table');
                                 
@@ -1589,10 +1606,11 @@
                                     headerTable.width(bodyTable.width());
                                 }
 
-                                // Принудительно включаем прокрутку
                                 forceHorizontalScroll(tableId);
                                 this.api().columns.adjust();
-                                applyStripedGroups(); // Применяем зебровидность после полной инициализации
+                                
+                                // Финальное применение зебровидности
+                                setTimeout(applyStripedGroups, 200);
                             }
                         });
 
@@ -1606,7 +1624,7 @@
                                     headerTable.width(bodyTable.width());
                                 }
                                 table.columns.adjust();
-                                applyStripedGroups(); // Обновляем зебровидность при изменении видимости колонок
+                                setTimeout(applyStripedGroups, 100);
                             }, 100);
                         });
 
@@ -1618,7 +1636,7 @@
                         // Сохранение состояния таблицы
                         table.on('column-reorder', function(e, settings, details) {
                             localStorage.setItem(tableId + 'ColumnOrder', JSON.stringify(table.colReorder.order()));
-                            setTimeout(applyStripedGroups, 50); // Обновляем зебровидность после перестановки колонок
+                            setTimeout(applyStripedGroups, 100);
                         });
 
                         // Восстановление состояния при загрузке
@@ -1629,7 +1647,7 @@
 
                         // Обновляем зебровидность при других событиях
                         table.on('draw.dt', function() {
-                            setTimeout(applyStripedGroups, 50);
+                            setTimeout(applyStripedGroups, 100);
                         });
 
                         return table;
@@ -1637,7 +1655,6 @@
 
                     // Инициализация основной таблицы
                     var table = initDataTable('statsTable');
-                    setTimeout(optimizeColumnReorder, 100);
 
                     // Функция сброса настроек
                     function resetTableColumns() {
@@ -1651,7 +1668,6 @@
                         document.querySelectorAll('.change-cell').forEach(function(cell) {
                             const text = cell.textContent.trim();
                             
-                            // Удаляем предыдущие классы
                             cell.classList.remove('positive', 'negative');
                             
                             if (text === '-' || text === '0%') {
@@ -1663,36 +1679,26 @@
                             const isDrrCell = cell.classList.contains('drr-cell');
                             
                             if (text.includes('+')) {
-                                if (isDrrCell) {
-                                    cell.classList.add('positive');
-                                } else {
-                                    cell.classList.add('positive');
-                                }
+                                cell.classList.add(isDrrCell ? 'negative' : 'positive');
                             } else if (text.includes('-')) {
-                                if (isDrrCell) {
-                                    cell.classList.add('negative');
-                                } else {
-                                    cell.classList.add('negative');
-                                }
+                                cell.classList.add(isDrrCell ? 'positive' : 'negative');
                             }
                             
-                            // Убираем inline стили, чтобы работали CSS классы
                             cell.style.backgroundColor = '';
                             cell.style.color = '';
                         });
                     }
 
-                    applyChangeCellColoring();
+                    // Применяем окраску ячеек изменений
+                    setTimeout(applyChangeCellColoring, 300);
 
                     function optimizeColumnReorder() {
-                        // Переопределяем создание клонированной таблицы
                         if ($.fn.dataTable.ColReorder) {
                             var originalCreate = $.fn.dataTable.ColReorder.prototype._createClone;
                             
                             $.fn.dataTable.ColReorder.prototype._createClone = function ( cell ) {
                                 var clone = originalCreate.call(this, cell);
                                 
-                                // Применяем стили к клонированной таблице
                                 setTimeout(function() {
                                     $('.DTCR_clonedTable').each(function() {
                                         var $clone = $(this);
@@ -1721,7 +1727,6 @@
                             };
                         }
                         
-                        // Также применяем стили при каждом движении мыши
                         $(document).on('mousemove', function() {
                             $('.DTCR_clonedTable').each(function() {
                                 var $clone = $(this);
@@ -1748,8 +1753,8 @@
                             });
                         });
                     }
-                    // Вызываем функцию оптимизации
-                    optimizeColumnReorder();
+                    
+                    setTimeout(optimizeColumnReorder, 100);
                 });
             </script>
         {% endif %}
