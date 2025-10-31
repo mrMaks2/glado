@@ -1514,3 +1514,16 @@ body.light-theme .table tbody tr.table-warning:hover {
 body.light-theme .table tbody tr:nth-child(odd) {
     background-color: var(--bg-card) !important;
 }
+
+/* Супер-специфичные селекторы */
+body.light-theme table.table tbody tr:nth-of-type(even) {
+    background-color: var(--bg-card-light) !important;
+}
+
+body.light-theme table.table tbody tr:nth-of-type(odd) {
+    background-color: var(--bg-card) !important;
+}
+
+body.light-theme table.table tbody tr:hover {
+    background-color: rgba(0, 123, 255, 0.1) !important;
+}
