@@ -1447,16 +1447,11 @@ th[style*="writing-mode: vertical-lr"] span {
 }
 
 /* СТИЛИ ДЛЯ ЗЕБРОВИДНОЙ ТАБЛИЦЫ - ГРУППАМИ СТРОК */
-/* Все строки подряд: каждая группа из 3 строк имеет одинаковый цвет */
-#statsTable tbody tr:nth-child(6n+1),
-#statsTable tbody tr:nth-child(6n+2),
-#statsTable tbody tr:nth-child(6n+3) {
+.striped-group-1 {
     background-color: var(--bg-card) !important;
 }
 
-#statsTable tbody tr:nth-child(6n+4),
-#statsTable tbody tr:nth-child(6n+5),
-#statsTable tbody tr:nth-child(6n+6) {
+.striped-group-2 {
     background-color: var(--bg-card-light) !important;
 }
 
@@ -1466,15 +1461,11 @@ th[style*="writing-mode: vertical-lr"] span {
 }
 
 /* Для светлой темы */
-body.light-theme #statsTable tbody tr:nth-child(6n+1),
-body.light-theme #statsTable tbody tr:nth-child(6n+2),
-body.light-theme #statsTable tbody tr:nth-child(6n+3) {
+body.light-theme .striped-group-1 {
     background-color: var(--bg-card) !important;
 }
 
-body.light-theme #statsTable tbody tr:nth-child(6n+4),
-body.light-theme #statsTable tbody tr:nth-child(6n+5),
-body.light-theme #statsTable tbody tr:nth-child(6n+6) {
+body.light-theme .striped-group-2 {
     background-color: var(--bg-card-light) !important;
 }
 

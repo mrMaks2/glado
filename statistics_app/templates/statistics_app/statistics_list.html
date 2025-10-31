@@ -1575,6 +1575,42 @@
 
                 });
 
+                // Функция для применения зебровидности группами
+                function applyStripedGroups() {
+                    let groupCounter = 0;
+                    let groupClass = 'striped-group-1';
+                    
+                    $('#statsTable tbody tr').each(function(index) {
+                        // Пропускаем итоговую строку
+                        if ($(this).hasClass('total-row')) {
+                            return;
+                        }
+                        
+                        // Меняем группу каждые 3 строки
+                        if (index % 3 === 0) {
+                            groupCounter++;
+                            groupClass = groupCounter % 2 === 1 ? 'striped-group-1' : 'striped-group-2';
+                        }
+                        
+                        // Удаляем предыдущие классы и добавляем новый
+                        $(this).removeClass('striped-group-1 striped-group-2').addClass(groupClass);
+                    });
+                }
+
+                // Вызываем функцию после инициализации DataTable
+                setTimeout(function() {
+                    applyStripedGroups();
+                }, 100);
+
+                // Также вызываем при событиях DataTable
+                table.on('draw.dt', function() {
+                    setTimeout(applyStripedGroups, 50);
+                });
+
+                table.on('column-reorder', function() {
+                    setTimeout(applyStripedGroups, 50);
+                });
+
                 // Функция сброса настроек
                 function resetTableColumns() {
                     localStorage.removeItem('statsTableColumnOrder');
