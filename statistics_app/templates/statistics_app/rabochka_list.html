@@ -470,76 +470,163 @@
     </div>
 {% endif %}
 <script>
-// Функция для коррекции зебровидности в таблицах с rowspan
-function fixRowspanZebra() {
+// Улучшенная функция для применения зебровидности
+function applyZebraStriping() {
     document.querySelectorAll('.table').forEach(table => {
-        const rows = table.querySelectorAll('tbody tr:not(.table-info):not(.table-warning)');
-        let visibleIndex = 0;
+        const tbody = table.querySelector('tbody');
+        if (!tbody) return;
         
-        rows.forEach(row => {
-            // Проверяем, есть ли в строке ячейка с rowspan
-            const rowspanCells = row.querySelectorAll('td[rowspan]');
-            let hasLargeRowspan = false;
+        const rows = Array.from(tbody.querySelectorAll('tr:not(.table-info):not(.table-warning)'));
+        let visibleRowIndex = 0;
+        
+        rows.forEach((row, index) => {
+            // Пропускаем строки с rowspan (первая строка с изображением)
+            const hasRowspan = row.querySelector('td[rowspan]');
+            if (hasRowspan) {
+                return;
+            }
             
-            rowspanCells.forEach(cell => {
-                const rowspanValue = parseInt(cell.getAttribute('rowspan'));
-                if (rowspanValue > 1) {
-                    hasLargeRowspan = true;
-                }
-            });
+            // Сбрасываем фон
+            row.style.backgroundColor = '';
             
-            if (!hasLargeRowspan) {
-                // Сбрасываем фон
-                row.style.backgroundColor = '';
-                
-                // Применяем зебровидность
-                if (visibleIndex % 2 === 1) {
-                    row.style.backgroundColor = 'var(--bg-card-light)';
-                } else {
-                    row.style.backgroundColor = 'var(--bg-card)';
-                }
-                visibleIndex++;
+            // Применяем зебровидность
+            if (visibleRowIndex % 2 === 1) {
+                row.style.backgroundColor = 'var(--bg-card-light)';
             } else {
-                // Для строк с большим rowspan сбрасываем любой установленный фон
-                // и не увеличиваем счетчик, так как эти строки занимают несколько визуальных позиций
-                row.style.backgroundColor = '';
-                // Пропускаем увеличение счетчика для этой строки
+                row.style.backgroundColor = 'var(--bg-card)';
+            }
+            visibleRowIndex++;
+        });
+    });
+}
+
+// Улучшенная функция для hover эффектов
+function applyEnhancedHoverEffects() {
+    document.querySelectorAll('.table tbody tr:not(.table-info):not(.table-warning)').forEach(row => {
+        // Пропускаем строки с rowspan
+        const hasRowspan = row.querySelector('td[rowspan]');
+        if (hasRowspan) {
+            return;
+        }
+        
+        // Сохраняем исходный цвет
+        const originalColor = row.style.backgroundColor || getComputedStyle(row).backgroundColor;
+        
+        row.addEventListener('mouseenter', function() {
+            // Сохраняем текущий цвет перед изменением
+            this.dataset.originalBgColor = this.style.backgroundColor || getComputedStyle(this).backgroundColor;
+            
+            if (document.body.classList.contains('light-theme')) {
+                this.style.backgroundColor = 'rgba(0, 123, 255, 0.1)';
+            } else {
+                this.style.backgroundColor = 'rgba(0, 180, 255, 0.1)';
+            }
+        });
+        
+        row.addEventListener('mouseleave', function() {
+            // Восстанавливаем исходный цвет
+            if (this.dataset.originalBgColor) {
+                this.style.backgroundColor = this.dataset.originalBgColor;
+            } else {
+                // Если нет сохраненного цвета, определяем по позиции
+                const rows = Array.from(this.parentElement.querySelectorAll('tr:not(.table-info):not(.table-warning)'));
+                const filteredRows = rows.filter(r => !r.querySelector('td[rowspan]'));
+                const index = filteredRows.indexOf(this);
+                
+                if (index % 2 === 1) {
+                    this.style.backgroundColor = 'var(--bg-card-light)';
+                } else {
+                    this.style.backgroundColor = 'var(--bg-card)';
+                }
             }
         });
     });
 }
 
-// Применяем при загрузке и смене темы
-document.addEventListener('DOMContentLoaded', function() {
-    fixRowspanZebra();
-    
-    // Наблюдаем за изменениями в таблицах
-    const observer = new MutationObserver(function(mutations) {
-        mutations.forEach(function(mutation) {
-            if (mutation.type === 'childList') {
-                setTimeout(fixRowspanZebra, 10);
-            }
-        });
+// Функция для принудительного обновления всех стилей
+function refreshAllTableStyles() {
+    // Сначала сбрасываем все стили
+    document.querySelectorAll('.table tbody tr').forEach(row => {
+        row.style.backgroundColor = '';
+        row.style.transition = 'background-color 0.2s ease';
     });
     
+    // Затем применяем зебровидность
+    applyZebraStriping();
+    
+    // Затем применяем hover эффекты
+    applyEnhancedHoverEffects();
+    
+    // Принудительная перерисовка
     document.querySelectorAll('.table').forEach(table => {
-        observer.observe(table, { childList: true, subtree: true });
+        table.style.display = 'none';
+        void table.offsetHeight;
+        table.style.display = '';
     });
+}
+
+// Инициализация при загрузке
+document.addEventListener('DOMContentLoaded', function() {
+    // Даем время для полной загрузки DOM
+    setTimeout(() => {
+        refreshAllTableStyles();
+    }, 100);
+    
+    // Обработчик переключения темы
+    const themeToggle = document.getElementById('theme-toggle');
+    if (themeToggle) {
+        themeToggle.addEventListener('change', function() {
+            // Даем время для применения CSS переменных
+            setTimeout(() => {
+                refreshAllTableStyles();
+            }, 200);
+        });
+    }
 });
 
-// Обновляем при смене темы
-document.addEventListener('themeChanged', fixRowspanZebra);
+// Обновление при изменении размера окна
+window.addEventListener('resize', function() {
+    setTimeout(refreshAllTableStyles, 50);
+});
 
-// Создаем кастомное событие для смены темы
-const themeToggle = document.getElementById('theme-toggle');
-if (themeToggle) {
-    const originalThemeHandler = themeToggle.onchange;
-    themeToggle.onchange = function(e) {
-        if (originalThemeHandler) originalThemeHandler.call(this, e);
-        setTimeout(function() {
-            document.dispatchEvent(new CustomEvent('themeChanged'));
-        }, 100);
-    };
+// Наблюдение за изменениями в таблицах
+function observeTableChanges() {
+    const observer = new MutationObserver(function(mutations) {
+        let shouldRefresh = false;
+        mutations.forEach(function(mutation) {
+            if (mutation.type === 'childList' || mutation.type === 'attributes') {
+                shouldRefresh = true;
+            }
+        });
+        
+        if (shouldRefresh) {
+            setTimeout(refreshAllTableStyles, 50);
+        }
+    });
+    
+    document.querySelectorAll('.table').forEach(table => {
+        observer.observe(table, { 
+            childList: true, 
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['style', 'class']
+        });
+    });
 }
+
+// Запускаем наблюдение
+document.addEventListener('DOMContentLoaded', observeTableChanges);
+
+// Обновление при AJAX загрузках
+if (typeof jQuery !== 'undefined') {
+    $(document).ajaxComplete(function() {
+        setTimeout(refreshAllTableStyles, 100);
+    });
+}
+
+// Дополнительная инициализация для гарантии
+window.addEventListener('load', function() {
+    setTimeout(refreshAllTableStyles, 300);
+});
 </script>
 {% endblock %}
