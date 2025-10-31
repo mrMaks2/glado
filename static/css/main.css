@@ -1528,23 +1528,51 @@ body.light-theme table.table tbody tr:hover {
     background-color: rgba(0, 123, 255, 0.1) !important;
 }
 
+/* Добавьте в конец файла main.css */
+
+/* СТИЛИ ДЛЯ МИНИАТЮРНЫХ ИЗОБРАЖЕНИЙ */
 .mini-image {
-    width: 40px;
-    height: 40px;
+    width: 30px;
+    height: 30px;
     object-fit: cover;
-    border-radius: 4px;
-    border: 1px solid #dee2e6;
+    border-radius: 3px;
+    border: 1px solid var(--border-color);
 }
 
 .mini-image-placeholder {
-    width: 40px;
-    height: 40px;
-    background-color: #f8f9fa;
-    border: 1px dashed #dee2e6;
-    border-radius: 4px;
+    width: 30px;
+    height: 30px;
+    background-color: var(--bg-card-light);
+    border: 1px dashed var(--border-color);
+    border-radius: 3px;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #6c757d;
-    font-size: 12px;
+    color: var(--text-secondary);
+    font-size: 10px;
+}
+
+/* Светлая тема для миниатюр */
+body.light-theme .mini-image {
+    border: 1px solid var(--border-color);
+}
+
+body.light-theme .mini-image-placeholder {
+    background-color: var(--bg-card-light);
+    border: 1px dashed var(--border-color);
+    color: var(--text-secondary);
+}
+
+/* Адаптивность для мобильных устройств */
+@media (max-width: 768px) {
+    .mini-image {
+        width: 25px;
+        height: 25px;
+    }
+    
+    .mini-image-placeholder {
+        width: 25px;
+        height: 25px;
+        font-size: 8px;
+    }
 }
