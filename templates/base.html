@@ -309,139 +309,172 @@
     });
 
     document.addEventListener('DOMContentLoaded', function() {
-      const themeToggle = document.getElementById('theme-toggle');
-      const currentTheme = localStorage.getItem('theme') || 'dark';
-      
-      // Применяем сохраненную тему
-      if (currentTheme === 'light') {
-          document.body.classList.add('light-theme');
-          themeToggle.checked = true;
-      }
-
-      setTimeout(function() {
-          if (typeof applyChangeCellColoring === 'function') {
-              applyChangeCellColoring();
-          }
-      }, 500);
-      
-      // Функция для принудительного обновления стилей таблиц
-      function refreshTableStyles() {
-          // Принудительно перерисовываем все таблицы
-          document.querySelectorAll('.table').forEach(table => {
-              // Сохраняем текущие классы
-              const originalClasses = table.className;
-              
-              // Временно добавляем и убираем класс для принудительной перерисовки
-              table.classList.add('theme-refresh');
-              // Принудительная перерисовка
-              void table.offsetWidth;
-              table.classList.remove('theme-refresh');
-          });
-          
-          // Перекрашиваем ячейки и исправляем зебровидность
-          setTimeout(function() {
-              if (typeof applyChangeCellColoring === 'function') {
-                  applyChangeCellColoring();
-              }
-              if (typeof fixRowspanZebra === 'function') {
-                  fixRowspanZebra();
-              }
-          }, 50);
-      }
-      
-      // Обработчик переключения темы
-      themeToggle.addEventListener('change', function() {
-          if (this.checked) {
-              document.body.classList.add('light-theme');
-              localStorage.setItem('theme', 'light');
-              
-              // Отправляем запрос на сервер для сохранения темы в сессии
-              fetch('/theme/toggle/', {
-                  method: 'POST',
-                  headers: {
-                      'Content-Type': 'application/json',
-                      'X-CSRFToken': getCookie('csrftoken')
-                  },
-                  body: JSON.stringify({theme: 'light'})
-              }).then(() => {
-                  // Обновляем стили таблиц после успешного сохранения темы
-                  refreshTableStyles();
-              });
-          } else {
-              document.body.classList.remove('light-theme');
-              localStorage.setItem('theme', 'dark');
-              
-              // Отправляем запрос на сервер для сохранения темы в сессии
-              fetch('/theme/toggle/', {
-                  method: 'POST',
-                  headers: {
-                      'Content-Type': 'application/json',
-                      'X-CSRFToken': getCookie('csrftoken')
-                  },
-                  body: JSON.stringify({theme: 'dark'})
-              }).then(() => {
-                  // Обновляем стили таблиц после успешного сохранения темы
-                  refreshTableStyles();
-              });
-          }
-          
-          // Дублируем обновление на случай если запрос завершится быстро
-          setTimeout(refreshTableStyles, 100);
-      });
-      
-      // Функция для получения CSRF токена
-      function getCookie(name) {
-          let cookieValue = null;
-          if (document.cookie && document.cookie !== '') {
-              const cookies = document.cookie.split(';');
-              for (let i = 0; i < cookies.length; i++) {
-                  const cookie = cookies[i].trim();
-                  if (cookie.substring(0, name.length + 1) === (name + '=')) {
-                      cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
-                      break;
-                  }
-              }
-          }
-          return cookieValue;
-      }
-      
-      // Инициализируем стили таблиц при загрузке
-      setTimeout(refreshTableStyles, 200);
-  });
-
-    // Дополнительная гарантия работы при смене темы
-    document.addEventListener('DOMContentLoaded', function() {
         const themeToggle = document.getElementById('theme-toggle');
+        const currentTheme = localStorage.getItem('theme') || 'dark';
         
-        if (themeToggle) {
-            // Перехватываем изменение темы и принудительно обновляем таблицы
-            const originalHandler = themeToggle.onchange;
-            themeToggle.onchange = function(e) {
-                if (originalHandler) originalHandler.call(this, e);
-                
-                // Принудительное обновление через несколько этапов
-                setTimeout(() => {
-                    // Первое обновление
-                    if (window.applyReliableZebraStriping) {
-                        window.applyReliableZebraStriping();
-                    }
-                    
-                    // Второе обновление после полного применения CSS
-                    setTimeout(() => {
-                        if (window.applyReliableZebraStriping) {
-                            window.applyReliableZebraStriping();
-                        }
-                    }, 500);
-                }, 100);
-            };
+        // Применяем сохраненную тему
+        if (currentTheme === 'light') {
+            document.body.classList.add('light-theme');
+            themeToggle.checked = true;
         }
-        
-        // Глобальная функция для принудительного обновления
-        window.forceRefreshTables = function() {
+
+        // Функция для получения CSRF токена
+        function getCookie(name) {
+            let cookieValue = null;
+            if (document.cookie && document.cookie !== '') {
+                const cookies = document.cookie.split(';');
+                for (let i = 0; i < cookies.length; i++) {
+                    const cookie = cookies[i].trim();
+                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                        break;
+                    }
+                }
+            }
+            return cookieValue;
+        }
+
+        // Улучшенный обработчик переключения темы
+        if (themeToggle) {
+            themeToggle.addEventListener('change', function() {
+                if (this.checked) {
+                    document.body.classList.add('light-theme');
+                    localStorage.setItem('theme', 'light');
+                    
+                    // Отправляем запрос на сервер для сохранения темы в сессии
+                    fetch('/theme/toggle/', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRFToken': getCookie('csrftoken')
+                        },
+                        body: JSON.stringify({theme: 'light'})
+                    }).then(() => {
+                        // Обновляем стили таблиц после успешного сохранения темы
+                        refreshTableStyles();
+                    });
+                } else {
+                    document.body.classList.remove('light-theme');
+                    localStorage.setItem('theme', 'dark');
+                    
+                    // Отправляем запрос на сервер для сохранения темы в сессии
+                    fetch('/theme/toggle/', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRFToken': getCookie('csrftoken')
+                        },
+                        body: JSON.stringify({theme: 'dark'})
+                    }).then(() => {
+                        // Обновляем стили таблиц после успешного сохранения темы
+                        refreshTableStyles();
+                    });
+                }
+                
+                // Принудительное обновление таблиц с несколькими задержками
+                setTimeout(() => {
+                    refreshTableStyles();
+                }, 100);
+                
+                setTimeout(() => {
+                    refreshTableStyles();
+                }, 300);
+                
+                setTimeout(() => {
+                    refreshTableStyles();
+                }, 500);
+            });
+        }
+
+        // Универсальная функция для обновления стилей таблиц
+        function refreshTableStyles() {
+            // Вызываем функцию зебровидности если она существует
             if (window.applyReliableZebraStriping) {
                 window.applyReliableZebraStriping();
             }
+            
+            // Вызываем альтернативную функцию если основная не существует
+            if (window.simpleZebraStriping) {
+                window.simpleZebraStriping();
+            }
+            
+            // Принудительно перерисовываем все таблицы
+            document.querySelectorAll('.table').forEach(table => {
+                // Временное скрытие/показ для принудительной перерисовки
+                const originalDisplay = table.style.display;
+                table.style.display = 'none';
+                void table.offsetHeight; // Принудительная перерисовка
+                table.style.display = originalDisplay || '';
+            });
+            
+            // Обновляем цвета ячеек если функция существует
+            if (typeof applyChangeCellColoring === 'function') {
+                setTimeout(() => {
+                    applyChangeCellColoring();
+                }, 50);
+            }
+        }
+
+        // Глобальная функция для принудительного обновления таблиц
+        window.forceRefreshTables = function() {
+            refreshTableStyles();
         };
+
+        // Инициализация при загрузке
+        setTimeout(() => {
+            refreshTableStyles();
+        }, 200);
+
+        // Наблюдатель за изменениями DOM для автоматического обновления таблиц
+        const observer = new MutationObserver(function(mutations) {
+            let shouldRefresh = false;
+            
+            mutations.forEach(function(mutation) {
+                if (mutation.type === 'childList') {
+                    mutation.addedNodes.forEach(function(node) {
+                        if (node.nodeType === 1 && (node.classList?.contains('table') || node.querySelector?.('.table'))) {
+                            shouldRefresh = true;
+                        }
+                    });
+                }
+                
+                // Обновляем при изменении класса body (смена темы)
+                if (mutation.type === 'attributes' && mutation.attributeName === 'class' && mutation.target === document.body) {
+                    shouldRefresh = true;
+                }
+            });
+            
+            if (shouldRefresh) {
+                setTimeout(refreshTableStyles, 100);
+            }
+        });
+
+        // Запускаем наблюдение
+        observer.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class']
+        });
+
+        // Периодическая проверка для гарантии работы
+        let lastThemeState = document.body.classList.contains('light-theme');
+        
+        setInterval(() => {
+            const currentThemeState = document.body.classList.contains('light-theme');
+            if (currentThemeState !== lastThemeState) {
+                lastThemeState = currentThemeState;
+                console.log(`Theme changed to ${currentThemeState ? 'light' : 'dark'}, refreshing tables...`);
+                refreshTableStyles();
+            }
+        }, 1000);
+
+        // Дублирующая инициализация после полной загрузки
+        window.addEventListener('load', function() {
+            setTimeout(() => {
+                refreshTableStyles();
+            }, 500);
+        });
     });
     </script>
   </body>
