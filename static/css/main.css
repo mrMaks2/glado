@@ -1482,3 +1482,12 @@ body.light-theme .table tbody tr:not(.table-info):not(.table-warning):nth-of-typ
 body.light-theme .table tbody tr:not(.table-info):not(.table-warning):hover {
     background-color: rgba(0, 123, 255, 0.1) !important;
 }
+
+/* Для светлой темы */
+body.light-theme .table tbody tr.table-info {
+    background-color: rgba(0, 123, 255, 0.15) !important;
+}
+
+body.light-theme .table tbody tr.table-warning {
+    background-color: rgba(255, 123, 0, 0.1) !important;
+}
