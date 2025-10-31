@@ -1412,6 +1412,25 @@
                         // Восстанавливаем строки в правильном порядке
                         tbody.append(rows);
 
+                        var groupCounter = 0;
+                        var groupIndex = 0;
+                        
+                        $('#' + tableId + ' tbody tr').each(function(index) {
+                            if ($(this).hasClass('total-row')) {
+                                return; // Пропускаем итоговую строку
+                            }
+                            
+                            if ($(this).hasClass('parent-row')) {
+                                groupCounter++;
+                                groupIndex = 0;
+                            } else {
+                                groupIndex++;
+                            }
+                            
+                            // Сохраняем номер группы в data-атрибуте
+                            $(this).attr('data-group', groupCounter);
+                        });
+
                         var table = tableElement.DataTable({
                             dom: '<"d-flex justify-content-between align-items-center mb-3"<"d-flex"B><"d-flex"f>>t',
                             buttons: [
@@ -1522,6 +1541,23 @@
                                 forceHorizontalScroll(tableId);
                                 this.api().columns.adjust();
                             },
+                            createdRow: function (row, data, dataIndex) {
+                                // Восстанавливаем группу из data-атрибута
+                                var group = $(row).data('group');
+                                if (group) {
+                                    var groupClass = group % 2 === 1 ? 'striped-group-1' : 'striped-group-2';
+                                    $(row).addClass(groupClass);
+                                }
+                            },
+                            
+                            rowCallback: function (row, data, index) {
+                                // Убеждаемся, что классы применяются после каждой перерисовки
+                                var group = $(row).data('group');
+                                if (group) {
+                                    var groupClass = group % 2 === 1 ? 'striped-group-1' : 'striped-group-2';
+                                    $(row).removeClass('striped-group-1 striped-group-2').addClass(groupClass);
+                                }
+                            },
                             initComplete: function() {
                                 // Синхронизация ширины после инициализации
                                 var headerTable = $('#' + tableId + '_wrapper .dataTables_scrollHeadInner table');
@@ -1575,24 +1611,19 @@
 
                 });
 
-                // Функция для применения зебровидности группами
-                function applyStripedGroups() {
-                    let groupCounter = 0;
-                    let groupClass = 'striped-group-1';
+                function forceStripedGroups() {
+                    var groupCounter = 0;
                     
                     $('#statsTable tbody tr').each(function(index) {
-                        // Пропускаем итоговую строку
                         if ($(this).hasClass('total-row')) {
                             return;
                         }
                         
-                        // Меняем группу каждые 3 строки
-                        if (index % 3 === 0) {
+                        if ($(this).hasClass('parent-row')) {
                             groupCounter++;
-                            groupClass = groupCounter % 2 === 1 ? 'striped-group-1' : 'striped-group-2';
                         }
                         
-                        // Удаляем предыдущие классы и добавляем новый
+                        var groupClass = groupCounter % 2 === 1 ? 'striped-group-1' : 'striped-group-2';
                         $(this).removeClass('striped-group-1 striped-group-2').addClass(groupClass);
                     });
                 }
