@@ -1402,6 +1402,29 @@
                             }
                         }, 100);
                     }
+
+                    function applyStripedGroups() {
+                        var groupCounter = 0;
+                        
+                        $('#statsTable tbody tr').each(function(index) {
+                            if ($(this).hasClass('total-row')) {
+                                return; // Пропускаем итоговую строку
+                            }
+                            
+                            // Если это родительская строка, увеличиваем счетчик группы
+                            if ($(this).hasClass('parent-row')) {
+                                groupCounter++;
+                            }
+                            
+                            // Определяем класс для всей группы
+                            var groupClass = groupCounter % 2 === 1 ? 'striped-group-1' : 'striped-group-2';
+                            
+                            // Удаляем предыдущие классы и применяем новый
+                            $(this).removeClass('striped-group-1 striped-group-2').addClass(groupClass);
+                        });
+                    }
+
+
                     // Функция для инициализации таблицы с правильным порядком строк
                     function initDataTable(tableId) {
                         // Сохраняем исходный порядок строк перед инициализацией DataTable
@@ -1413,23 +1436,21 @@
                         tbody.append(rows);
 
                         var groupCounter = 0;
-                        var groupIndex = 0;
-                        
+
                         $('#' + tableId + ' tbody tr').each(function(index) {
                             if ($(this).hasClass('total-row')) {
                                 return; // Пропускаем итоговую строку
                             }
                             
+                            // Если это родительская строка, увеличиваем счетчик группы
                             if ($(this).hasClass('parent-row')) {
                                 groupCounter++;
-                                groupIndex = 0;
-                            } else {
-                                groupIndex++;
                             }
                             
                             // Сохраняем номер группы в data-атрибуте
                             $(this).attr('data-group', groupCounter);
                         });
+
 
                         var table = tableElement.DataTable({
                             dom: '<"d-flex justify-content-between align-items-center mb-3"<"d-flex"B><"d-flex"f>>t',
@@ -1608,7 +1629,18 @@
                     // Инициализация основной таблицы
                     var table = initDataTable('statsTable');
                     setTimeout(optimizeColumnReorder, 100);
+                    setTimeout(function() {
+                        applyStripedGroups();
+                    }, 100);
 
+                    // Также вызываем при событиях DataTable
+                    table.on('draw.dt', function() {
+                        setTimeout(applyStripedGroups, 50);
+                    });
+
+                    table.on('column-reorder', function() {
+                        setTimeout(applyStripedGroups, 50);
+                    });
                 });
 
                 function forceStripedGroups() {

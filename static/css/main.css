@@ -1446,13 +1446,18 @@ th[style*="writing-mode: vertical-lr"] span {
     margin: 1rem 0;
 }
 
-/* СТИЛИ ДЛЯ ЗЕБРОВИДНОЙ ТАБЛИЦЫ */
+/* СТИЛИ ДЛЯ ЗЕБРОВИДНОЙ ТАБЛИЦЫ ПО ГРУППАМ */
 .striped-group-1 {
     background-color: var(--bg-card) !important;
 }
 
 .striped-group-2 {
     background-color: var(--bg-card-light) !important;
+}
+
+.striped-group-1:hover,
+.striped-group-2:hover {
+    background-color: rgba(0, 180, 255, 0.1) !important;
 }
 
 /* Для светлой темы */
@@ -1462,4 +1467,9 @@ body.light-theme .striped-group-1 {
 
 body.light-theme .striped-group-2 {
     background-color: var(--bg-card-light) !important;
+}
+
+body.light-theme .striped-group-1:hover,
+body.light-theme .striped-group-2:hover {
+    background-color: rgba(0, 123, 255, 0.1) !important;
 }
