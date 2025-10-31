@@ -470,163 +470,63 @@
     </div>
 {% endif %}
 <script>
-// Улучшенная функция для применения зебровидности
-function applyZebraStriping() {
+// Простая и надежная функция для зебровидности
+function simpleZebraStriping() {
     document.querySelectorAll('.table').forEach(table => {
-        const tbody = table.querySelector('tbody');
-        if (!tbody) return;
-        
-        const rows = Array.from(tbody.querySelectorAll('tr:not(.table-info):not(.table-warning)'));
-        let visibleRowIndex = 0;
+        const rows = table.querySelectorAll('tbody tr:not(.table-info):not(.table-warning)');
+        let dataRowIndex = 0;
         
         rows.forEach((row, index) => {
-            // Пропускаем строки с rowspan (первая строка с изображением)
-            const hasRowspan = row.querySelector('td[rowspan]');
-            if (hasRowspan) {
+            // Пропускаем первую строку с rowspan (изображение)
+            if (index === 0 && row.querySelector('td[rowspan="18"]')) {
                 return;
             }
             
-            // Сбрасываем фон
-            row.style.backgroundColor = '';
+            // Сбрасываем классы
+            row.classList.remove('dynamic-zebra-even', 'dynamic-zebra-odd');
             
-            // Применяем зебровидность
-            if (visibleRowIndex % 2 === 1) {
+            // Добавляем соответствующий класс
+            if (dataRowIndex % 2 === 1) {
+                row.classList.add('dynamic-zebra-even');
                 row.style.backgroundColor = 'var(--bg-card-light)';
             } else {
+                row.classList.add('dynamic-zebra-odd');
                 row.style.backgroundColor = 'var(--bg-card)';
             }
-            visibleRowIndex++;
-        });
-    });
-}
-
-// Улучшенная функция для hover эффектов
-function applyEnhancedHoverEffects() {
-    document.querySelectorAll('.table tbody tr:not(.table-info):not(.table-warning)').forEach(row => {
-        // Пропускаем строки с rowspan
-        const hasRowspan = row.querySelector('td[rowspan]');
-        if (hasRowspan) {
-            return;
-        }
-        
-        // Сохраняем исходный цвет
-        const originalColor = row.style.backgroundColor || getComputedStyle(row).backgroundColor;
-        
-        row.addEventListener('mouseenter', function() {
-            // Сохраняем текущий цвет перед изменением
-            this.dataset.originalBgColor = this.style.backgroundColor || getComputedStyle(this).backgroundColor;
+            dataRowIndex++;
             
-            if (document.body.classList.contains('light-theme')) {
-                this.style.backgroundColor = 'rgba(0, 123, 255, 0.1)';
-            } else {
-                this.style.backgroundColor = 'rgba(0, 180, 255, 0.1)';
-            }
-        });
-        
-        row.addEventListener('mouseleave', function() {
-            // Восстанавливаем исходный цвет
-            if (this.dataset.originalBgColor) {
-                this.style.backgroundColor = this.dataset.originalBgColor;
-            } else {
-                // Если нет сохраненного цвета, определяем по позиции
-                const rows = Array.from(this.parentElement.querySelectorAll('tr:not(.table-info):not(.table-warning)'));
-                const filteredRows = rows.filter(r => !r.querySelector('td[rowspan]'));
-                const index = filteredRows.indexOf(this);
-                
-                if (index % 2 === 1) {
+            // Добавляем hover эффект
+            row.addEventListener('mouseenter', function() {
+                this.classList.add('dynamic-hover');
+                if (document.body.classList.contains('light-theme')) {
+                    this.style.backgroundColor = 'rgba(0, 123, 255, 0.15)';
+                } else {
+                    this.style.backgroundColor = 'rgba(0, 180, 255, 0.15)';
+                }
+            });
+            
+            row.addEventListener('mouseleave', function() {
+                this.classList.remove('dynamic-hover');
+                if (this.classList.contains('dynamic-zebra-even')) {
                     this.style.backgroundColor = 'var(--bg-card-light)';
                 } else {
                     this.style.backgroundColor = 'var(--bg-card)';
                 }
-            }
+            });
         });
     });
 }
 
-// Функция для принудительного обновления всех стилей
-function refreshAllTableStyles() {
-    // Сначала сбрасываем все стили
-    document.querySelectorAll('.table tbody tr').forEach(row => {
-        row.style.backgroundColor = '';
-        row.style.transition = 'background-color 0.2s ease';
-    });
-    
-    // Затем применяем зебровидность
-    applyZebraStriping();
-    
-    // Затем применяем hover эффекты
-    applyEnhancedHoverEffects();
-    
-    // Принудительная перерисовка
-    document.querySelectorAll('.table').forEach(table => {
-        table.style.display = 'none';
-        void table.offsetHeight;
-        table.style.display = '';
-    });
-}
-
-// Инициализация при загрузке
+// Инициализация
 document.addEventListener('DOMContentLoaded', function() {
-    // Даем время для полной загрузки DOM
-    setTimeout(() => {
-        refreshAllTableStyles();
-    }, 100);
+    simpleZebraStriping();
     
-    // Обработчик переключения темы
     const themeToggle = document.getElementById('theme-toggle');
     if (themeToggle) {
         themeToggle.addEventListener('change', function() {
-            // Даем время для применения CSS переменных
-            setTimeout(() => {
-                refreshAllTableStyles();
-            }, 200);
+            setTimeout(simpleZebraStriping, 200);
         });
     }
-});
-
-// Обновление при изменении размера окна
-window.addEventListener('resize', function() {
-    setTimeout(refreshAllTableStyles, 50);
-});
-
-// Наблюдение за изменениями в таблицах
-function observeTableChanges() {
-    const observer = new MutationObserver(function(mutations) {
-        let shouldRefresh = false;
-        mutations.forEach(function(mutation) {
-            if (mutation.type === 'childList' || mutation.type === 'attributes') {
-                shouldRefresh = true;
-            }
-        });
-        
-        if (shouldRefresh) {
-            setTimeout(refreshAllTableStyles, 50);
-        }
-    });
-    
-    document.querySelectorAll('.table').forEach(table => {
-        observer.observe(table, { 
-            childList: true, 
-            subtree: true,
-            attributes: true,
-            attributeFilter: ['style', 'class']
-        });
-    });
-}
-
-// Запускаем наблюдение
-document.addEventListener('DOMContentLoaded', observeTableChanges);
-
-// Обновление при AJAX загрузках
-if (typeof jQuery !== 'undefined') {
-    $(document).ajaxComplete(function() {
-        setTimeout(refreshAllTableStyles, 100);
-    });
-}
-
-// Дополнительная инициализация для гарантии
-window.addEventListener('load', function() {
-    setTimeout(refreshAllTableStyles, 300);
 });
 </script>
 {% endblock %}
