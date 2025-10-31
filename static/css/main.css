@@ -1446,39 +1446,21 @@ th[style*="writing-mode: vertical-lr"] span {
     margin: 1rem 0;
 }
 
-/* СТИЛИ ДЛЯ ЗЕБРОВИДНОЙ ТАБЛИЦЫ - ТОЛЬКО РОДИТЕЛЬСКИЕ СТРОКИ */
-#statsTable tbody tr.parent-row:nth-child(odd) {
+/* СТИЛИ ДЛЯ ЗЕБРОВИДНОЙ ТАБЛИЦЫ - ГРУППАМИ СТРОК */
+/* Группы по 3 строки (родитель + 2 дочерних) */
+#statsTable tbody tr.parent-row:nth-child(6n+1),
+#statsTable tbody tr.parent-row:nth-child(6n+1) + tr.child-row,
+#statsTable tbody tr.parent-row:nth-child(6n+1) + tr.child-row + tr.child-row {
     background-color: var(--bg-card) !important;
 }
 
-#statsTable tbody tr.parent-row:nth-child(even) {
-    background-color: var(--bg-card-light) !important;
-}
-
-/* Дочерние строки наследуют цвет родительских строк */
-#statsTable tbody tr.parent-row.shown,
-#statsTable tbody tr.parent-row.shown + tr.child-row,
-#statsTable tbody tr.parent-row.shown + tr.child-row + tr.child-row {
-    background-color: inherit !important;
-}
-
-/* Убедимся, что дочерние строки при скрытии наследуют цвет родителя */
-#statsTable tbody tr.parent-row:nth-child(odd) + tr.child-row.hidden,
-#statsTable tbody tr.parent-row:nth-child(odd) + tr.child-row.hidden + tr.child-row.hidden {
-    background-color: var(--bg-card) !important;
-}
-
-#statsTable tbody tr.parent-row:nth-child(even) + tr.child-row.hidden,
-#statsTable tbody tr.parent-row:nth-child(even) + tr.child-row.hidden + tr.child-row.hidden {
+#statsTable tbody tr.parent-row:nth-child(6n+4),
+#statsTable tbody tr.parent-row:nth-child(6n+4) + tr.child-row,
+#statsTable tbody tr.parent-row:nth-child(6n+4) + tr.child-row + tr.child-row {
     background-color: var(--bg-card-light) !important;
 }
 
 /* Убедимся, что hover эффекты работают поверх зебры */
-#statsTable tbody tr.parent-row:hover {
-    background-color: rgba(0, 180, 255, 0.1) !important;
-}
-
-/* При hover на родительской строке, дочерние тоже подсвечиваются */
 #statsTable tbody tr.parent-row:hover,
 #statsTable tbody tr.parent-row:hover + tr.child-row,
 #statsTable tbody tr.parent-row:hover + tr.child-row + tr.child-row {
@@ -1486,26 +1468,16 @@ th[style*="writing-mode: vertical-lr"] span {
 }
 
 /* Для светлой темы */
-body.light-theme #statsTable tbody tr.parent-row:nth-child(odd) {
+body.light-theme #statsTable tbody tr.parent-row:nth-child(6n+1),
+body.light-theme #statsTable tbody tr.parent-row:nth-child(6n+1) + tr.child-row,
+body.light-theme #statsTable tbody tr.parent-row:nth-child(6n+1) + tr.child-row + tr.child-row {
     background-color: var(--bg-card) !important;
 }
 
-body.light-theme #statsTable tbody tr.parent-row:nth-child(even) {
+body.light-theme #statsTable tbody tr.parent-row:nth-child(6n+4),
+body.light-theme #statsTable tbody tr.parent-row:nth-child(6n+4) + tr.child-row,
+body.light-theme #statsTable tbody tr.parent-row:nth-child(6n+4) + tr.child-row + tr.child-row {
     background-color: var(--bg-card-light) !important;
-}
-
-body.light-theme #statsTable tbody tr.parent-row:nth-child(odd) + tr.child-row.hidden,
-body.light-theme #statsTable tbody tr.parent-row:nth-child(odd) + tr.child-row.hidden + tr.child-row.hidden {
-    background-color: var(--bg-card) !important;
-}
-
-body.light-theme #statsTable tbody tr.parent-row:nth-child(even) + tr.child-row.hidden,
-body.light-theme #statsTable tbody tr.parent-row:nth-child(even) + tr.child-row.hidden + tr.child-row.hidden {
-    background-color: var(--bg-card-light) !important;
-}
-
-body.light-theme #statsTable tbody tr.parent-row:hover {
-    background-color: rgba(0, 123, 255, 0.1) !important;
 }
 
 body.light-theme #statsTable tbody tr.parent-row:hover,
