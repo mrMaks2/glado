@@ -470,106 +470,61 @@
     </div>
 {% endif %}
 <script>
-// Надежная функция для применения зебровидности с реальными цветами
-function applyReliableZebraStriping() {
-    console.log('Applying zebra striping...');
-    
-    // Получаем реальные значения CSS переменных
-    const styles = getComputedStyle(document.body);
-    const bgCard = styles.getPropertyValue('--bg-card').trim();
-    const bgCardLight = styles.getPropertyValue('--bg-card-light').trim();
-    const isLightTheme = document.body.classList.contains('light-theme');
-    
-    console.log('Theme:', isLightTheme ? 'light' : 'dark');
-    console.log('--bg-card:', bgCard);
-    console.log('--bg-card-light:', bgCardLight);
-    
+// Функция для коррекции зебровидности в таблицах с rowspan
+function fixRowspanZebra() {
     document.querySelectorAll('.table').forEach(table => {
-        const tbody = table.querySelector('tbody');
-        if (!tbody) return;
+        const rows = table.querySelectorAll('tbody tr:not(.table-info):not(.table-warning)');
+        let visibleIndex = 0;
         
-        // Находим все строки данных (исключая специальные)
-        const dataRows = Array.from(tbody.querySelectorAll('tr:not(.table-info):not(.table-warning)'));
-        
-        // Фильтруем строки с данными (исключаем строку с rowspan)
-        const filteredRows = dataRows.filter(row => !row.querySelector('td[rowspan="18"]'));
-        
-        console.log(`Found ${filteredRows.length} data rows for zebra striping`);
-        
-        // Применяем зебровидность
-        filteredRows.forEach((row, index) => {
-            // Удаляем предыдущие атрибуты
-            row.removeAttribute('data-zebra-type');
+        rows.forEach(row => {
+            // Пропускаем строки с rowspan (они считаются как одна видимая строка)
+            const hasRowspan = row.querySelector('td[rowspan]');
             
-            // Определяем тип строки (четная/нечетная)
-            const zebraType = index % 2 === 0 ? 'odd' : 'even';
-            row.setAttribute('data-zebra-type', zebraType);
-            
-            // Принудительно устанавливаем цвет через реальные значения
-            if (zebraType === 'even') {
-                row.style.backgroundColor = bgCardLight || (isLightTheme ? '#f8f9fa' : '#3A3A3A');
+            if (!hasRowspan) {
+                // Сбрасываем фон
+                row.style.backgroundColor = '';
+                
+                // Применяем зебровидность
+                if (visibleIndex % 2 === 1) {
+                    row.style.backgroundColor = 'var(--bg-card-light)';
+                }
+                visibleIndex++;
             } else {
-                row.style.backgroundColor = bgCard || (isLightTheme ? '#ffffff' : '#2D2D2D');
+                // Для строк с rowspan сбрасываем любой установленный фон
+                row.style.backgroundColor = '';
             }
-            
-            // Добавляем hover обработчики
-            setupHoverHandlers(row, zebraType, bgCard, bgCardLight, isLightTheme);
         });
     });
 }
 
-// Функция для настройки hover эффектов
-function setupHoverHandlers(row, zebraType, bgCard, bgCardLight, isLightTheme) {
-    // Удаляем старые обработчики
-    row.removeEventListener('mouseenter', row._mouseEnterHandler);
-    row.removeEventListener('mouseleave', row._mouseLeaveHandler);
+// Применяем при загрузке и смене темы
+document.addEventListener('DOMContentLoaded', function() {
+    fixRowspanZebra();
     
-    // Hover цвет в зависимости от темы
-    const hoverColor = isLightTheme ? 'rgba(0, 123, 255, 0.15)' : 'rgba(0, 180, 255, 0.15)';
-    
-    // Обработчик при наведении
-    row._mouseEnterHandler = function() {
-        this.style.backgroundColor = hoverColor;
-    };
-    
-    // Обработчик при уходе мыши
-    row._mouseLeaveHandler = function() {
-        if (zebraType === 'even') {
-            this.style.backgroundColor = bgCardLight || (isLightTheme ? '#f8f9fa' : '#3A3A3A');
-        } else {
-            this.style.backgroundColor = bgCard || (isLightTheme ? '#ffffff' : '#2D2D2D');
-        }
-    };
-    
-    // Добавляем обработчики
-    row.addEventListener('mouseenter', row._mouseEnterHandler);
-    row.addEventListener('mouseleave', row._mouseLeaveHandler);
-}
-
-// Функция для обновления цветов при смене темы
-function updateColorsForTheme() {
-    const isLightTheme = document.body.classList.contains('light-theme');
-    console.log(`Updating colors for ${isLightTheme ? 'light' : 'dark'} theme`);
-    
-    // Получаем актуальные значения цветов
-    const styles = getComputedStyle(document.body);
-    const bgCard = styles.getPropertyValue('--bg-card').trim();
-    const bgCardLight = styles.getPropertyValue('--bg-card-light').trim();
-    
-    document.querySelectorAll('.table tbody tr[data-zebra-type]').forEach(row => {
-        const zebraType = row.getAttribute('data-zebra-type');
-        const hoverColor = isLightTheme ? 'rgba(0, 123, 255, 0.15)' : 'rgba(0, 180, 255, 0.15)';
-        
-        // Обновляем основной цвет
-        if (zebraType === 'even') {
-            row.style.backgroundColor = bgCardLight || (isLightTheme ? '#f8f9fa' : '#3A3A3A');
-        } else {
-            row.style.backgroundColor = bgCard || (isLightTheme ? '#ffffff' : '#2D2D2D');
-        }
-        
-        // Обновляем обработчики hover
-        setupHoverHandlers(row, zebraType, bgCard, bgCardLight, isLightTheme);
+    // Наблюдаем за изменениями в таблицах
+    const observer = new MutationObserver(function(mutations) {
+        mutations.forEach(function(mutation) {
+            if (mutation.type === 'childList') {
+                setTimeout(fixRowspanZebra, 10);
+            }
+        });
     });
-}
+    
+    document.querySelectorAll('.table').forEach(table => {
+        observer.observe(table, { childList: true, subtree: true });
+    });
+});
+
+// Обновляем при смене темы
+document.addEventListener('themeChanged', fixRowspanZebra);
+
+// Создаем кастомное событие для смены темы
+const originalThemeHandler = document.getElementById('theme-toggle').onchange;
+document.getElementById('theme-toggle').onchange = function(e) {
+    if (originalThemeHandler) originalThemeHandler.call(this, e);
+    setTimeout(function() {
+        document.dispatchEvent(new CustomEvent('themeChanged'));
+    }, 100);
+};
 </script>
 {% endblock %}
