@@ -1772,3 +1772,21 @@ body.light-theme .table tbody tr[data-zebra-type="even"] {
 body.light-theme .table tbody tr[data-zebra-type="odd"] {
     background-color: #ffffff !important; /* Светлая тема */
 }
+
+/* ОТКЛЮЧАЕМ ВСЕ CSS HOVER ЭФФЕКТЫ ДЛЯ ТАБЛИЦ */
+.table tbody tr:not(.table-info):not(.table-warning):hover {
+    background-color: inherit !important;
+}
+
+.table tbody tr.table-info:hover {
+    background-color: inherit !important;
+}
+
+.table tbody tr.table-warning:hover {
+    background-color: inherit !important;
+}
+
+/* Базовые стили переходов */
+.table tbody tr {
+    transition: background-color 0.3s ease !important;
+}
