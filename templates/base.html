@@ -190,292 +190,350 @@
     </footer>
 
     <script>
-    $(document).ready(function() {
-        // Общие настройки для всех datetimepicker
-        var datetimepickerOptions = {
-            format: 'DD/MM/YYYY HH:mm',
-            locale: 'ru',
-            useCurrent: false,
-            stepping: 5,
-            sideBySide: true,
-            widgets: {
-                toolbar: {
-                    pickers: {
-                        today: true,
-                        clear: true,
-                        close: true
-                    }
-                }
-            },
-            icons: {
-                time: 'fa fa-clock',
-                date: 'fa fa-calendar',
-                up: 'fa fa-chevron-up',
-                down: 'fa fa-chevron-down',
-                previous: 'fa fa-chevron-left',
-                next: 'fa fa-chevron-right',
-                today: 'fa fa-crosshairs',
-                clear: 'fa fa-trash',
-                close: 'fa fa-times'
-            }
-        };
+      $(document).ready(function() {
+          // Общие настройки для всех datetimepicker
+          var datetimepickerOptions = {
+              format: 'DD/MM/YYYY HH:mm',
+              locale: 'ru',
+              useCurrent: false,
+              stepping: 5,
+              sideBySide: true,
+              widgets: {
+                  toolbar: {
+                      pickers: {
+                          today: true,
+                          clear: true,
+                          close: true
+                      }
+                  }
+              },
+              icons: {
+                  time: 'fa fa-clock',
+                  date: 'fa fa-calendar',
+                  up: 'fa fa-chevron-up',
+                  down: 'fa fa-chevron-down',
+                  previous: 'fa fa-chevron-left',
+                  next: 'fa fa-chevron-right',
+                  today: 'fa fa-crosshairs',
+                  clear: 'fa fa-trash',
+                  close: 'fa fa-times'
+              }
+          };
 
-        var datepickerOptions = {
-            format: 'YYYY-MM-DD',
-            locale: 'ru',
-            useCurrent: false,
-            widgets: {
-                toolbar: {
-                    pickers: {
-                        today: true,
-                        clear: true,
-                        close: true
-                    }
-                }
-            },
-            icons: {
-                time: 'fa fa-clock',
-                date: 'fa fa-calendar',
-                up: 'fa fa-chevron-up',
-                down: 'fa fa-chevron-down',
-                previous: 'fa fa-chevron-left',
-                next: 'fa fa-chevron-right',
-                today: 'fa fa-crosshairs',
-                clear: 'fa fa-trash',
-                close: 'fa fa-times'
-            }
-        };
+          var datepickerOptions = {
+              format: 'YYYY-MM-DD',
+              locale: 'ru',
+              useCurrent: false,
+              widgets: {
+                  toolbar: {
+                      pickers: {
+                          today: true,
+                          clear: true,
+                          close: true
+                      }
+                  }
+              },
+              icons: {
+                  time: 'fa fa-clock',
+                  date: 'fa fa-calendar',
+                  up: 'fa fa-chevron-up',
+                  down: 'fa fa-chevron-down',
+                  previous: 'fa fa-chevron-left',
+                  next: 'fa fa-chevron-right',
+                  today: 'fa fa-crosshairs',
+                  clear: 'fa fa-trash',
+                  close: 'fa fa-times'
+              }
+          };
 
-        // Инициализация datetimepicker'ов
-        $('#datetimepicker1').datetimepicker(datetimepickerOptions);
-        $('#datetimepicker2').datetimepicker(datetimepickerOptions);
-        $('#datetimepicker3').datetimepicker(datepickerOptions);
-        $('#datetimepicker4').datetimepicker(datepickerOptions);
-        $('#datetimepicker5').datetimepicker(datepickerOptions);
-        $('#datetimepicker6').datetimepicker(datepickerOptions);
-        $('#datetimepicker7').datetimepicker(datepickerOptions);
+          // Инициализация datetimepicker'ов
+          $('#datetimepicker1').datetimepicker(datetimepickerOptions);
+          $('#datetimepicker2').datetimepicker(datetimepickerOptions);
+          $('#datetimepicker3').datetimepicker(datepickerOptions);
+          $('#datetimepicker4').datetimepicker(datepickerOptions);
+          $('#datetimepicker5').datetimepicker(datepickerOptions);
+          $('#datetimepicker6').datetimepicker(datepickerOptions);
+          $('#datetimepicker7').datetimepicker(datepickerOptions);
 
-        // Логика ограничения дат
-        $("#datetimepicker1").on("change.datetimepicker", function (e) {
-            $('#datetimepicker2').datetimepicker('minDate', e.date);
-        });
-        $("#datetimepicker2").on("change.datetimepicker", function (e) {
-            $('#datetimepicker1').datetimepicker('maxDate', e.date);
-        });
+          // Логика ограничения дат
+          $("#datetimepicker1").on("change.datetimepicker", function (e) {
+              $('#datetimepicker2').datetimepicker('minDate', e.date);
+          });
+          $("#datetimepicker2").on("change.datetimepicker", function (e) {
+              $('#datetimepicker1').datetimepicker('maxDate', e.date);
+          });
 
-        $("#datetimepicker3").on("change.datetimepicker", function (e) {
-            $('#datetimepicker4').datetimepicker('minDate', e.date);
-        });
-        $("#datetimepicker4").on("change.datetimepicker", function (e) {
-            $('#datetimepicker3').datetimepicker('maxDate', e.date);
-        });
+          $("#datetimepicker3").on("change.datetimepicker", function (e) {
+              $('#datetimepicker4').datetimepicker('minDate', e.date);
+          });
+          $("#datetimepicker4").on("change.datetimepicker", function (e) {
+              $('#datetimepicker3').datetimepicker('maxDate', e.date);
+          });
 
-        $("#datetimepicker5").on("change.datetimepicker", function (e) {
-            if (e.date) {
-                $('#datetimepicker3').datetimepicker('maxDate', e.date);
-            }
-        });
+          $("#datetimepicker5").on("change.datetimepicker", function (e) {
+              if (e.date) {
+                  $('#datetimepicker3').datetimepicker('maxDate', e.date);
+              }
+          });
 
-        $("#datetimepicker3").on("change.datetimepicker", function (e) {
-            if (e.date) {
-                $('#datetimepicker5').datetimepicker('minDate', e.date);
-            }
-        });
+          $("#datetimepicker3").on("change.datetimepicker", function (e) {
+              if (e.date) {
+                  $('#datetimepicker5').datetimepicker('minDate', e.date);
+              }
+          });
 
-        // Инициализация ограничения при загрузке страницы
-        $(document).ready(function() {
-            var dateStartValue = $('#datetimepicker3').val();
-            if (dateStartValue) {
-                var startDate = moment(dateStartValue, 'YYYY-MM-DD');
-                $('#datetimepicker5').datetimepicker('minDate', startDate);
-            }
-        });
+          // Инициализация ограничения при загрузке страницы
+          $(document).ready(function() {
+              var dateStartValue = $('#datetimepicker3').val();
+              if (dateStartValue) {
+                  var startDate = moment(dateStartValue, 'YYYY-MM-DD');
+                  $('#datetimepicker5').datetimepicker('minDate', startDate);
+              }
+          });
 
-        $("#datetimepicker6").on("change.datetimepicker", function (e) {
-            $('#datetimepicker7').datetimepicker('minDate', e.date);
-        });
-        $("#datetimepicker7").on("change.datetimepicker", function (e) {
-            $('#datetimepicker6').datetimepicker('maxDate', e.date);
-        });
+          $("#datetimepicker6").on("change.datetimepicker", function (e) {
+              $('#datetimepicker7').datetimepicker('minDate', e.date);
+          });
+          $("#datetimepicker7").on("change.datetimepicker", function (e) {
+              $('#datetimepicker6').datetimepicker('maxDate', e.date);
+          });
 
-        // Инициализация Select2
-        $('.js-example-basic-single').select2();
-        $('.js-example-basic-multiple').select2();
-        
-        // Дополнительные стили для корректного отображения
-        $('.datetimepicker-input').on('focus', function() {
-            var picker = $(this).closest('.input-group').datetimepicker('show');
-        });
-    });
+          // Инициализация Select2
+          $('.js-example-basic-single').select2();
+          $('.js-example-basic-multiple').select2();
+          
+          // Дополнительные стили для корректного отображения
+          $('.datetimepicker-input').on('focus', function() {
+              var picker = $(this).closest('.input-group').datetimepicker('show');
+          });
+      });
 
-    document.addEventListener('DOMContentLoaded', function() {
-        const themeToggle = document.getElementById('theme-toggle');
-        const currentTheme = localStorage.getItem('theme') || 'dark';
-        
-        // Применяем сохраненную тему
-        if (currentTheme === 'light') {
-            document.body.classList.add('light-theme');
-            themeToggle.checked = true;
-        }
+      document.addEventListener('DOMContentLoaded', function() {
+          const themeToggle = document.getElementById('theme-toggle');
+          const currentTheme = localStorage.getItem('theme') || 'dark';
+          
+          // Применяем сохраненную тему
+          if (currentTheme === 'light') {
+              document.body.classList.add('light-theme');
+              themeToggle.checked = true;
+          }
 
-        // Функция для получения CSRF токена
-        function getCookie(name) {
-            let cookieValue = null;
-            if (document.cookie && document.cookie !== '') {
-                const cookies = document.cookie.split(';');
-                for (let i = 0; i < cookies.length; i++) {
-                    const cookie = cookies[i].trim();
-                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
-                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
-                        break;
-                    }
-                }
-            }
-            return cookieValue;
-        }
+          // Функция для получения CSRF токена
+          function getCookie(name) {
+              let cookieValue = null;
+              if (document.cookie && document.cookie !== '') {
+                  const cookies = document.cookie.split(';');
+                  for (let i = 0; i < cookies.length; i++) {
+                      const cookie = cookies[i].trim();
+                      if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                          cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                          break;
+                      }
+                  }
+              }
+              return cookieValue;
+          }
 
-        // Улучшенный обработчик переключения темы
-        if (themeToggle) {
-            themeToggle.addEventListener('change', function() {
-                if (this.checked) {
-                    document.body.classList.add('light-theme');
-                    localStorage.setItem('theme', 'light');
-                    
-                    // Отправляем запрос на сервер для сохранения темы в сессии
-                    fetch('/theme/toggle/', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'X-CSRFToken': getCookie('csrftoken')
-                        },
-                        body: JSON.stringify({theme: 'light'})
-                    }).then(() => {
-                        // Обновляем стили таблиц после успешного сохранения темы
-                        refreshTableStyles();
-                    });
-                } else {
-                    document.body.classList.remove('light-theme');
-                    localStorage.setItem('theme', 'dark');
-                    
-                    // Отправляем запрос на сервер для сохранения темы в сессии
-                    fetch('/theme/toggle/', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'X-CSRFToken': getCookie('csrftoken')
-                        },
-                        body: JSON.stringify({theme: 'dark'})
-                    }).then(() => {
-                        // Обновляем стили таблиц после успешного сохранения темы
-                        refreshTableStyles();
-                    });
-                }
-                
-                // Принудительное обновление таблиц с несколькими задержками
-                setTimeout(() => {
-                    refreshTableStyles();
-                }, 100);
-                
-                setTimeout(() => {
-                    refreshTableStyles();
-                }, 300);
-                
-                setTimeout(() => {
-                    refreshTableStyles();
-                }, 500);
-            });
-        }
+          // ЦВЕТА ДЛЯ ТЕМ
+          const themeColors = {
+              dark: {
+                  bgCard: '#2D2D2D',
+                  bgCardLight: '#3A3A3A',
+                  hoverColor: 'rgba(0, 180, 255, 0.15)',
+                  tableInfo: 'rgba(0, 180, 255, 0.2)',
+                  tableWarning: 'rgba(255, 123, 0, 0.1)'
+              },
+              light: {
+                  bgCard: '#ffffff',
+                  bgCardLight: '#f8f9fa', 
+                  hoverColor: 'rgba(0, 123, 255, 0.15)',
+                  tableInfo: 'rgba(0, 123, 255, 0.15)',
+                  tableWarning: 'rgba(255, 123, 0, 0.1)'
+              }
+          };
 
-        // Универсальная функция для обновления стилей таблиц
-        function refreshTableStyles() {
-            // Вызываем функцию зебровидности если она существует
-            if (window.applyReliableZebraStriping) {
-                window.applyReliableZebraStriping();
-            }
-            
-            // Вызываем альтернативную функцию если основная не существует
-            if (window.simpleZebraStriping) {
-                window.simpleZebraStriping();
-            }
-            
-            // Принудительно перерисовываем все таблицы
-            document.querySelectorAll('.table').forEach(table => {
-                // Временное скрытие/показ для принудительной перерисовки
-                const originalDisplay = table.style.display;
-                table.style.display = 'none';
-                void table.offsetHeight; // Принудительная перерисовка
-                table.style.display = originalDisplay || '';
-            });
-            
-            // Обновляем цвета ячеек если функция существует
-            if (typeof applyChangeCellColoring === 'function') {
-                setTimeout(() => {
-                    applyChangeCellColoring();
-                }, 50);
-            }
-        }
+          // ОСНОВНАЯ ФУНКЦИЯ ДЛЯ ЗЕБРОВИДНОСТИ
+          function applyUniversalZebraStriping() {
+              console.log('Applying universal zebra striping...');
+              
+              const isLightTheme = document.body.classList.contains('light-theme');
+              const colors = isLightTheme ? themeColors.light : themeColors.dark;
+              
+              console.log('Current theme:', isLightTheme ? 'light' : 'dark');
+              console.log('Colors:', colors);
 
-        // Глобальная функция для принудительного обновления таблиц
-        window.forceRefreshTables = function() {
-            refreshTableStyles();
-        };
+              document.querySelectorAll('.table').forEach(table => {
+                  const tbody = table.querySelector('tbody');
+                  if (!tbody) return;
+                  
+                  // Находим все строки данных (исключая специальные)
+                  const dataRows = Array.from(tbody.querySelectorAll('tr:not(.table-info):not(.table-warning)'));
+                  
+                  // Фильтруем строки с данными (исключаем строку с rowspan)
+                  const filteredRows = dataRows.filter(row => !row.querySelector('td[rowspan="18"]'));
+                  
+                  console.log(`Found ${filteredRows.length} data rows`);
 
-        // Инициализация при загрузке
-        setTimeout(() => {
-            refreshTableStyles();
-        }, 200);
+                  // Применяем зебровидность
+                  filteredRows.forEach((row, index) => {
+                      const isEven = index % 2 === 1;
+                      
+                      // Устанавливаем цвет фона
+                      if (isEven) {
+                          row.style.backgroundColor = colors.bgCardLight;
+                      } else {
+                          row.style.backgroundColor = colors.bgCard;
+                      }
+                      
+                      // Сохраняем информацию о строке
+                      row.setAttribute('data-zebra-type', isEven ? 'even' : 'odd');
+                      row.setAttribute('data-theme', isLightTheme ? 'light' : 'dark');
+                      
+                      // Удаляем старые обработчики
+                      row.removeEventListener('mouseenter', row._mouseEnterHandler);
+                      row.removeEventListener('mouseleave', row._mouseLeaveHandler);
+                      
+                      // Создаем новые обработчики
+                      row._mouseEnterHandler = function() {
+                          this.style.backgroundColor = colors.hoverColor;
+                      };
+                      
+                      row._mouseLeaveHandler = function() {
+                          const zebraType = this.getAttribute('data-zebra-type');
+                          if (zebraType === 'even') {
+                              this.style.backgroundColor = colors.bgCardLight;
+                          } else {
+                              this.style.backgroundColor = colors.bgCard;
+                          }
+                      };
+                      
+                      // Добавляем обработчики
+                      row.addEventListener('mouseenter', row._mouseEnterHandler);
+                      row.addEventListener('mouseleave', row._mouseLeaveHandler);
+                  });
 
-        // Наблюдатель за изменениями DOM для автоматического обновления таблиц
-        const observer = new MutationObserver(function(mutations) {
-            let shouldRefresh = false;
-            
-            mutations.forEach(function(mutation) {
-                if (mutation.type === 'childList') {
-                    mutation.addedNodes.forEach(function(node) {
-                        if (node.nodeType === 1 && (node.classList?.contains('table') || node.querySelector?.('.table'))) {
-                            shouldRefresh = true;
-                        }
-                    });
-                }
-                
-                // Обновляем при изменении класса body (смена темы)
-                if (mutation.type === 'attributes' && mutation.attributeName === 'class' && mutation.target === document.body) {
-                    shouldRefresh = true;
-                }
-            });
-            
-            if (shouldRefresh) {
-                setTimeout(refreshTableStyles, 100);
-            }
-        });
+                  // Обновляем специальные строки
+                  tbody.querySelectorAll('tr.table-info').forEach(row => {
+                      row.style.backgroundColor = colors.tableInfo;
+                      
+                      row.removeEventListener('mouseenter', row._infoMouseEnterHandler);
+                      row.removeEventListener('mouseleave', row._infoMouseLeaveHandler);
+                      
+                      row._infoMouseEnterHandler = function() {
+                          this.style.backgroundColor = isLightTheme ? 'rgba(0, 123, 255, 0.25)' : 'rgba(0, 180, 255, 0.3)';
+                      };
+                      
+                      row._infoMouseLeaveHandler = function() {
+                          this.style.backgroundColor = colors.tableInfo;
+                      };
+                      
+                      row.addEventListener('mouseenter', row._infoMouseEnterHandler);
+                      row.addEventListener('mouseleave', row._infoMouseLeaveHandler);
+                  });
 
-        // Запускаем наблюдение
-        observer.observe(document.body, {
-            childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: ['class']
-        });
+                  tbody.querySelectorAll('tr.table-warning').forEach(row => {
+                      row.style.backgroundColor = colors.tableWarning;
+                      
+                      row.removeEventListener('mouseenter', row._warningMouseEnterHandler);
+                      row.removeEventListener('mouseleave', row._warningMouseLeaveHandler);
+                      
+                      row._warningMouseEnterHandler = function() {
+                          this.style.backgroundColor = isLightTheme ? 'rgba(255, 123, 0, 0.2)' : 'rgba(255, 123, 0, 0.2)';
+                      };
+                      
+                      row._warningMouseLeaveHandler = function() {
+                          this.style.backgroundColor = colors.tableWarning;
+                      };
+                      
+                      row.addEventListener('mouseenter', row._warningMouseEnterHandler);
+                      row.addEventListener('mouseleave', row._warningMouseLeaveHandler);
+                  });
+              });
+          }
 
-        // Периодическая проверка для гарантии работы
-        let lastThemeState = document.body.classList.contains('light-theme');
-        
-        setInterval(() => {
-            const currentThemeState = document.body.classList.contains('light-theme');
-            if (currentThemeState !== lastThemeState) {
-                lastThemeState = currentThemeState;
-                console.log(`Theme changed to ${currentThemeState ? 'light' : 'dark'}, refreshing tables...`);
-                refreshTableStyles();
-            }
-        }, 1000);
+          // Улучшенный обработчик переключения темы
+          if (themeToggle) {
+              themeToggle.addEventListener('change', function() {
+                  if (this.checked) {
+                      document.body.classList.add('light-theme');
+                      localStorage.setItem('theme', 'light');
+                  } else {
+                      document.body.classList.remove('light-theme');
+                      localStorage.setItem('theme', 'dark');
+                  }
+                  
+                  // НЕМЕДЛЕННОЕ обновление таблиц
+                  applyUniversalZebraStriping();
+                  
+                  // Дополнительные обновления для гарантии
+                  setTimeout(applyUniversalZebraStriping, 50);
+                  setTimeout(applyUniversalZebraStriping, 150);
+                  setTimeout(applyUniversalZebraStriping, 300);
+                  
+                  // Отправляем запрос на сервер
+                  fetch('/theme/toggle/', {
+                      method: 'POST',
+                      headers: {
+                          'Content-Type': 'application/json',
+                          'X-CSRFToken': getCookie('csrftoken')
+                      },
+                      body: JSON.stringify({theme: this.checked ? 'light' : 'dark'})
+                  });
+              });
+          }
 
-        // Дублирующая инициализация после полной загрузки
-        window.addEventListener('load', function() {
-            setTimeout(() => {
-                refreshTableStyles();
-            }, 500);
-        });
-    });
-    </script>
+          // Глобальная функция для принудительного обновления
+          window.forceRefreshTables = function() {
+              applyUniversalZebraStriping();
+          };
+
+          // Инициализация при загрузке
+          setTimeout(applyUniversalZebraStriping, 100);
+
+          // Наблюдатель за изменениями DOM
+          const observer = new MutationObserver(function(mutations) {
+              let shouldRefresh = false;
+              
+              mutations.forEach(function(mutation) {
+                  if (mutation.type === 'childList') {
+                      mutation.addedNodes.forEach(function(node) {
+                          if (node.nodeType === 1 && (node.classList?.contains('table') || node.querySelector?.('.table'))) {
+                              shouldRefresh = true;
+                          }
+                      });
+                  }
+              });
+              
+              if (shouldRefresh) {
+                  setTimeout(applyUniversalZebraStriping, 50);
+              }
+          });
+
+          observer.observe(document.body, {
+              childList: true,
+              subtree: true
+          });
+
+          // Периодическая проверка темы
+          let lastThemeState = document.body.classList.contains('light-theme');
+          
+          setInterval(() => {
+              const currentThemeState = document.body.classList.contains('light-theme');
+              if (currentThemeState !== lastThemeState) {
+                  lastThemeState = currentThemeState;
+                  console.log('Theme change detected, refreshing tables...');
+                  applyUniversalZebraStriping();
+              }
+          }, 500);
+
+          // Дублирующая инициализация
+          window.addEventListener('load', function() {
+              setTimeout(applyUniversalZebraStriping, 300);
+          });
+
+          // Делаем функцию глобальной для вызова из других файлов
+          window.applyUniversalZebraStriping = applyUniversalZebraStriping;
+      });
+      </script>
   </body>
 </html>
