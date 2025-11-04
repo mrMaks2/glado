@@ -344,7 +344,7 @@
                             {% endfor %}
                         </tr>
                         <tr>
-                            <td>Заказано по РК</td>
+                            <td>Заказы (общее)</td>
                             <td style="font-weight: bold;">
                                 {% with article_stats=stats_data.articles_data|get_item:article_number %}
                                     {{ article_stats.totals.all.orders_count|default:0|floatformat:2 }}

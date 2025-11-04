@@ -3,12 +3,14 @@
 
 <div class="container mt-4">
     {% if report_data and report_data.report_data %}
-    <div class="d-flex flex-column mb-3">
-        <h4 class="mb-0 text-center text-muted">
-            <strong>Период данных:</strong> с {{ date_from|format_date_string|default:"..." }} по {{ date_to|format_date_string|default:"..." }}
-        </h4>
-        <p class="mb-0 text-center text-muted">Найдено записей: {{ report_data.report_data|length|add:"-1"|default:"0" }}</p>
-    </div>
+        {% if report_type == 'orders' %}
+            <div class="d-flex flex-column mb-3">
+                <h4 class="mb-0 text-center text-muted">
+                    <strong>Период данных:</strong> с {{ date_from|format_date_string|default:"..." }} по {{ date_to|format_date_string|default:"..." }}
+                </h4>
+                <p class="mb-0 text-center text-muted">Найдено записей: {{ report_data.report_data|length|add:"-1"|default:"0" }}</p>
+            </div>
+        {% endif %}
 
     <!-- Единая таблица с colspan для заголовков -->
     <div style="width: 100vw; margin-left: calc(-50vw + 50%);" class="mb-5">
