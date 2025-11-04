@@ -383,6 +383,7 @@ def prepare_statistics_data(queryset, date_start, date_end):
         else:
             total['organic_avg_order_price'] = 0
 
+    # Пересчитываем итоги для каждого артикула отдельно
     for article_number in stats_data['articles_data']:
         article_totals = {
             'all': defaultdict(float),
@@ -390,13 +391,118 @@ def prepare_statistics_data(queryset, date_start, date_end):
             'rack': defaultdict(float)
         }
         
+        # Сначала суммируем только абсолютные значения
         for date_str in stats_data['dates']:
             daily_data = stats_data['articles_data'][article_number].get(date_str, {})
             for metric_type in ['all', 'search', 'rack']:
                 metrics = daily_data.get(metric_type, {})
-                for key, value in metrics.items():
-                    if isinstance(value, (int, float)):
-                        article_totals[metric_type][key] += value
+                # Суммируем только базовые показатели, не процентные
+                article_totals[metric_type]['ad_views'] += metrics.get('ad_views', 0)
+                article_totals[metric_type]['ad_clicks'] += metrics.get('ad_clicks', 0)
+                article_totals[metric_type]['ad_basket'] += metrics.get('ad_basket', 0)
+                article_totals[metric_type]['ad_orders_count'] += metrics.get('ad_orders_count', 0)
+                article_totals[metric_type]['ad_orders_sum'] += metrics.get('ad_orders_sum', 0)
+                article_totals[metric_type]['ad_cost'] += metrics.get('ad_cost', 0)
+                article_totals[metric_type]['views'] += metrics.get('views', 0)
+                article_totals[metric_type]['clicks'] += metrics.get('clicks', 0)
+                article_totals[metric_type]['basket'] += metrics.get('basket', 0)
+                article_totals[metric_type]['orders_count'] += metrics.get('orders_count', 0)
+                article_totals[metric_type]['orders_sum'] += metrics.get('orders_sum', 0)
+                article_totals[metric_type]['buyouts_count'] += metrics.get('buyouts_count', 0)
+                article_totals[metric_type]['buyouts_sum'] += metrics.get('buyouts_sum', 0)
+        
+        # Теперь пересчитываем процентные показатели на основе суммарных значений
+        for metric_type in ['all', 'search', 'rack']:
+            total = article_totals[metric_type]
+            
+            # CTR = клики / показы * 100
+            if total['ad_views'] > 0:
+                total['ad_ctr'] = round((total['ad_clicks'] / total['ad_views']) * 100, 2)
+            else:
+                total['ad_ctr'] = 0
+
+            if total['views'] > 0:
+                total['ctr'] = round((total['clicks'] / total['views']) * 100, 2)
+            else:
+                total['ctr'] = 0
+            
+            # CR1 по РК = корзины РК / клики РК * 100
+            if total['ad_clicks'] > 0:
+                total['ad_cr1'] = round((total['ad_basket'] / total['ad_clicks']) * 100, 2)
+            else:
+                total['ad_cr1'] = 0
+            
+            # CR2 по РК = заказы РК / корзины РК * 100
+            if total['ad_basket'] > 0:
+                total['ad_cr2'] = round((total['ad_orders_count'] / total['ad_basket']) * 100, 2)
+            else:
+                total['ad_cr2'] = 0
+            
+            # CR1 по воронке = общие корзины / общие клики * 100
+            if total['clicks'] > 0:
+                total['cr1'] = round((total['basket'] / total['clicks']) * 100, 2)
+            else:
+                total['cr1'] = 0
+            
+            # CR2 по воронке = общие заказы / общие корзины * 100
+            if total['basket'] > 0:
+                total['cr2'] = round((total['orders_count'] / total['basket']) * 100, 2)
+            else:
+                total['cr2'] = 0
+            
+            # CV = заказы / показы * 100
+            if total['views'] > 0:
+                total['cv'] = round((total['orders_count'] / total['views']) * 100, 2)
+            else:
+                total['cv'] = 0
+            
+            # CPC = затраты / клики
+            if total['ad_clicks'] > 0:
+                total['cpc'] = round(total['ad_cost'] / total['ad_clicks'], 2)
+            else:
+                total['cpc'] = 0
+            
+            # CPO = затраты / заказы
+            if total['ad_orders_count'] > 0:
+                total['cpo'] = round(total['ad_cost'] / total['ad_orders_count'], 2)
+            else:
+                total['cpo'] = 0
+            
+            # CPM = затраты / показы * 1000
+            if total['ad_views'] > 0:
+                total['cpm'] = round((total['ad_cost'] / total['ad_views']) * 1000, 2)
+            else:
+                total['cpm'] = 0
+            
+            # ДРР от заказов по РК = затраты / сумма заказов РК * 100
+            if total['ad_orders_sum'] > 0:
+                total['drr_ad_orders'] = round((total['ad_cost'] / total['ad_orders_sum']) * 100, 2)
+            else:
+                total['drr_ad_orders'] = 0
+            
+            # ДРР от общих заказов = затраты / сумма заказов * 100
+            if total['orders_sum'] > 0:
+                total['drr_orders'] = round((total['ad_cost'] / total['orders_sum']) * 100, 2)
+            else:
+                total['drr_orders'] = 0
+            
+            # ДРР от выкупов = затраты / сумма выкупов * 100
+            if total['buyouts_sum'] > 0:
+                total['drr_buyouts'] = round((total['ad_cost'] / total['buyouts_sum']) * 100, 2)
+            else:
+                total['drr_buyouts'] = 0
+            
+            # Средняя цена заказа = общая сумма заказов / количество заказов
+            if total['orders_count'] > 0:
+                total['avg_order_price'] = round(total['orders_sum'] / total['orders_count'], 2)
+            else:
+                total['avg_order_price'] = 0
+            
+            # Средняя цена заказа по рекламе = сумма заказов по РК / количество заказов по РК
+            if total['ad_orders_count'] > 0:
+                total['ad_avg_order_price'] = round(total['ad_orders_sum'] / total['ad_orders_count'], 2)
+            else:
+                total['ad_avg_order_price'] = 0
         
         # Сохраняем итоги для артикула
         stats_data['articles_data'][article_number]['totals'] = article_totals
