@@ -1802,55 +1802,194 @@ def _split_batches(seq, size):
         yield seq[i:i+size]
 
 async def fetch_history_async(session, headers, nm_ids, start_date, end_date, aggregation='day'):
-    data = {
-        "selectedPeriod": {"start": start_date, "end": end_date},
-        "nmIds": nm_ids,
-        "skipDeletedNm": True,
-        "aggregationLevel": aggregation
-    }
-    return await make_async_request(session, url_products_history, headers, data=data, method='POST', expect_json=True)
+    """
+    Асинхронно получает историю продаж с правильной обработкой формата ответа
+    """
+    try:
+        data = {
+            "selectedPeriod": {"start": start_date, "end": end_date},
+            "nmIds": nm_ids,
+            "skipDeletedNm": True,
+            "aggregationLevel": aggregation
+        }
+        
+        logger.info(f"Запрос истории продаж для {len(nm_ids)} артикулов: {nm_ids[:5]}...")
+        
+        response = await make_async_request(
+            session, url_products_history, headers, data=data, method='POST', expect_json=True
+        )
+        
+        # Проверяем структуру ответа согласно документации
+        if isinstance(response, list):
+            logger.info(f"Получен валидный ответ: {len(response)} элементов")
+            return response
+        elif isinstance(response, dict):
+            # Обрабатываем возможные ошибки API
+            if response.get('error'):
+                error_msg = response.get('error')
+                logger.warning(f"API error in fetch_history_async: {error_msg}")
+                return []
+            # Проверяем альтернативные форматы данных
+            if 'data' in response and isinstance(response['data'], list):
+                return response['data']
+        elif isinstance(response, str):
+            logger.warning(f"API вернул строку: {response[:200]}")
+            return []
+        
+        logger.warning(f"Неожиданный формат ответа: {type(response)}")
+        return []
+        
+    except Exception as e:
+        logger.error(f"Ошибка в fetch_history_async: {e}")
+        return []
 
 def _history_to_report_like(product_block):
-    nm = int(product_block.get('product', {}).get('nmId'))
+    """
+    Преобразует блок истории в формат отчета согласно документации WB API
+    """
     out = []
-    for h in product_block.get('history', []) or []:
-        out.append({
-            'dt': h.get('date'),
-            'nmID': nm,
-            'openCardCount': int(h.get('openCount', 0)),
-            'addToCartCount': int(h.get('cartCount', 0)),
-            'ordersCount': int(h.get('orderCount', 0)),
-            'ordersSumRub': float(h.get('orderSum', 0)),
-        })
+    
+    try:
+        if not isinstance(product_block, dict):
+            logger.warning("product_block не является словарем")
+            return out
+            
+        # Извлекаем данные продукта согласно документации
+        product_data = product_block.get('product', {})
+        if not product_data:
+            logger.warning("Отсутствует поле 'product' в ответе")
+            return out
+            
+        # Получаем nmId из product блока
+        nm_id = product_data.get('nmId')
+        if not nm_id:
+            logger.warning("Отсутствует nmId в product блоке")
+            return out
+            
+        # Получаем историю продаж
+        history = product_block.get('history', [])
+        if not history:
+            logger.info(f"Нет истории для nmId {nm_id}")
+            return out
+            
+        if not isinstance(history, list):
+            logger.warning(f"History не является списком для nmId {nm_id}")
+            return out
+        
+        # Преобразуем каждую запись истории в формат отчета
+        for history_item in history:
+            if not isinstance(history_item, dict):
+                continue
+                
+            try:
+                report_item = {
+                    'dt': history_item.get('date', ''),
+                    'nmID': nm_id,
+                    'openCardCount': int(history_item.get('openCount', 0)),
+                    'addToCartCount': int(history_item.get('cartCount', 0)),
+                    'ordersCount': int(history_item.get('orderCount', 0)),
+                    'ordersSumRub': float(history_item.get('orderSum', 0))
+                }
+                
+                # Проверяем, что есть хотя бы какие-то данные
+                has_data = any([
+                    report_item['openCardCount'] > 0,
+                    report_item['addToCartCount'] > 0,
+                    report_item['ordersCount'] > 0,
+                    report_item['ordersSumRub'] > 0
+                ])
+                
+                if has_data:
+                    out.append(report_item)
+                    
+            except (ValueError, TypeError) as e:
+                logger.warning(f"Ошибка преобразования данных истории для nmId {nm_id}: {e}")
+                continue
+                
+        logger.info(f"Преобразовано {len(out)} записей для nmId {nm_id}")
+                
+    except Exception as e:
+        logger.error(f"Критическая ошибка в _history_to_report_like: {e}")
+    
     return out
 
 async def get_sales_funnel_alternative_async(user_articles, date_start, date_end, headers, session):
     """
-    Альтернативный метод получения данных воронки продаж для пользователей без подписки "Джем"
+    Альтернативный метод получения данных воронки продаж с правильной обработкой формата WB API
     """
     all_report_data = []
     
     try:
+        if not user_articles:
+            logger.warning("Нет артикулов для альтернативного метода")
+            return all_report_data
+            
+        # Преобразуем артикулы в целые числа (nmIds)
+        nm_ids = []
+        for article in user_articles:
+            try:
+                nm_id = int(article)
+                nm_ids.append(nm_id)
+            except (ValueError, TypeError):
+                logger.warning(f"Некорректный артикул: {article}")
+                continue
+            
+        if not nm_ids:
+            logger.warning("Нет валидных nm_ids для запроса")
+            return all_report_data
+            
+        logger.info(f"Альтернативный метод: запрос для {len(nm_ids)} артикулов за период {date_start} - {date_end}")
+        
         # Разбиваем артикулы на батчи по 20 (ограничение API)
-        for batch in _split_batches(user_articles, 20):
+        batches = list(_split_batches(nm_ids, 20))
+        logger.info(f"Создано {len(batches)} батчей для обработки")
+        
+        for i, batch in enumerate(batches, 1):
+            logger.info(f"Обработка батча {i}/{len(batches)}: {len(batch)} артикулов")
+            
             resp = await fetch_history_async(session, headers, batch, date_start, date_end, aggregation='day')
             
-            if not isinstance(resp, list):
-                logger.warning(f"Некорректный ответ для батча артикулов: {type(resp)}")
+            if not resp:
+                logger.warning(f"Пустой ответ для батча {i}")
                 continue
                 
+            if not isinstance(resp, list):
+                logger.warning(f"Некорректный тип ответа для батча {i}: {type(resp)}")
+                continue
+                
+            batch_report_count = 0
+            processed_products = 0
+            
             for product_block in resp:
+                if not isinstance(product_block, dict):
+                    continue
+                    
                 report_items = _history_to_report_like(product_block)
                 all_report_data.extend(report_items)
+                batch_report_count += len(report_items)
+                processed_products += 1
             
-            # Задержка для соблюдения лимитов API
-            await asyncio.sleep(21)  # 21 секунда между запросами
+            logger.info(f"Батч {i}: обработано {processed_products} продуктов, {batch_report_count} записей")
+            
+            # Задержка для соблюдения лимитов API (только если есть еще батчи)
+            if i < len(batches):
+                wait_time = 21  # 21 секунда между запросами
+                logger.info(f"Задержка {wait_time} сек перед следующим батчем")
+                await asyncio.sleep(wait_time)
         
-        logger.info(f"Альтернативный метод: получено {len(all_report_data)} записей воронки продаж")
+        logger.info(f"Альтернативный метод завершен: всего получено {len(all_report_data)} записей воронки продаж")
+        
+        # Логируем пример данных для отладки
+        if all_report_data:
+            sample = all_report_data[:2]
+            logger.info(f"Пример данных: {sample}")
+        
         return all_report_data
         
     except Exception as e:
-        logger.error(f"Ошибка в альтернативном методе воронки продаж: {e}")
+        logger.error(f"Критическая ошибка в альтернативном методе воронки продаж: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
         return []
 
 @shared_task
