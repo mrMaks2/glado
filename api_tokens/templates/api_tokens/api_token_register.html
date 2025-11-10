@@ -47,9 +47,20 @@
                         <h6><label for="{{ form.api_token_wb.id_for_label }}" class="form-label text-primary">{{ form.api_token_wb.label }}</label></h6>
                         {{ form.api_token_wb }}
                         <div class="form-text text-muted">
-				<p>Введите API токен с <strong>правами на чтение на следующие категории: "Контент", "Поставки", "Маркетплейс", "Аналитика", "Статистика", "Продвижение"!</strong></p>
-                <p><strong>Для получения статистики по воронке продаж обязательная нужна подписка "Джем"!</strong></p>
-			</div>
+                            <p>Введите API токен с <strong>правами на чтение на следующие категории: "Контент", "Поставки", "Маркетплейс", "Аналитика", "Статистика", "Продвижение"!</strong></p>
+                        </div>
+                    </div>
+
+                    <div class="mb-3 text-left">
+                        <div class="form-check">
+                            {{ form.has_jem }}
+                            <label for="{{ form.has_jem.id_for_label }}" class="form-check-label">
+                            {{ form.has_jem.label }}
+                            </label>
+                            {% if form.has_jem.help_text %}
+                            <div class="form-text text-muted">{{ form.has_jem.help_text }}</div>
+                            {% endif %}
+                        </div>
                     </div>
                     
                     <button type="submit" class="btn btn-primary btn-block glados-btn">

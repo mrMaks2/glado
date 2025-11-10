@@ -19,6 +19,12 @@ class UserWbAPITokenForm(forms.Form):
                                     'placeholder': 'Название для идентификации токена'
     }))
 
+    has_jem = forms.BooleanField(
+        label='У меня есть подписка «Джем»',
+        required=False,
+        help_text='Если подписки нет — соберем воронку только за последнюю неделю. Если есть - за месяц.'
+    )
+
     def clean(self):
         cleaned_data = super().clean()
         

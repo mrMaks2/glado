@@ -53,6 +53,7 @@ def api_token_wb_register(request):
             
             api_token_wb = form.cleaned_data.get('api_token_wb')
             token_name = form.cleaned_data.get('token_name') or 'Основной токен'
+            has_jem = bool(form.cleaned_data.get('has_jem'))
 
             # Проверяем существование активного токена с таким же значением
             existing_active_token = UserWBToken.objects.filter(
@@ -162,29 +163,29 @@ def api_token_wb_register(request):
 
                 # Создаем или обновляем токен
                 if token_to_update:
-                    # Обновляем существующий токен (можем изменить имя)
                     token_to_update.token_name = token_name
                     token_to_update.wb_api_token = api_token_wb
                     token_to_update.articul_numbers = results
+                    token_to_update.has_jem = has_jem
                     token_to_update.is_active = True
                     token_to_update.deleted_at = None
                     token_to_update.save()
                     new_token = token_to_update
-                    logger.info(f"Токен восстановлен с новым названием: {token_name}")
                 else:
-                    # Создаем новый токен
                     new_token = UserWBToken.objects.create(
                         user=user,
                         wb_api_token=api_token_wb,
                         token_name=token_name,
-                        articul_numbers=results
+                        articul_numbers=results,
+                        has_jem=has_jem
                     )
                     logger.info(f"Создан новый токен {token_name}")
 
                 time.sleep(2)
                 
                 try:
-                    process_all_users_advertising_stats.delay(interval=30, token_id=new_token.id)
+                    interval = 30 if has_jem else 7 
+                    process_all_users_advertising_stats.delay(interval=interval, token_id=new_token.id)
                     logger.info(f"Задача успешно отправлена в Celery для токена {new_token.id}")
                 except Exception as e:
                     logger.error(f"Ошибка при отправке задачи в Celery: {e}")
@@ -275,6 +276,7 @@ def update_token(request, token_id):
         
         if form.is_valid():
             api_token_wb = form.cleaned_data.get('api_token_wb')
+            has_jem = bool(form.cleaned_data.get('has_jem'))
             
             # Простая проверка формата токена (минимальная валидация)
             if not api_token_wb or len(api_token_wb.strip()) < 10:
@@ -288,6 +290,7 @@ def update_token(request, token_id):
 
                 # Обновляем только значение токена
                 token.wb_api_token = api_token_wb
+                token.has_jem = has_jem
                 token.save()
                 
                 logger.info(f"Токен {token.token_name} обновлен. Статистические данные сохранены.")
