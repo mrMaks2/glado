@@ -27,6 +27,7 @@ url_create_report = 'https://seller-analytics-api.wildberries.ru/api/v2/nm-repor
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders' # GET
 url_sales = 'https://statistics-api.wildberries.ru/api/v1/supplier/sales' # GET
 url_product_cart_list = 'https://content-api.wildberries.ru/content/v2/get/cards/list' # POST
+url_products_history = 'https://seller-analytics-api.wildberries.ru/api/analytics/v3/sales-funnel/products/history'  # POST
 
 async def make_async_request(session, url, headers, data=None, method='GET', expect_json=True, params=None, max_retries=3):
     """
@@ -394,6 +395,7 @@ def process_single_user_token(self, token_id, interval):
         token = UserWBToken.objects.get(id=token_id, is_active=True)
         user = token.user
         wb_api_token = token.wb_api_token
+        has_jem = getattr(token, 'has_jem', False)
         
         logger.info(f"Обработка токена {token.token_name} для пользователя {user.username}")
         
@@ -408,7 +410,7 @@ def process_single_user_token(self, token_id, interval):
         
         # Запускаем асинхронную обработку через asyncio.run
         try:
-            success = asyncio.run(process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token.token_name, interval))
+            success = asyncio.run(process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token.token_name, interval, has_jem))
             
             if success:
                 logger.info(f"Успешно обработана статистика для пользователя {user.username}")
@@ -422,7 +424,7 @@ def process_single_user_token(self, token_id, interval):
             if "asyncio.run() cannot be called from a running event loop" in str(e):
                 # Если уже в event loop, используем существующий
                 loop = asyncio.get_event_loop()
-                success = loop.run_until_complete(process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token.token_name, interval))
+                success = loop.run_until_complete(process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token.token_name, interval, has_jem))
                 
                 if not success:
                     raise Exception(f"Ошибка обработки данных для пользователя {user.username}")
@@ -565,7 +567,7 @@ def send_admin_notification(token_id, error_message):
     except Exception as e:
         logger.error(f"Ошибка при отправке уведомления администратору: {e}")
 
-async def process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token_name, interval=1):
+async def process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token_name, interval=1, has_jem=True):
     """Асинхронная версия обработки данных с улучшенной проверкой критических данных"""
     try:
         if not user_articles:
@@ -646,8 +648,16 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
                 )
                 search_task = make_batched_requests_async_with_retry(url_info_campaign_nmID, search_advertIds, headers_advertisings, session)
                 rack_task = make_batched_requests_async_with_retry(url_info_campaign_nmID, rack_advertIds, headers_advertisings, session)
-                report_task = create_and_get_report_async_with_retry(date_start_str, date_end_str, headers_advertisings, session)
                 cart_task = get_product_cart_list_async_with_retry(headers_advertisings, session)
+
+                if has_jem:
+                # Используем официальный отчет для подписчиков "Джем"
+                    report_task = create_and_get_report_async_with_retry(date_start_str, date_end_str, headers_advertisings, session)
+                else:
+                    # Используем альтернативный метод для пользователей без "Джем"
+                    report_task = asyncio.create_task(
+                        get_sales_funnel_alternative_async(user_articles, date_start_str, date_end_str, headers_advertisings, session)
+                    )
                 
                 campaign_stats, search_campaign, rack_campaign, report_data, product_cart_list = await asyncio.gather(
                     stats_task, search_task, rack_task, report_task, cart_task,
@@ -1786,6 +1796,62 @@ def convert_campaigns_to_dict(campaigns_list):
             if isinstance(campaign, dict) and 'advertId' in campaign:
                 campaign_dict[campaign['advertId']] = campaign
     return campaign_dict
+
+def _split_batches(seq, size):
+    for i in range(0, len(seq), size):
+        yield seq[i:i+size]
+
+async def fetch_history_async(session, headers, nm_ids, start_date, end_date, aggregation='day'):
+    data = {
+        "selectedPeriod": {"start": start_date, "end": end_date},
+        "nmIds": nm_ids,
+        "skipDeletedNm": True,
+        "aggregationLevel": aggregation
+    }
+    return await make_async_request(session, url_products_history, headers, data=data, method='POST', expect_json=True)
+
+def _history_to_report_like(product_block):
+    nm = int(product_block.get('product', {}).get('nmId'))
+    out = []
+    for h in product_block.get('history', []) or []:
+        out.append({
+            'dt': h.get('date'),
+            'nmID': nm,
+            'openCardCount': int(h.get('openCount', 0)),
+            'addToCartCount': int(h.get('cartCount', 0)),
+            'ordersCount': int(h.get('orderCount', 0)),
+            'ordersSumRub': float(h.get('orderSum', 0)),
+        })
+    return out
+
+async def get_sales_funnel_alternative_async(user_articles, date_start, date_end, headers, session):
+    """
+    Альтернативный метод получения данных воронки продаж для пользователей без подписки "Джем"
+    """
+    all_report_data = []
+    
+    try:
+        # Разбиваем артикулы на батчи по 20 (ограничение API)
+        for batch in _split_batches(user_articles, 20):
+            resp = await fetch_history_async(session, headers, batch, date_start, date_end, aggregation='day')
+            
+            if not isinstance(resp, list):
+                logger.warning(f"Некорректный ответ для батча артикулов: {type(resp)}")
+                continue
+                
+            for product_block in resp:
+                report_items = _history_to_report_like(product_block)
+                all_report_data.extend(report_items)
+            
+            # Задержка для соблюдения лимитов API
+            await asyncio.sleep(21)  # 21 секунда между запросами
+        
+        logger.info(f"Альтернативный метод: получено {len(all_report_data)} записей воронки продаж")
+        return all_report_data
+        
+    except Exception as e:
+        logger.error(f"Ошибка в альтернативном методе воронки продаж: {e}")
+        return []
 
 @shared_task
 def deleter_statics():
