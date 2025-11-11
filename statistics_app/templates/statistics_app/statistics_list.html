@@ -1706,6 +1706,18 @@
                 }
                 // Вызываем функцию оптимизации
                 optimizeColumnReorder();
+
+                // Клиентская валидация формы
+                document.querySelector('form').addEventListener('submit', function(e) {
+                    const article = document.getElementById('id_article').value.trim();
+                    const token = document.getElementById('id_token').value;
+                    
+                    if (!article && !token) {
+                        e.preventDefault();
+                        alert('Необходимо указать либо артикул товара, либо выбрать кабинет (токен).');
+                        return false;
+                    }
+                });
             </script>
         {% endif %}
         {% endif %}
