@@ -17,70 +17,128 @@
     {% load custom_filters %}
     {% load humanize %}
     <div class="container">
-        <form method="post" action="">
+        <form method="post" action="" id="statisticsForm">
             {% csrf_token %}
+            
+            <!-- Блок выбора артикула или токена -->
             <div class="row">
                 <div class="col-md-6 my-2">
                     <h6>Введите артикул товара</h6>
                     <div class="form-group">
-                    {{ form.article }}
-                    <small class="text-muted">Оставьте пустым, если выбираете токен</small>
+                        {{ form.article }}
+                        <small class="text-muted">Оставьте пустым, если выбираете токен</small>
+                        {% if form.article.errors %}
+                            <div class="text-danger small">
+                                {% for error in form.article.errors %}
+                                    {{ error }}
+                                {% endfor %}
+                            </div>
+                        {% endif %}
                     </div>
                 </div>
                 <div class="col-md-6 my-2">
                     <h6>Или выберите кабинет (токен)</h6>
                     <div class="form-group">
-                    {{ form.token }}
-                    <small class="text-muted">Оставьте пустым, если вводите артикул</small>
+                        {{ form.token }}
+                        <small class="text-muted">Оставьте пустым, если вводите артикул</small>
+                        {% if form.token.errors %}
+                            <div class="text-danger small">
+                                {% for error in form.token.errors %}
+                                    {{ error }}
+                                {% endfor %}
+                            </div>
+                        {% endif %}
                     </div>
                 </div>
             </div>
 
+            <!-- Остальные поля формы (даты) -->
             <div class="row">
                 <div class="col-md-12 my-2">
                     <h6>Выберите диапозон дат для статистики</h6>
                     <div class="form-group">
                         <div class="input-group date my-1" id="datetimepicker3" data-target-input="nearest">
                             <input type="text" name="date_start" class="form-control datetimepicker-input" 
-                                   value="{{ form.date_start.value|default:'' }}"
-                                   data-target="#datetimepicker3" placeholder="Дата начала">
+                                value="{{ form.date_start.value|default:'' }}"
+                                data-target="#datetimepicker3" placeholder="Дата начала">
                             <div class="input-group-append" data-target="#datetimepicker3" data-toggle="datetimepicker">
                                 <div class="input-group-text"><i class="fa fa-calendar"></i></div>
                             </div>
                         </div>
+                        {% if form.date_start.errors %}
+                            <div class="text-danger small">
+                                {% for error in form.date_start.errors %}
+                                    {{ error }}
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                        
                         <div class="input-group date my-1" id="datetimepicker4" data-target-input="nearest">
                             <input type="text" name="date_end" class="form-control datetimepicker-input" 
-                                   value="{{ form.date_end.value|default:'' }}"
-                                   data-target="#datetimepicker4" placeholder="Дата окончания">
+                                value="{{ form.date_end.value|default:'' }}"
+                                data-target="#datetimepicker4" placeholder="Дата окончания">
                             <div class="input-group-append" data-target="#datetimepicker4" data-toggle="datetimepicker">
                                 <div class="input-group-text"><i class="fa fa-calendar"></i></div>
                             </div>
                         </div>
+                        {% if form.date_end.errors %}
+                            <div class="text-danger small">
+                                {% for error in form.date_end.errors %}
+                                    {{ error }}
+                                {% endfor %}
+                            </div>
+                        {% endif %}
                     </div>
                 </div>
             </div>
 
+            <!-- Блок для сравнения -->
             <div class="row">
                 <div class="col-md-12 my-2">
                     <h6>Выберите начальную дату диапозона для сравнения данных (Опционально)</h6>
                     <div class="form-group">
                         <div class="input-group date my-1" id="datetimepicker5" data-target-input="nearest">
                             <input type="text" name="date_start_2" class="form-control datetimepicker-input" 
-                                   value="{{ form.date_start_2.value|default:'' }}"
-                                   data-target="#datetimepicker5" placeholder="Дата начала для сравнения">
+                                value="{{ form.date_start_2.value|default:'' }}"
+                                data-target="#datetimepicker5" placeholder="Дата начала для сравнения">
                             <div class="input-group-append" data-target="#datetimepicker5" data-toggle="datetimepicker">
                                 <div class="input-group-text"><i class="fa fa-calendar"></i></div>
                             </div>
                         </div>
+                        {% if form.date_start_2.errors %}
+                            <div class="text-danger small">
+                                {% for error in form.date_start_2.errors %}
+                                    {{ error }}
+                                {% endfor %}
+                            </div>
+                        {% endif %}
                     </div>
                     <p><small>Диапозон для сравнения должен быть более ранних дат, чтобы сравнительный анализ показал корректные данные</small></p>
-                    <button type="submit" class="btn btn-primary">Показать статистику</button>
+                    <button type="submit" class="btn btn-primary" id="submitBtn">Показать статистику</button>
                 </div>
             </div>
         </form>
 
         {% if error %}
             <div class="alert alert-danger mt-3">{{ error }}</div>
+        {% endif %}
+
+        {% if form.errors %}
+            <div class="alert alert-danger mt-3">
+                {% for error in form.non_field_errors %}
+                    <div class="font-weight-bold">{{ error }}</div>
+                {% endfor %}
+                {% for field in form %}
+                    {% if field.errors %}
+                        <div class="mb-2">
+                            <strong>{{ field.label }}:</strong>
+                            {% for error in field.errors %}
+                                <div>{{ error }}</div>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
         {% endif %}
     </div>
 
