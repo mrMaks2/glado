@@ -65,9 +65,9 @@ class StatisticsForm(forms.Form):
         article = (cleaned_data.get('article') or '').strip()
         token = cleaned_data.get('token')
 
-        # XOR-валидация: ровно один из двух
-        if bool(article) == bool(token):
-            raise forms.ValidationError('Укажите либо артикул, либо токен (но не оба).')
+        # Проверка: должно быть выбрано хотя бы одно поле
+        if not article and not token:
+            raise forms.ValidationError('Необходимо указать либо артикул товара, либо выбрать кабинет (токен).')
 
         date_start = cleaned_data.get('date_start')
         date_end = cleaned_data.get('date_end')
