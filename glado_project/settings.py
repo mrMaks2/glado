@@ -47,6 +47,7 @@ INSTALLED_APPS = [
     'payments',
     'leftovers',
     'trafic_statistic',
+    'product_cards',
 ]
 
 MIDDLEWARE = [
