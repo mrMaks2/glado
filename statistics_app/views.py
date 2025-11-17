@@ -41,7 +41,7 @@ def statistics_list_view(request):
         date_end_str = date_end.strftime('%Y-%m-%d')
 
         # Базовый запрос с фильтрами по пользователю и дате
-        base_query = Statics.objects.filter(
+        base_query = Statics.objects.select_related('token').filter(
             user=user, 
             date__range=(date_start_str, date_end_str)
         )
@@ -83,7 +83,7 @@ def statistics_list_view(request):
             date_start_str_2 = date_start_2.strftime('%Y-%m-%d')
             date_end_str_2 = date_end_2.strftime('%Y-%m-%d')
             
-            base_query_2 = Statics.objects.filter(
+            base_query_2 = Statics.objects.select_related('token').filter(
                 user=user, 
                 date__range=(date_start_str_2, date_end_str_2)
             )
@@ -136,7 +136,7 @@ def rabochka_list_view(request):
         
         if comment_article and comment_date:
             try:
-                stat_entry = Statics.objects.get(
+                stat_entry = Statics.objects.select_related('token').get(
                     user=user,
                     article_number_WB=comment_article,
                     date=comment_date
@@ -185,7 +185,7 @@ def rabochka_list_view(request):
         date_end_str = date_end.strftime('%Y-%m-%d')
 
         # Получаем данные для всех артикулов
-        data_range = Statics.objects.filter(
+        data_range = Statics.objects.select_related('token').filter(
             user=user, 
             article_number_WB__in=article_numbers, 
             date__range=(date_start_str, date_end_str)

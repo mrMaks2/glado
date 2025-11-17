@@ -20,7 +20,7 @@ def get_jwt_token_by_cab_num_async(cab_num):
     Асинхронно получает JWT токен по ID токена из базы данных
     """
     try:
-        token_obj = UserWBToken.objects.get(id=cab_num, is_active=True)
+        token_obj = UserWBToken.objects.select_related('user').get(id=cab_num, is_active=True)
         return token_obj.wb_api_token
     except UserWBToken.DoesNotExist:
         logger.error(f"Токен с ID {cab_num} не найден или не активен")
