@@ -25,7 +25,7 @@ def login_view(request):
             
             # ОТМЕТКА КОНВЕРСИИ - пользователь вошел в систему
             try:
-                traffic_sources = TrafficSource.objects.filter(
+                traffic_sources = TrafficSource.objects.select_related('user').filter(
                     session_key=request.session.session_key,
                     user=user
                 )
@@ -53,7 +53,7 @@ def registration_view(request):
             
             # ОТМЕТКА КОНВЕРСИИ - улучшенная версия
             try:
-                traffic_sources = TrafficSource.objects.filter(
+                traffic_sources = TrafficSource.objects.select_related('user').filter(
                     session_key=request.session.session_key
                 )
                 for traffic_source in traffic_sources:

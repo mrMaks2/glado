@@ -25,7 +25,7 @@ url_for_art_list = 'https://content-api.wildberries.ru/content/v2/get/cards/list
 def api_token_wb_register(request):
     # Получаем пользователя через proxy-модель
     try:
-        user = User.objects.get(id=request.user.id)
+        user = User.objects.select_related('profile', 'subscription').get(id=request.user.id)
     except User.DoesNotExist:
         messages.error(request, 'Пользователь не найден.')
         return redirect('accounts:login')
@@ -240,7 +240,11 @@ def delete_token(request, token_id):
         messages.error(request, 'Пользователь не найден.')
         return redirect('accounts:login')
     
-    token = get_object_or_404(UserWBToken, id=token_id, user=user)
+    token = get_object_or_404(
+        UserWBToken.objects.select_related('user'), 
+        id=token_id, 
+        user=user
+    )
     
     if request.method == 'POST':
         token_name = token.token_name
@@ -269,7 +273,11 @@ def update_token(request, token_id):
         messages.error(request, 'Пользователь не найден.')
         return redirect('accounts:login')
     
-    token = get_object_or_404(UserWBToken, id=token_id, user=user)
+    token = get_object_or_404(
+        UserWBToken.objects.select_related('user'), 
+        id=token_id, 
+        user=user
+    )
     
     if request.method == 'POST':
         form = UserWbAPITokenEditForm(request.POST, token_instance=token)
