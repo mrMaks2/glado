@@ -241,7 +241,7 @@ def delete_token(request, token_id):
         return redirect('accounts:login')
     
     token = get_object_or_404(
-        UserWBToken.objects, 
+        UserWBToken.objects.select_related('user'), 
         id=token_id, 
         user=user
     )
@@ -274,7 +274,7 @@ def update_token(request, token_id):
         return redirect('accounts:login')
     
     token = get_object_or_404(
-        UserWBToken.objects, 
+        UserWBToken.objects.select_related('user'), 
         id=token_id, 
         user=user
     )
