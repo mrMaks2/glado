@@ -120,7 +120,7 @@ def process_users_in_batches(self, interval=1):
         # Получаем активные токены
         active_token_ids = list(UserWBToken.objects.filter(
             is_active=True
-        ).select_related('user').only('id', 'user__username'))
+        ).only('id', 'user__username'))
         
         if not active_token_ids:
             logger.info("Нет активных токенов для обработки")
@@ -315,13 +315,13 @@ def process_all_users_advertising_stats(self, interval=1, token_id=None):
         # Получаем всех активных пользователей с активными токенами
         if token_id:
             try:
-                token = UserWBToken.objects.select_related('user').get(id=token_id, is_active=True)
+                token = UserWBToken.objects.get(id=token_id, is_active=True)
                 active_tokens = [token]
             except UserWBToken.DoesNotExist:
                 logger.warning(f"Токен с ID {token_id} не найден или не активен")
                 return f"Token {token_id} not found"
         else:
-            active_tokens = UserWBToken.objects.filter(is_active=True).select_related('user')
+            active_tokens = UserWBToken.objects.filter(is_active=True)
         
         if not active_tokens:
             logger.info("Нет активных токенов для обработки")
@@ -392,7 +392,7 @@ def process_single_user_token(self, token_id, interval):
     Обрабатывает статистику для одного токена пользователя с повторными попытками
     """
     try:
-        token = UserWBToken.objects.select_related('user').get(id=token_id, is_active=True)
+        token = UserWBToken.objects.get(id=token_id, is_active=True)
         user = token.user
         wb_api_token = token.wb_api_token
         has_jem = getattr(token, 'has_jem', False)
