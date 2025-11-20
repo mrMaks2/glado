@@ -394,6 +394,11 @@ def process_single_user_token(self, token_id, interval):
     try:
         token = UserWBToken.objects.select_related('user').get(id=token_id, is_active=True)
         user = token.user
+
+        if not user.has_active_subscription():
+            logger.warning(f"У пользователя {user.username} нет активной подписки, пропускаем обработку токена {token.token_name}")
+            return f"Пропущено - нет активной подписки у пользователя {user.username}"
+
         wb_api_token = token.wb_api_token
         has_jem = getattr(token, 'has_jem', False)
         
