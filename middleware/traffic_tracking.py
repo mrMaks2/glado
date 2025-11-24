@@ -27,9 +27,20 @@ class TrafficTrackingMiddleware:
         response = self.get_response(request)
         
         # ✅ Сохраняем источник трафика в БД для всех — и анонимов, и авторизованных
-        self._save_traffic_source(request)
+        if not self._should_skip(request):
+            self._save_traffic_source(request)
         
         return response
+    
+    def _should_skip(self, request):
+        ip = request.session.get('ip_address') or self._get_client_ip(request)
+        ua = request.session.get('user_agent') or request.META.get('HTTP_USER_AGENT', '')
+
+        if ip == "127.0.0.1":
+            return True
+        if ua.lower().startswith("curl/"):
+            return True
+        return False
     
     def _collect_tracking_data(self, request):
         """Сбор данных для трекинга"""
@@ -72,6 +83,9 @@ class TrafficTrackingMiddleware:
     def _save_traffic_source(self, request):
         """Сохранение данных о трафике в БД для анонимных и авторизованных"""
         try:
+            if self._should_skip(request):
+                return
+        
             session_key = request.session.session_key
             if not session_key:
                 return
