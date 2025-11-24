@@ -189,6 +189,7 @@ CACHES = {
             },
             'SOCKET_CONNECT_TIMEOUT': 5,
             'SOCKET_TIMEOUT': 5,
+            'KEY_PREFIX': 'glado',
         }
     }
 }

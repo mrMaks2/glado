@@ -26,9 +26,8 @@ class TrafficTrackingMiddleware:
         
         response = self.get_response(request)
         
-        # Сохраняем в БД при аутентификации
-        if request.user.is_authenticated:
-            self._save_traffic_source(request)
+        # ✅ Сохраняем источник трафика в БД для всех — и анонимов, и авторизованных
+        self._save_traffic_source(request)
         
         return response
     
@@ -42,7 +41,7 @@ class TrafficTrackingMiddleware:
             value = request.GET.get(param)
             if value:
                 data[param] = value
-                # Логируем UTM-параметры
+                # Логируем UTM-параметры (опционально)
                 print(f"UTM {param}: {value}")
         
         # Referer
@@ -71,32 +70,47 @@ class TrafficTrackingMiddleware:
         return ip
     
     def _save_traffic_source(self, request):
-        """Сохранение данных о трафике в БД"""
+        """Сохранение данных о трафике в БД для анонимных и авторизованных"""
         try:
-            # Для анонимных пользователей используем visitor_id
-            user_field = request.user if request.user.is_authenticated else None
             session_key = request.session.session_key
-            visitor_id = request.session.get('visitor_id')
+            if not session_key:
+                return
             
-            # Проверяем, не сохраняли ли уже для этой сессии
-            if not TrafficSource.objects.filter(
-                session_key=session_key
-            ).exists():
-                
-                TrafficSource.objects.create(
-                    user=user_field,  # Может быть None для анонимных
-                    session_key=session_key,
-                    visitor_id=visitor_id,  # Добавить это поле в модель
-                    utm_source=request.session.get('utm_source'),
-                    utm_medium=request.session.get('utm_medium'),
-                    utm_campaign=request.session.get('utm_campaign'),
-                    utm_term=request.session.get('utm_term'),
-                    utm_content=request.session.get('utm_content'),
-                    referer=request.session.get('referer'),
-                    landing_page=request.session.get('initial_landing_page', request.build_absolute_uri()),
-                    ip_address=request.session.get('ip_address'),
-                    user_agent=request.session.get('user_agent'),
-                )
-                
+            visitor_id = request.session.get('visitor_id')
+            user_field = request.user if request.user.is_authenticated else None
+            
+            # Пытаемся найти существующую запись по session_key
+            traffic_source, created = TrafficSource.objects.get_or_create(
+                session_key=session_key,
+                defaults={
+                    "user": user_field,
+                    "visitor_id": visitor_id,
+                    "utm_source": request.session.get('utm_source'),
+                    "utm_medium": request.session.get('utm_medium'),
+                    "utm_campaign": request.session.get('utm_campaign'),
+                    "utm_term": request.session.get('utm_term'),
+                    "utm_content": request.session.get('utm_content'),
+                    "referer": request.session.get('referer'),
+                    "landing_page": request.session.get('initial_landing_page', request.build_absolute_uri()),
+                    "ip_address": request.session.get('ip_address'),
+                    "user_agent": request.session.get('user_agent'),
+                }
+            )
+            
+            # Если запись уже была, то:
+            updated = False
+
+            # 1) Привязываем пользователя, когда он залогинится
+            if user_field and traffic_source.user is None:
+                traffic_source.user = user_field
+                updated = True
+
+            # 2) Обновляем last_activity (логично вести последнюю активность)
+            traffic_source.last_activity = timezone.now()
+            updated = True
+
+            if updated and not created:
+                traffic_source.save()
+        
         except Exception as e:
             print(f"Error saving traffic source: {e}")

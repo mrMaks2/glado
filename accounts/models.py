@@ -147,7 +147,10 @@ class TrafficSource(models.Model):
         ]
     
     def __str__(self):
-        return f"{self.user.username} - {self.utm_source} ({self.utm_medium})"
+        user_part = self.user.username if self.user else "Anonymous"
+        source_part = self.utm_source or "direct"
+        medium_part = self.utm_medium or "unknown"
+        return f"{user_part} - {source_part} ({medium_part})"
     
     def mark_converted(self):
         """Отметить пользователя как конвертированного"""
