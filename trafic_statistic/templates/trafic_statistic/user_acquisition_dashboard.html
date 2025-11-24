@@ -184,6 +184,55 @@
                     </div>
                 </div>
             </div>
+            <!-- Анонимный трафик по источникам -->
+            <div class="card shadow mb-4 bg-card">
+                <div class="card-header py-3 glados-header">
+                    <h6 class="m-0 font-weight-bold">
+                        <i class="fas fa-user-secret me-2"></i>Анонимный трафик по источникам
+                    </h6>
+                </div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table table-bordered table-hover">
+                            <thead>
+                                <tr>
+                                    <th class="text-primary"><i class="fas fa-source me-1"></i>Источник</th>
+                                    <th class="text-primary"><i class="fas fa-tag me-1"></i>Тип трафика</th>
+                                    <th class="text-primary"><i class="fas fa-eye me-1"></i>Визиты (аноним)</th>
+                                    <th class="text-primary"><i class="fas fa-user-check me-1"></i>Конверсии</th>
+                                    <th class="text-primary"><i class="fas fa-percentage me-1"></i>Конверсия %</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for stat in anonymous_stats %}
+                                <tr>
+                                    <td class="text-primary">
+                                        <strong>{{ stat.utm_source|default:"direct" }}</strong>
+                                    </td>
+                                    <td class="text-primary">{{ stat.utm_medium|default:"direct" }}</td>
+                                    <td class="text-primary">{{ stat.total_visits|intcomma }}</td>
+                                    <td class="text-primary">{{ stat.conversions|intcomma }}</td>
+                                    <td>
+                                        <span class="badge 
+                                            {% if stat.conversion_rate > 10 %}bg-success
+                                            {% elif stat.conversion_rate > 3 %}bg-warning
+                                            {% else %}bg-danger{% endif %}">
+                                            <i class="fas fa-percentage me-1"></i>{{ stat.conversion_rate }}%
+                                        </span>
+                                    </td>
+                                </tr>
+                                {% empty %}
+                                <tr>
+                                    <td colspan="5" class="text-center text-muted">
+                                        <i class="fas fa-info-circle me-1"></i>Нет данных по анонимному трафику
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- Эффективность каналов -->

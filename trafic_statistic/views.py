@@ -118,7 +118,8 @@ def get_daily_traffic_stats(days=30):
     ).values('date').annotate(
         visits=Count('id'),
         conversions=Count('id', filter=Q(converted=True)),
-        unique_users=Count('user', distinct=True)
+        # считаем уникальных посетителей по session_key (включая анонимов)
+        unique_users=Count('session_key', distinct=True)
     ).order_by('date')
     
     # Форматируем для Chart.js

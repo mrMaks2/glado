@@ -7,11 +7,13 @@ from datetime import timedelta, datetime
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from common.decorators import subscription_required
+from django.core.cache import cache
+import hashlib
+import json
+from django_redis import get_redis_connection
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.views')
-
-
 
 
 @login_required
@@ -150,6 +152,8 @@ def rabochka_list_view(request):
                     stat_entry.comments = None
                     stat_entry.save()
                     context['comment_success'] = 'Комментарий удален'
+
+                invalidate_user_stats_cache(user.id) # Удаляем все кеши пользователя
                 
             except Statics.DoesNotExist:
                 context['comment_error'] = 'Запись для комментария не найдена'
@@ -219,8 +223,71 @@ def rabochka_list_view(request):
 
     return render(request, 'statistics_app/rabochka_list.html', context)
 
+def make_stats_cache_key(user_id, queryset, date_start, date_end):
+    """
+    Формируем стабильный ключ кеша не из сыроого SQL, а из логических параметров:
+    - id пользователя
+    - список артикулов
+    - список токенов
+    - диапазон дат
+    """
+    # Список артикулов из выборки
+    article_numbers = list(
+        queryset.values_list('article_number_WB', flat=True).distinct()
+    )
+    article_numbers = [a for a in article_numbers if a]  # убираем пустые
+    article_numbers.sort()
+
+    # Список токенов из выборки
+    token_ids = list(
+        queryset.values_list('token_id', flat=True).distinct()
+    )
+    token_ids = [t for t in token_ids if t is not None]
+    token_ids.sort()
+
+    payload = {
+        "user_id": user_id,
+        "articles": article_numbers,
+        "tokens": token_ids,
+        "date_start": date_start.isoformat(),
+        "date_end": date_end.isoformat(),
+    }
+
+    # Каноническая строка параметров → хеш
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    key_hash = hashlib.md5(raw.encode()).hexdigest()[:16]
+
+    # Сам ключ
+    return f"stats_u{user_id}_{key_hash}"
+
+
 def prepare_statistics_data(queryset, date_start, date_end):
     """Подготовка данных статистики для отображения без агрегации"""
+    try:
+        user_id = queryset.first().user_id
+    except AttributeError:
+        # Если queryset пустой
+        user_id = "unknown"
+    
+    data_count = queryset.count()
+
+    if data_count > 10000:  # Слишком много данных - уменьшаем таймаут
+        cache_timeout = 600  # 10 минут
+    else:
+        cache_timeout = 3600  # 1 час
+
+    # Создаем хеш запроса
+    cache_key = make_stats_cache_key(user_id, queryset, date_start, date_end)
+    
+    cached_result = cache.get(cache_key)
+    
+    if cached_result:
+        logger.info(f"Cache HIT: {cache_key}, records: {queryset.count()}")
+        # Восстанавливаем defaultdict из кешированных данных
+        return restore_defaultdicts_from_cache(cached_result)
+    else:
+        logger.info(f"Cache MISS: {cache_key}, calculating...")
+    
     stats_data = {
         'dates': [],
         'daily_stats': defaultdict(dict),
@@ -506,6 +573,10 @@ def prepare_statistics_data(queryset, date_start, date_end):
         
         # Сохраняем итоги для артикула
         stats_data['articles_data'][article_number]['totals'] = article_totals
+
+    cache_data = convert_to_cache_format(stats_data)
+    cache.set(cache_key, cache_data, timeout=cache_timeout)
+    logger.info(f"Cache SET: {cache_key}, size: {len(str(cache_data))} chars")
     
     return stats_data
 
@@ -618,3 +689,33 @@ def get_russian_day_name(date_obj):
     }
     english_day = date_obj.strftime('%A')
     return days.get(english_day, english_day)
+
+def invalidate_user_stats_cache(user_id):
+    """Удаляет все кеши статистики для пользователя"""
+    try:
+        conn = get_redis_connection("default")
+        pattern = f"*stats_u{user_id}_*"
+        keys = conn.keys(pattern)
+        if keys:
+            conn.delete(*keys)
+            logger.info(f"Deleted {len(keys)} cache keys for user {user_id}")
+    except Exception as e:
+        logger.error(f"Error invalidating cache for user {user_id}: {e}")
+
+def restore_defaultdicts_from_cache(cached_data):
+    """Восстанавливает defaultdict структуры из кешированных данных"""
+    cached_data['daily_stats'] = defaultdict(dict, cached_data['daily_stats'])
+    cached_data['articles_data'] = defaultdict(lambda: defaultdict(dict))
+    for article, dates in cached_data['articles_data'].items():
+        cached_data['articles_data'][article] = defaultdict(dict, dates)
+    return cached_data
+
+def convert_to_cache_format(stats_data):
+    """Конвертирует данные в формат для кеширования"""
+    return {
+        'dates': stats_data['dates'],
+        'daily_stats': dict(stats_data['daily_stats']),
+        'dates_data': stats_data['dates_data'],
+        'totals': stats_data['totals'],
+        'articles_data': {k: dict(v) for k, v in stats_data['articles_data'].items()}
+    }
