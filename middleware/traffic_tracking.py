@@ -1,8 +1,9 @@
 import uuid
-from django.utils import timezone
-from django.contrib.sessions.models import Session
-from accounts.models import TrafficSource
 from urllib.parse import urlparse, parse_qs
+
+from django.utils import timezone
+from accounts.models import TrafficSource
+
 
 class TrafficTrackingMiddleware:
     def __init__(self, get_response):
@@ -28,37 +29,51 @@ class TrafficTrackingMiddleware:
         if not request.session.get('initial_landing_page'):
             request.session['initial_landing_page'] = current_url
 
-            # ✅ Если первая страница входа похожа на
-            # http://www.glado.systems/?yclid=... → считаем Яндекс Директ
+            # Если первая страница входа похожа на Я.Директ — проставляем UTM
             if self._is_yandex_direct(current_url):
-                # Проставляем UTM, если их ещё нет
                 request.session.setdefault('utm_source', 'yandex')
                 request.session.setdefault('utm_medium', 'cpc')
                 request.session.setdefault('utm_campaign', 'yandex_direct')
 
         response = self.get_response(request)
 
-        # ✅ Сохраняем источник трафика в БД для всех — и анонимов, и авторизованных,
-        # но игнорируем localhost и curl
+        # Сохраняем источник трафика (анонимы и авторизованные),
+        # но игнорируем localhost, curl и "роботовые" landing page
         if not self._should_skip(request):
             self._save_traffic_source(request)
 
         return response
-    
+
+    # ---------- Фильтры / определение типов визитов ----------
+
     def _should_skip(self, request):
-        """Отбрасываем локальные и curl-запросы, чтобы они вообще не попадали в БД."""
+        """
+        Решаем, нужно ли полностью игнорировать визит:
+        - локальный IP 127.0.0.1
+        - User-Agent, начинающийся с curl/
+        - landing page = robots.txt / sitemap.xml / yandex_*.html / google*.html
+        """
         ip = request.session.get('ip_address') or self._get_client_ip(request)
         ua = request.session.get('user_agent') or request.META.get('HTTP_USER_AGENT', '')
 
+        # 1) локалхост
         if ip == "127.0.0.1":
             return True
+
+        # 2) curl
         if ua.lower().startswith("curl/"):
             return True
+
+        # 3) явно "роботовые" страницы как landing page
+        initial_lp = request.session.get('initial_landing_page')
+        if initial_lp and self._is_bot_landing(initial_lp):
+            return True
+
         return False
-    
+
     def _is_yandex_direct(self, url: str) -> bool:
         """
-        Определяем, что визит пришёл с РК в Яндекс Директ:
+        Определяем Яндекс Директ по landing page:
         - домен glado.systems / www.glado.systems
         - в query есть параметр yclid
         Примеры:
@@ -79,18 +94,50 @@ class TrafficTrackingMiddleware:
             return False
         except Exception:
             return False
-    
+
+    def _is_bot_landing(self, url: str) -> bool:
+        """
+        Явно служебные URL, по которым ходят роботы/проверки:
+        - /robots.txt
+        - /sitemap.xml
+        - /yandex_*.html
+        - /google*.html
+        """
+        try:
+            parsed = urlparse(url)
+            path = (parsed.path or "").lower().strip('/')  # убираем ведущий/замыкающий /
+
+            if not path:
+                return False
+
+            # robots.txt / sitemap.xml
+            if path in ("robots.txt", "sitemap.xml"):
+                return True
+
+            # yandex_6ce16b4a35f4d662.html и т.п.
+            if path.startswith("yandex_") and path.endswith(".html"):
+                return True
+
+            # google9553205ad399b767.html и подобные
+            if path.startswith("google") and path.endswith(".html"):
+                return True
+
+            return False
+        except Exception:
+            return False
+
+    # ---------- Сбор техданных ----------
+
     def _collect_tracking_data(self, request):
         """Сбор данных для трекинга"""
         data = {}
 
-        # UTM-параметры из URL (если есть)
+        # UTM-параметры из URL
         utm_params = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content']
         for param in utm_params:
             value = request.GET.get(param)
             if value:
                 data[param] = value
-                # Логируем UTM-параметры (опционально)
                 print(f"UTM {param}: {value}")
 
         # Referer
@@ -108,7 +155,7 @@ class TrafficTrackingMiddleware:
             request.session['visitor_id'] = str(uuid.uuid4())
 
         return data
-    
+
     def _get_client_ip(self, request):
         """Получение IP адреса клиента"""
         x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
@@ -117,22 +164,20 @@ class TrafficTrackingMiddleware:
         else:
             ip = request.META.get('REMOTE_ADDR')
         return ip
-    
+
+    # ---------- Сохранение в БД ----------
+
     def _save_traffic_source(self, request):
         """
         Сохранение данных о трафике в БД для анонимных и авторизованных.
 
-        При разных сессиях, но одинаковых ip + user_agent считаем, что это один и тот же пользователь.
+        При разных сессиях, но одинаковых ip + user_agent считаем, что это один и тот же посетитель.
         """
         try:
-            if self._should_skip(request):
-                return
-
             session_key = request.session.session_key
             if not session_key:
                 return
 
-            # Текущие данные
             ip_address = request.session.get('ip_address') or self._get_client_ip(request)
             user_agent = request.session.get('user_agent') or request.META.get('HTTP_USER_AGENT', '')
             visitor_id = request.session.get('visitor_id')
@@ -146,17 +191,15 @@ class TrafficTrackingMiddleware:
 
             traffic_source = None
 
-            # Если пользователь авторизован — сначала ищем запись с этим user
+            # Если пользователь авторизован — сначала ищем запись с этим пользователем
             if user_field:
                 traffic_source = qs.filter(user=user_field).first()
 
-            # Если не нашли (или пользователь анонимный) — берём любую запись по ip+ua
+            # Если не нашли (или аноним) — берём любую запись по ip+ua
             if not traffic_source:
                 traffic_source = qs.first()
 
-            created = False
-
-            # Если ничего не нашли — создаем новую запись
+            # Если ничего не нашли — создаем новую
             if not traffic_source:
                 traffic_source = TrafficSource.objects.create(
                     user=user_field,
@@ -175,9 +218,7 @@ class TrafficTrackingMiddleware:
                     ip_address=ip_address,
                     user_agent=user_agent,
                 )
-                created = True
             else:
-                # Обновляем существующую запись
                 updated = False
 
                 # Привязываем пользователя, если он появился
@@ -190,8 +231,8 @@ class TrafficTrackingMiddleware:
                     traffic_source.session_key = session_key
                     updated = True
 
-                # UTM/landing/referer — по умолчанию считаем первым источником.
-                # Если хочешь всегда перезаписывать, можно убрать проверки "if not ...".
+                # UTM и прочие — считаем "первым" источником,
+                # поэтому заполняем только если были пустые
                 if not traffic_source.utm_source and request.session.get('utm_source'):
                     traffic_source.utm_source = request.session.get('utm_source')
                     updated = True
@@ -214,7 +255,7 @@ class TrafficTrackingMiddleware:
                     traffic_source.landing_page = request.session.get('initial_landing_page')
                     updated = True
 
-                # Обновляем last_activity всегда
+                # last_activity обновляем всегда
                 traffic_source.last_activity = timezone.now()
                 updated = True
 
