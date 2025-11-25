@@ -54,7 +54,9 @@ class TrafficTrackingMiddleware:
         - User-Agent, начинающийся с curl/
         - landing page = robots.txt / sitemap.xml / yandex_*.html / google*.html
         - User-Agent содержит подозрительные фразы
+        - User-Agent содержит Ubuntu / Linux
         - Целевая страница входа или реферер — IP-адрес вместо домена
+        - Проверяем на iframe-yang.yandex и YaBrowser в User-Agent для Яндекс Метрики
         """
         ip = request.session.get('ip_address') or self._get_client_ip(request)
         ua = request.session.get('user_agent') or request.META.get('HTTP_USER_AGENT', '')
@@ -73,14 +75,41 @@ class TrafficTrackingMiddleware:
         if initial_lp and self._is_bot_landing(initial_lp):
             return True
 
-        # 4) Проверяем, содержит ли User-Agent подозрительные фразы
+        # 4) Проверка на подозрительные фразы в User-Agent
         if self._has_suspicious_user_agent(ua):
             return True
 
-        # 5) Проверка на IP в реферере или целевой странице
+        # 5) Проверка на Ubuntu / Linux в User-Agent
+        if self._has_linux_or_ubuntu(ua):
+            return True
+
+        # 6) Проверка на IP в реферере или целевой странице
         if self._has_ip_in_url(referer) or self._has_ip_in_url(initial_lp):
             return True
 
+        # 7) Яндекс Метрика - iframe-yang.yandex и YaBrowser в User-Agent
+        if self._is_yandex_metrix_iframe(request):
+            return False
+
+        return False
+    
+    def _is_yandex_metrix_iframe(self, request) -> bool:
+        """Проверка на iframe-yang.yandex с YaBrowser в User-Agent"""
+        referer = request.session.get('referer')
+        ua = request.session.get('user_agent') or request.META.get('HTTP_USER_AGENT', '')
+
+        # Проверяем, что referer это iframe-yang.yandex
+        if referer and "iframe-yang.yandex" in referer:
+            # Проверяем, что User-Agent содержит YaBrowser
+            if "YaBrowser" in ua:
+                return True
+
+        return False
+
+    def _has_linux_or_ubuntu(self, ua: str) -> bool:
+        """Проверка на наличие Linux или Ubuntu в User-Agent"""
+        if "ubuntu" in ua.lower() or "linux" in ua.lower():
+            return True
         return False
 
     def _is_yandex_direct(self, url: str) -> bool:
@@ -119,6 +148,8 @@ class TrafficTrackingMiddleware:
             "Ubuntu",
             "Linux",
             "AHC",
+            "bing.com",
+            "bingbot",
         ]
         for phrase in suspicious_phrases:
             if phrase.lower() in ua.lower():
