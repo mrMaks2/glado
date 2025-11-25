@@ -118,6 +118,7 @@ class TrafficTrackingMiddleware:
             "Google-AdWords-Express",
             "Ubuntu",
             "Linux",
+            "AHC",
         ]
         for phrase in suspicious_phrases:
             if phrase.lower() in ua.lower():
