@@ -1,3 +1,4 @@
+import re
 import uuid
 from urllib.parse import urlparse, parse_qs
 
@@ -52,9 +53,12 @@ class TrafficTrackingMiddleware:
         - локальный IP 127.0.0.1
         - User-Agent, начинающийся с curl/
         - landing page = robots.txt / sitemap.xml / yandex_*.html / google*.html
+        - User-Agent содержит подозрительные фразы
+        - Целевая страница входа или реферер — IP-адрес вместо домена
         """
         ip = request.session.get('ip_address') or self._get_client_ip(request)
         ua = request.session.get('user_agent') or request.META.get('HTTP_USER_AGENT', '')
+        referer = request.session.get('referer')
 
         # 1) локалхост
         if ip == "127.0.0.1":
@@ -67,6 +71,14 @@ class TrafficTrackingMiddleware:
         # 3) явно "роботовые" страницы как landing page
         initial_lp = request.session.get('initial_landing_page')
         if initial_lp and self._is_bot_landing(initial_lp):
+            return True
+
+        # 4) Проверяем, содержит ли User-Agent подозрительные фразы
+        if self._has_suspicious_user_agent(ua):
+            return True
+
+        # 5) Проверка на IP в реферере или целевой странице
+        if self._has_ip_in_url(referer) or self._has_ip_in_url(initial_lp):
             return True
 
         return False
@@ -94,6 +106,38 @@ class TrafficTrackingMiddleware:
             return False
         except Exception:
             return False
+        
+    def _has_suspicious_user_agent(self, ua: str) -> bool:
+        """Проверка на подозрительные фразы в User-Agent"""
+        suspicious_phrases = [
+            "YandexMetrika",
+            "bots",
+            "YaDirectFetcher",
+            "HTTP Client",
+            "CVE-2023-20198",
+            "Google-AdWords-Express",
+        ]
+        for phrase in suspicious_phrases:
+            if phrase.lower() in ua.lower():
+                return True
+        return False
+    
+    def _has_ip_in_url(self, url: str) -> bool:
+        """Проверка, содержит ли URL IP-адрес вместо домена"""
+        try:
+            parsed = urlparse(url)
+            if parsed.hostname:
+                # Проверяем, не является ли hostname IP-адресом
+                return self._is_ip_address(parsed.hostname)
+            return False
+        except Exception:
+            return False
+        
+    def _is_ip_address(self, hostname: str) -> bool:
+        """Проверка, является ли строка IP-адресом"""
+        # Регулярное выражение для проверки IPv4 адреса
+        ip_regex = r"^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$"
+        return bool(re.match(ip_regex, hostname))
 
     def _is_bot_landing(self, url: str) -> bool:
         """
@@ -171,7 +215,7 @@ class TrafficTrackingMiddleware:
         """
         Сохранение данных о трафике в БД для анонимных и авторизованных.
 
-        При разных сессиях, но одинаковых ip + user_agent считаем, что это один и тот же посетитель.
+        При разных сессиях, но одинаковых ip + user_agent считаем, что это один и тот же пользователь.
         """
         try:
             session_key = request.session.session_key
@@ -199,7 +243,7 @@ class TrafficTrackingMiddleware:
             if not traffic_source:
                 traffic_source = qs.first()
 
-            # Если ничего не нашли — создаем новую
+            # Если ничего не нашли — создаем
             if not traffic_source:
                 traffic_source = TrafficSource.objects.create(
                     user=user_field,
