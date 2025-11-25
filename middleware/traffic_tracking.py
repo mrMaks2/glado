@@ -128,7 +128,7 @@ class TrafficTrackingMiddleware:
         """Проверка на подозрительные фразы в User-Agent"""
         suspicious_phrases = [
             "YandexMetrika",
-            "bots",
+            "bot",
             "YaDirectFetcher",
             "HTTP Client",
             "CVE-2023-20198",
