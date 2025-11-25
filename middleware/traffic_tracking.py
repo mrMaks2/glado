@@ -31,7 +31,7 @@ class TrafficTrackingMiddleware:
             request.session['initial_landing_page'] = current_url
 
             # Если первая страница входа похожа на Я.Директ — проставляем UTM
-            if self._is_yandex_direct(current_url):
+            if self._is_yandex_direct(request):
                 request.session.setdefault('utm_source', 'yandex')
                 request.session.setdefault('utm_medium', 'cpc')
                 request.session.setdefault('utm_campaign', 'yandex_direct')
@@ -87,23 +87,6 @@ class TrafficTrackingMiddleware:
         if self._has_ip_in_url(referer) or self._has_ip_in_url(initial_lp):
             return True
 
-        # 7) Яндекс Метрика - iframe-yang.yandex и YaBrowser в User-Agent
-        if self._is_yandex_metrix_iframe(request):
-            return False
-
-        return False
-    
-    def _is_yandex_metrix_iframe(self, request) -> bool:
-        """Проверка на iframe-yang.yandex с YaBrowser в User-Agent"""
-        referer = request.session.get('referer')
-        ua = request.session.get('user_agent') or request.META.get('HTTP_USER_AGENT', '')
-
-        # Проверяем, что referer это iframe-yang.yandex
-        if referer and "iframe-yang.yandex" in referer:
-            # Проверяем, что User-Agent содержит YaBrowser
-            if "YaBrowser" in ua:
-                return True
-
         return False
 
     def _has_linux_or_ubuntu(self, ua: str) -> bool:
@@ -112,7 +95,7 @@ class TrafficTrackingMiddleware:
             return True
         return False
 
-    def _is_yandex_direct(self, url: str) -> bool:
+    def _is_yandex_direct(self, request) -> bool:
         """
         Определяем Яндекс Директ по landing page:
         - домен glado.systems / www.glado.systems
@@ -122,6 +105,7 @@ class TrafficTrackingMiddleware:
             http://www.glado.systems/?yclid=...&ybaip=1
         """
         try:
+            url = request.build_absolute_uri()
             parsed = urlparse(url)
             host = (parsed.hostname or "").lower()
 
@@ -130,6 +114,10 @@ class TrafficTrackingMiddleware:
 
             query = parse_qs(parsed.query or "")
             if "yclid" in query:
+                return True
+            
+            referer = request.session.get('referer')
+            if 'iframe-yang.yandex' in referer:
                 return True
 
             return False
