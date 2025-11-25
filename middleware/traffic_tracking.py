@@ -116,6 +116,8 @@ class TrafficTrackingMiddleware:
             "HTTP Client",
             "CVE-2023-20198",
             "Google-AdWords-Express",
+            "Ubuntu",
+            "Linux",
         ]
         for phrase in suspicious_phrases:
             if phrase.lower() in ua.lower():
