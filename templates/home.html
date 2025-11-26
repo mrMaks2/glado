@@ -2,7 +2,6 @@
 {% block title %}GlaDO System - Аналитика Wildberries | Сервис аналитики для бизнеса{% endblock %}
 {% block content %}
 {% load subscription_tags %}
-{% url 'accounts:register' as register_url %}
 <!-- Hero Section -->
 <section class="hero-section text-center position-relative overflow-hidden">
     <div class="container">
@@ -10,7 +9,9 @@
             <div class="col-12 col-lg-10">
 
                 <h2 class="h2">Зарегистрируйтесь и автоматически получите пробный период в 14 дней!</h2>
-                <a href="{{ register_url }}" class="btn btn-primary btn-lg btn-glow mx-2 mb-2 glados-btn">
+                <a href="{% url 'accounts:register' %}" 
+                class="btn btn-primary btn-lg btn-glow mx-2 mb-2 glados-btn"
+                style="position: relative; z-index: 1000;">
                     <i class="fa fa-play mr-2"></i>Перейти к регистрации
                 </a>
 
