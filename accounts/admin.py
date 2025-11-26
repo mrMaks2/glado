@@ -1,10 +1,34 @@
+# admin.py
 from django.contrib import admin
-from .models import UserProfile, TrafficSource, Subscription
+from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from django.contrib.auth.models import User as AuthUser
+from .models import User, UserProfile, TrafficSource, Subscription
+
+# Отменяем регистрацию стандартной модели User
+admin.site.unregister(AuthUser)
+
+# Регистрируем proxy модель с кастомной админкой
+@admin.register(User)
+class UserAdmin(BaseUserAdmin):
+    list_display = ('username', 'email', 'first_name', 'last_name', 
+                   'subscription_plan', 'is_active_custom', 'is_staff', 'date_joined')
+    list_filter = ('profile__subscription_plan', 'profile__is_active', 
+                  'is_staff', 'is_superuser', 'groups')
+    
+    def subscription_plan(self, obj):
+        return obj.profile.subscription_plan
+    subscription_plan.short_description = 'Тариф'
+    
+    def is_active_custom(self, obj):
+        return obj.profile.is_active
+    is_active_custom.short_description = 'Активен'
+    is_active_custom.boolean = True
 
 @admin.register(UserProfile)
 class UserProfileAdmin(admin.ModelAdmin):
-    list_display = ('user', 'subscription_plan', 'user_agreement', 'is_active')
+    list_display = ('user', 'subscription_plan', 'user_agreement', 'is_active', 'subscription_end')
     search_fields = ('user__username',)
+    list_filter = ('subscription_plan', 'is_active', 'user_agreement')
 
 @admin.register(TrafficSource)
 class TrafficSourceAdmin(admin.ModelAdmin):
