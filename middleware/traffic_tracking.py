@@ -117,7 +117,7 @@ class TrafficTrackingMiddleware:
                 return True
             
             referer = request.session.get('referer')
-            if 'iframe-yang.yandex' in referer:
+            if 'yandex' in referer:
                 return True
 
             return False
