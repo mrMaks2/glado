@@ -44,6 +44,8 @@ class Subscription(models.Model):
 class User(AuthUser):
     class Meta:
         proxy = True
+        verbose_name = "Пользователь"
+        verbose_name_plural = "Пользователи"
 
     @property
     def profile(self):
