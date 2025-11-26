@@ -4,7 +4,7 @@
 
     <div class="row d-flex justify-content-center align-items-center m-0" style="min-height: 80vh;">
         <div class="col-auto text-center">
-            <div class="card rounded-card shadow" style="max-width: 500px;">
+            <div class="card rounded-card shadow" style="max-width: 550px;">
                 <div class="card-header glados-header">
                     <h3 class="mb-0"><i class="fa fa-check-circle mr-2"></i>Регистрация завершена</h3>
                 </div>
@@ -12,12 +12,43 @@
                     <div class="success-icon mb-4">
                         <i class="fa fa-user-check fa-3x text-success"></i>
                     </div>
-                    <h4 class="text-primary">Приветствуем Вас, {{ new_user.first_name }}!</h4>
-                    <p class="text-muted">Вы успешно зарегистрировались в системе как <strong class="text-info">{{ new_user.username }}</strong>.</p>
                     
-                    <a href="{% url 'accounts:login' %}" class="btn btn-primary glados-btn mt-3">
-                        <i class="fa fa-sign-in-alt mr-2"></i>Войти в систему
-                    </a>
+                    <!-- Основное приветствие -->
+                    <h4 class="text-primary mb-3">Приветствуем Вас, {{ new_user.first_name }}!</h4>
+                    <p class="text-muted mb-4">Вы успешно зарегистрировались в системе как <strong class="text-info">{{ new_user.username }}</strong>.</p>
+                    
+                    <!-- Блок с информацией о пробном периоде -->
+                    <div class="alert alert-info border-info mb-4">
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fa fa-gift fa-2x text-info mr-3"></i>
+                            <h5 class="mb-0 text-dark">🎉 Вам активирован пробный период!</h5>
+                        </div>
+                        
+                        <div class="text-left pl-4">
+                            <p class="mb-2">
+                                <i class="fa fa-crown mr-2 text-warning"></i>
+                                <strong>Тариф:</strong> <span class="badge badge-warning">Базовый</span>
+                            </p>
+                            <p class="mb-2">
+                                <i class="fa fa-calendar-alt mr-2 text-success"></i>
+                                <strong>Пробный период:</strong> <span class="text-success font-weight-bold">14 дней</span>
+                            </p>
+                            <p class="mb-2">
+                                <i class="fa fa-check-circle mr-2 text-primary"></i>
+                                <strong>Доступ ко всем функциям:</strong> <span class="text-primary">✅ Полный доступ</span>
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Кнопки действий -->
+                    <div class="d-grid gap-2 d-md-flex justify-content-center">
+                        <a href="/" class="btn btn-primary glados-btn me-md-2">
+                            <i class="fa fa-rocket mr-2"></i>Начать работу
+                        </a>
+                        <a href="{% url 'payments:subscription_plans' %}" class="btn btn-outline-info">
+                            <i class="fa fa-crown mr-2"></i>Посмотреть тарифы
+                        </a>
+                    </div>
                 </div>
             </div>
         </div>

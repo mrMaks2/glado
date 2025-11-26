@@ -72,7 +72,14 @@ def registration_view(request):
             if user:
                 login(request, user)
             
-            return render(request, 'accounts/register_done.html', {'new_user': new_user})
+            # Добавляем информацию о пробном периоде в контекст
+            context = {
+                'new_user': new_user,
+                'trial_days': 14,
+                'subscription_plan': 'Базовый'
+            }
+            
+            return render(request, 'accounts/register_done.html', context)
         return render(request, 'accounts/register.html', {'form': form})
     else:
         form = UserRegistrationForm()
