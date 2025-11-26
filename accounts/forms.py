@@ -123,13 +123,44 @@ class UserRegistrationForm(forms.ModelForm):
                     user=user,
                     defaults={
                         'user_agreement': self.cleaned_data["user_agreement"],
-                        'subscription_plan': 'free',
+                        'subscription_plan': 'beginner',
                         'is_active': True
                     }
                 )
                 # Если профиль уже существовал, обновляем соглашение
                 if not created:
                     profile.user_agreement = self.cleaned_data["user_agreement"]
+                    profile.subscription_plan = 'beginner'
                     profile.save()
+
+                # АКТИВАЦИЯ ПОДПИСКИ НА 14 ДНЕЙ
+                self.activate_trial_subscription(user)
             
             return user
+        
+    def activate_trial_subscription(self, user):
+        """Активирует пробную подписку на 14 дней для нового пользователя"""
+        from accounts.models import Subscription
+        from django.utils import timezone
+        from datetime import timedelta
+        
+        # Устанавливаем дату окончания подписки (текущее время + 14 дней)
+        end_date = timezone.now() + timedelta(days=14)
+        
+        # Создаем подписку
+        subscription, created = Subscription.objects.get_or_create(
+            user=user,
+            defaults={
+                'plan': 'beginner',
+                'end_date': end_date,
+                'is_active': True
+            }
+        )
+        
+        # Обновляем профиль пользователя
+        profile = user.profile
+        profile.subscription_plan = 'beginner'
+        profile.subscription_end = end_date
+        profile.save()
+        
+        return subscription
