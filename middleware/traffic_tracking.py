@@ -167,6 +167,7 @@ class TrafficTrackingMiddleware:
         - /sitemap.xml
         - /yandex_*.html
         - /google*.html
+        - /favicon.ico
         """
         try:
             parsed = urlparse(url)
@@ -176,7 +177,7 @@ class TrafficTrackingMiddleware:
                 return False
 
             # robots.txt / sitemap.xml
-            if path in ("robots.txt", "sitemap.xml"):
+            if path in ("robots.txt", "sitemap.xml", "favicon.ico"):
                 return True
 
             # yandex_6ce16b4a35f4d662.html и т.п.
