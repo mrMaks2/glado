@@ -8,12 +8,14 @@
         <div class="row justify-content-center">
             <div class="col-12 col-lg-10">
 
-                <h2 class="h2">Зарегистрируйтесь и автоматически получите пробный период в 14 дней!</h2>
-                <a href="{% url 'accounts:register' %}" 
-                class="btn btn-primary btn-lg btn-glow mx-2 mb-2 glados-btn"
-                style="position: relative; z-index: 1000;">
-                    <i class="fa fa-play mr-2"></i>Перейти к регистрации
-                </a>
+                {% if not user.is_authenticated %}
+                    <h2 class="h2">Зарегистрируйтесь и автоматически получите пробный период в 14 дней!</h2>
+                    <a href="{% url 'accounts:register' %}" 
+                    class="btn btn-primary btn-lg btn-glow mx-2 mb-2 glados-btn"
+                    style="position: relative; z-index: 1000;">
+                        <i class="fa fa-play mr-2"></i>Перейти к регистрации
+                    </a>
+                {% endif %}
 
                 <div class="my-5"></div>
 
