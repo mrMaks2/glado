@@ -137,6 +137,7 @@ class TrafficTrackingMiddleware:
             "Linux",
             "AHC",
             "bing.com",
+            "Bitrix",
         ]
         for phrase in suspicious_phrases:
             if phrase.lower() in ua.lower():
