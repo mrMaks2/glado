@@ -28,6 +28,7 @@ url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders' # GE
 url_sales = 'https://statistics-api.wildberries.ru/api/v1/supplier/sales' # GET
 url_product_cart_list = 'https://content-api.wildberries.ru/content/v2/get/cards/list' # POST
 url_products_history = 'https://seller-analytics-api.wildberries.ru/api/analytics/v3/sales-funnel/products/history'  # POST
+url_advert_expenses = 'https://advert-api.wildberries.ru/adv/v1/upd' # GET
 
 async def make_async_request(session, url, headers, data=None, method='GET', expect_json=True, params=None, max_retries=3):
     """
@@ -592,10 +593,12 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
                 # Параллельное выполнение независимых запросов с повторными попытками
                 orders_task = get_orders_data_async_with_retry(date_start_str, headers_advertisings, session)
                 sales_task = get_sales_data_async_with_retry(date_start_str, headers_advertisings, session)
+                expenses_task = get_advert_data_async_with_retry(date_start_str, date_end_str, headers_advertisings, session)
+
                 campaigns_task = make_async_request(session, url_all_campaigns, headers_advertisings, None, 'GET', max_retries=3)
                 
-                orders_data, sales_data, all_campaigns_response = await asyncio.gather(
-                    orders_task, sales_task, campaigns_task,
+                orders_data, sales_data, all_campaigns_response, expenses_data = await asyncio.gather(
+                    orders_task, sales_task, campaigns_task, expenses_task,
                     return_exceptions=True  # ✅ ДОБАВЛЕНО: Обрабатываем исключения в gather
                 )
                 
@@ -609,10 +612,13 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
                 if isinstance(all_campaigns_response, BaseException):
                     logger.error(f"Ошибка получения кампаний: {all_campaigns_response}")
                     all_campaigns_response = None
+                if isinstance(expenses_data, BaseException):
+                    logger.error(f"Ошибка получения заказов: {orders_data}")
+                    expenses_data = []
                 
                 # 🔧 ИСПРАВЛЕНИЕ: Улучшенная проверка критических данных
                 critical_data_missing = await check_critical_data_missing(
-                    orders_data, sales_data, all_campaigns_response, user.username
+                    orders_data, sales_data, expenses_data, all_campaigns_response, user.username
                 )
                 
                 if critical_data_missing:
@@ -704,6 +710,8 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
                     logger.error(f"Нет данных для сохранения у пользователя {user.username}")
                     return False
                 
+                advert_expenses = process_advert_expenses(expenses_data)
+
                 # Расчет SPP
                 avg_spp_by_date_article = calculate_avg_spp(orders_data)
                 logger.info(f"avg_spp_by_date_article: {len(avg_spp_by_date_article)} записей")
@@ -716,7 +724,7 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
                 success = await save_user_stats_to_db_async(
                     campaign_stats, search_campaign, rack_campaign, report_data,
                     avg_spp_by_date_article, product_cart_list, token_name, user.id, token_id,
-                    date_start_str, date_end_str, buyouts_by_date_article
+                    date_start_str, date_end_str, buyouts_by_date_article, advert_expenses
                 )
                 
                 return success
@@ -866,8 +874,53 @@ async def get_product_cart_list_async_with_retry(headers, session, max_retries=2
                 logger.error(f"Ошибка получения карточек товаров после {attempt + 1} попыток: {e}")
                 return {}
     return {}
+
+async def get_advert_data_async_with_retry(date_from, date_to, headers, session, max_retries=3):
+    """Асинхронно получает данные о расходах на РК с повторными попытками"""
+    for attempt in range(max_retries):
+        try:
+            advert_data = await get_advert_expenses_async(date_from, date_to, headers, session)
+            if advert_data is not None:
+                return advert_data
+            elif attempt < max_retries - 1:
+                wait_time = 60 * (2 ** attempt)
+                logger.warning(f"Повтор {attempt + 1}/{max_retries} для расходов на РК через {wait_time}сек")
+                await asyncio.sleep(wait_time)
+                continue
+        except Exception as e:
+            if attempt < max_retries - 1 and should_retry_for_error(str(e)):
+                wait_time = 60 * (2 ** attempt)
+                logger.warning(f"Повтор {attempt + 1}/{max_retries} для расходов на РК через {wait_time}сек: {e}")
+                await asyncio.sleep(wait_time)
+                continue
+            else:
+                logger.error(f"Ошибка получения расходов на РК после {attempt + 1} попыток: {e}")
+                return []
+    return []
+
+async def get_advert_expenses_async(date_from, date_to, headers, session):
+    """Асинхронно получает данные о расходов на РК"""
+    try:
+        params = {
+            "from": date_from,
+            "to": date_to
+        }
+        logger.info(f"Запрос данных расходов на РК с dateFrom: {date_from}")
+        
+        advert_data = await make_async_request(session, url_advert_expenses, headers, params=params, method='GET')
+        
+        if advert_data and isinstance(advert_data, list):
+            logger.info(f"Успешно получены данные о расходах на РК: {len(advert_data)} записей")
+            return advert_data
+        else:
+            logger.warning(f"Не удалось получить данные расходов на РК или пустой ответ: {advert_data}")
+            return []
+            
+    except Exception as e:
+        logger.error(f"Ошибка в get_advert_expenses_async: {e}")
+        return []
     
-async def check_critical_data_missing(orders_data, sales_data, all_campaigns_response, username):
+async def check_critical_data_missing(orders_data, sales_data, expenses_data, all_campaigns_response, username):
     """
     Проверяет, отсутствуют ли критические данные для обработки
     Возвращает True если данные критически недостаточны для обработки
@@ -875,11 +928,12 @@ async def check_critical_data_missing(orders_data, sales_data, all_campaigns_res
     # Критически важно иметь либо заказы, либо продажи, либо кампании
     has_orders = orders_data and len(orders_data) > 0
     has_sales = sales_data and len(sales_data) > 0
+    has_expenses = expenses_data and len(expenses_data) > 0
     has_campaigns = all_campaigns_response and 'adverts' in all_campaigns_response and len(all_campaigns_response['adverts']) > 0
     
     # Если нет вообще никаких данных - это критическая ошибка
-    if not has_orders and not has_sales and not has_campaigns:
-        logger.error(f"Критическая ошибка для {username}: нет заказов, продаж и кампаний")
+    if not has_orders and not has_sales and not has_expenses and not has_campaigns:
+        logger.error(f"Критическая ошибка для {username}: нет заказов, продаж, расходов и кампаний")
         return True
     
     # Если есть хоть какие-то данные - продолжаем обработку
@@ -1364,7 +1418,20 @@ async def get_orders_data_async(date_from, headers, session):
     except Exception as e:
         logger.error(f"Ошибка в get_orders_data_async: {e}")
         return []
+
+def process_advert_expenses(expenses_data):
+    """
+    Суммирует расходы по одинаковым advertId.
+    """
+    advert_expenses = defaultdict(int)
     
+    for entry in expenses_data:
+        advert_id = entry['advertId']
+        data = entry['updTime'].split('T')[0]
+        advert_expenses[(advert_id, data)] += entry['updSum']
+    
+    return advert_expenses
+
 def calculate_avg_spp(orders_data):
     """Рассчитывает среднее значение SPP по датам и артикулам - ИСПРАВЛЕННАЯ ВЕРСИЯ"""
     logger.info(f"Расчет SPP: получено {len(orders_data) if orders_data else 0} заказов")
@@ -1429,8 +1496,8 @@ def calculate_avg_spp(orders_data):
     return avg_spp_results
 
 async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_campaign, report_data, 
-                                     avg_spp_by_date_article, product_cart_list, token_name, 
-                                     user_id, token_id, date_start_str, date_end_str, buyouts_by_date_article):
+                                     avg_spp_by_date_article, product_cart_list, token_name, user_id, token_id,
+                                    date_start_str, date_end_str, buyouts_by_date_article, advert_expenses):
     """
     Асинхронно сохраняет статистику пользователя в базу данных
     """
@@ -1524,7 +1591,7 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                         # Получаем статистику для конкретной даты и артикула
                         article_stats = get_article_stats_for_date(
                             campaign_stats, search_campaign_dict, rack_campaign_dict,
-                            report_data, article_number, date_str
+                            report_data, article_number, date_str, advert_expenses
                         )
                         
                         # Если нет данных, пропускаем этот артикул для данной даты
@@ -1629,7 +1696,7 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
         logger.error(traceback.format_exc())
         return False
     
-def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campaign_dict, report_data, article_number, date_str):
+def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campaign_dict, report_data, article_number, date_str, advert_expenses):
     """
     Извлекает статистику для конкретного артикула и даты
     """
@@ -1693,63 +1760,91 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
                 logger.warning(f"Ошибка обработки отчета для {article_number}: {e}")
                 continue
     
-    # Обрабатываем данные кампаний - ИСПРАВЛЕННАЯ ЛОГИКА
+    # Обрабатываем данные кампаний
     if campaign_stats and isinstance(campaign_stats, list):
         for campaign_stat in campaign_stats:
             if not isinstance(campaign_stat, dict):
                 continue
-                
+
             advert_id = campaign_stat.get('advertId')
             if not advert_id:
                 continue
-                
+
             # Определяем тип кампании
-            campaign_type = None
             if advert_id in search_campaign_dict:
                 campaign_type = 'search'
             elif advert_id in rack_campaign_dict:
                 campaign_type = 'rack'
-            
-            if not campaign_type:
+            else:
                 continue
-                
-            # Обрабатываем дни статистики
+
             days = campaign_stat.get('days', [])
             for day in days:
                 if not isinstance(day, dict):
                     continue
-                    
+
                 campaign_date = day.get('date', '')
                 if 'T' in campaign_date:
                     campaign_date = campaign_date.split('T')[0]
-                
+
                 if campaign_date != date_str:
                     continue
-                    
-                # Обрабатываем приложения
+
+                # Общий расход кампании за день
+                full_expense = float(advert_expenses.get((advert_id, campaign_date), 0) or 0)
+
                 apps = day.get('apps', [])
+                if not isinstance(apps, list):
+                    continue
+
+                # 1) Считаем общее количество показов по всем товарам в кампании за этот день
+                total_views_in_campaign_day = 0
+                nms_with_activity = []
+
                 for app in apps:
                     if not isinstance(app, dict):
                         continue
-                        
-                    # Обрабатываем артикулы
-                    nms = app.get('nms', [])
-                    for nm in nms:
+                    for nm in app.get('nms', []):
                         if not isinstance(nm, dict):
                             continue
-                            
+                        views_nm = int(nm.get('views', 0))
+                        if views_nm > 0:
+                            total_views_in_campaign_day += views_nm
+                            nms_with_activity.append(nm)
+
+                # 2) Второй проход – считаем метрики и распределяем расход для нашего артикула
+                for app in apps:
+                    if not isinstance(app, dict):
+                        continue
+
+                    for nm in app.get('nms', []):
+                        if not isinstance(nm, dict):
+                            continue
+
                         nm_id = str(nm.get('nmId', ''))
                         if nm_id != str(article_number):
                             continue
-                            
-                        # Извлекаем метрики
+
                         views = int(nm.get('views', 0))
                         clicks = int(nm.get('clicks', 0))
                         atbs = int(nm.get('atbs', 0))
                         orders = int(nm.get('orders', 0))
                         sum_val = float(nm.get('sum', 0))
                         sum_total = float(nm.get('sum_price', 0))
-                        
+
+                        # Распределяем расход кампании на этот товар
+                        allocated_expense = 0.0
+                        if full_expense > 0:
+                            if total_views_in_campaign_day > 0 and views > 0:
+                                allocated_expense = full_expense * (
+                                    views / total_views_in_campaign_day
+                                )
+                            elif nms_with_activity:
+                                # если показов нет, делим поровну между всеми нм с активностью
+                                allocated_expense = full_expense / len(nms_with_activity)
+
+                        stats['adv_expenses'] += allocated_expense
+
                         if campaign_type == 'search':
                             stats['views_AYK'] += views
                             stats['clicks_AYK'] += clicks
@@ -1762,13 +1857,12 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
                             stats['basket_APK'] += atbs
                             stats['orders_APK'] += orders
                             stats['cost_APK'] += sum_val
-                        
+
                         stats['views_total'] += views
                         stats['clicks_total'] += clicks
                         stats['atbs_total'] += atbs
                         stats['orders_total'] += orders
                         stats['sum_total'] += sum_total
-                        stats['adv_expenses'] += sum_val
                         has_data = True
     
     # Если нет данных ни из отчета, ни из кампаний, возвращаем None
