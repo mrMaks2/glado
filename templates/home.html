@@ -9,7 +9,7 @@
             <div class="col-12 col-lg-10">
 
                 {% if not user.is_authenticated %}
-                    <h2 class="h2">Зарегистрируйтесь и автоматически получите<br>пробный период в 14 дней!</h2>
+                    <h2 class="h2">Зарегистрируйтесь и получите бесплатный<br>пробный период в 14 дней!</h2>
                     <a href="{% url 'accounts:register' %}" 
                     class="btn btn-primary btn-lg btn-glow mx-2 mb-2 glados-btn"
                     style="position: relative; z-index: 1000;">
@@ -78,21 +78,6 @@
                                         <i class="fa fa-rocket mr-2"></i>Активировать подписку
                                     </a>
                                 {% endif %}
-                            </div>
-                        </div>
-                    {% else %}
-                        <!-- Приветствие для новых пользователей -->
-                        <div class="welcome-guest animate-slide-up">
-                            <div class="welcome-icon">
-                                <i class="fa fa-flask"></i>
-                            </div>
-                            <div class="hero-buttons">
-                                <a href="{% url 'accounts:register' %}" class="btn btn-primary btn-lg btn-glow mx-2 mb-2 glados-btn">
-                                    <i class="fa fa-play mr-2"></i>Перейти к регистрации
-                                </a>
-                                <a href="{% url 'accounts:login' %}" class="btn btn-outline-light btn-lg mx-2 mb-2">
-                                    <i class="fa fa-sign-in-alt mr-2"></i>Войти в систему
-                                </a>
                             </div>
                         </div>
                     {% endif %}
