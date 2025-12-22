@@ -7,7 +7,8 @@ django-redis
 django-celery-beat
 django-encrypted-model-fields
 psycopg2-binary
-pandas
+pandas==2.1.4
+numpy==1.26.4
 aiohttp
 asgiref
 certifi
