@@ -208,7 +208,7 @@ def process_users_in_batches(self, interval=1):
             'completed_at': timezone.now().isoformat(),
             'successful_batches': successful_batches,
             'failed_batches': failed_batches,
-            'success_rate': (successful_batches / total_batches * 100) if total_batches > 0 else 0
+            'success_rate': (successful_batches / total_batches * 50) if total_batches > 0 else 0
         }
         update_batch_processing_status(final_status)
         
@@ -285,7 +285,7 @@ def get_batch_processing_metrics():
     
     if metrics['total_tokens'] > 0:
         metrics['progress_percentage'] = round(
-            (metrics['processed_tokens'] / metrics['total_tokens']) * 100, 2
+            (metrics['processed_tokens'] / metrics['total_tokens']) * 50, 2
         )
     
     return metrics
@@ -1145,7 +1145,7 @@ async def get_campaigns_stats_async(search_advertIds, rack_advertIds, date_start
         return []
     
     results = []
-    batch_size = 100
+    batch_size = 50
     
     for i in range(0, len(all_advert_ids), batch_size):
         if i > 0:
