@@ -23,7 +23,6 @@ def login_view(request):
         if user:
             login(request, user)
             
-            # ОТМЕТКА КОНВЕРСИИ - пользователь вошел в систему
             try:
                 traffic_sources = TrafficSource.objects.select_related('user').filter(
                     session_key=request.session.session_key,
@@ -32,9 +31,9 @@ def login_view(request):
                 for traffic_source in traffic_sources:
                     if not traffic_source.converted:
                         traffic_source.mark_converted()
-                        logger.info(f"User {user.username} converted via login from {traffic_source.utm_source}")
+                        logger.info(f"Пользователь {user.username} был авторизован через вход в систему из {traffic_source.utm_source}.")
             except Exception as e:
-                logger.info(f"Error marking login conversion: {e}")
+                logger.info(f"Ошибка при маркировке преобразования входа в систему: {e}")
             
             _next = _next or '/'
             return redirect(_next)
@@ -51,7 +50,6 @@ def registration_view(request):
         if form.is_valid():
             new_user = form.save()
             
-            # ОТМЕТКА КОНВЕРСИИ - улучшенная версия
             try:
                 traffic_sources = TrafficSource.objects.select_related('user').filter(
                     session_key=request.session.session_key
@@ -62,7 +60,7 @@ def registration_view(request):
                         traffic_source.mark_converted()
                         logger.info(f"User {new_user.username} converted from {traffic_source.utm_source}")
             except Exception as e:
-                logger.error(f"Error marking conversion: {e}")
+                logger.error(f"Ошибка преобразования маркировки: {e}")
             
             # Аутентификация и логин
             user = authenticate(
