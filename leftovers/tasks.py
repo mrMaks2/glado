@@ -11,7 +11,9 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('leftovers.tasks')
 
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders'
-url_stocks = 'https://statistics-api.wildberries.ru/api/v1/supplier/stocks'
+url_warehouse_remains = 'https://seller-analytics-api.wildberries.ru/api/v1/warehouse_remains'
+url_warehouse_remains_status = 'https://seller-analytics-api.wildberries.ru/api/v1/warehouse_remains/tasks/{task_id}/status'
+url_warehouse_remains_download = 'https://seller-analytics-api.wildberries.ru/api/v1/warehouse_remains/tasks/{task_id}/download'
 
 # Асинхронная версия функции получения токена
 @sync_to_async
@@ -25,6 +27,126 @@ def get_jwt_token_by_cab_num_async(cab_num):
     except UserWBToken.DoesNotExist:
         logger.error(f"Токен с ID {cab_num} не найден или не активен")
         return None
+
+def _extract_task_id(response_data):
+    if not isinstance(response_data, dict):
+        return None
+    data = response_data.get('data') or {}
+    return data.get('taskId') or data.get('id') or response_data.get('taskId') or response_data.get('id')
+
+def _extract_task_status(response_data):
+    if not isinstance(response_data, dict):
+        return None
+    data = response_data.get('data') or {}
+    return (data.get('status') or response_data.get('status') or '').lower()
+
+def _normalize_warehouse_remains_rows(report_rows):
+    """
+    Adapts the current warehouse_remains report to the old supplier/stocks row
+    shape used by the existing leftovers tables.
+    """
+    if not isinstance(report_rows, list):
+        return []
+
+    normalized = []
+    for item in report_rows:
+        if not isinstance(item, dict):
+            continue
+
+        warehouses = item.get('warehouses')
+        if not isinstance(warehouses, list):
+            normalized.append(item)
+            continue
+
+        nm_id = item.get('nmId') or item.get('nmID')
+        supplier_article = item.get('vendorCode') or item.get('supplierArticle') or ''
+        subject = item.get('subjectName') or item.get('subject') or ''
+        category = item.get('category') or subject
+        brand = item.get('brand') or ''
+        barcode = item.get('barcode') or ''
+        tech_size = item.get('techSize') or ''
+
+        for warehouse in warehouses:
+            if not isinstance(warehouse, dict):
+                continue
+            warehouse_name = warehouse.get('warehouseName') or ''
+            quantity = warehouse.get('quantity', 0) or 0
+            normalized.append({
+                'warehouseName': warehouse_name,
+                'supplierArticle': supplier_article,
+                'nmId': nm_id,
+                'barcode': barcode,
+                'quantity': quantity,
+                'quantityFull': quantity,
+                'category': category,
+                'subject': subject,
+                'brand': brand,
+                'techSize': tech_size,
+            })
+
+    return normalized
+
+async def _load_warehouse_remains_data(headers, cab_num, date_from_str):
+    params = {
+        'locale': 'ru',
+        'groupBySubject': 'true',
+        'groupBySa': 'true',
+        'groupByNm': 'true',
+        'filterPics': 0,
+        'filterVolume': 0,
+    }
+
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=180)) as session:
+        logger.info(f"WB warehouse_remains create request for cabinet {cab_num}, requested from {date_from_str}")
+        create_response = await make_async_request(
+            session,
+            url_warehouse_remains,
+            method='GET',
+            headers=headers,
+            params=params,
+            max_retries=5,
+        )
+        task_id = _extract_task_id(create_response)
+        if not task_id:
+            logger.error(f"WB warehouse_remains did not return task id for cabinet {cab_num}: {create_response}")
+            return []
+
+        logger.info(f"WB warehouse_remains task {task_id} created for cabinet {cab_num}")
+        status_url = url_warehouse_remains_status.format(task_id=task_id)
+        download_url = url_warehouse_remains_download.format(task_id=task_id)
+
+        for attempt in range(30):
+            status_response = await make_async_request(
+                session,
+                status_url,
+                method='GET',
+                headers=headers,
+                max_retries=3,
+            )
+            status = _extract_task_status(status_response)
+            logger.info(f"WB warehouse_remains task {task_id} status attempt {attempt + 1}: {status or status_response}")
+
+            if status == 'done':
+                download_response = await make_async_request(
+                    session,
+                    download_url,
+                    method='GET',
+                    headers=headers,
+                    max_retries=3,
+                )
+                report_rows = download_response.get('data') if isinstance(download_response, dict) else download_response
+                normalized_rows = _normalize_warehouse_remains_rows(report_rows)
+                logger.info(f"WB warehouse_remains task {task_id} downloaded: {len(normalized_rows)} normalized rows")
+                return normalized_rows
+
+            if status in {'error', 'failed', 'canceled', 'cancelled'}:
+                logger.error(f"WB warehouse_remains task {task_id} failed: {status_response}")
+                return []
+
+            await asyncio.sleep(5)
+
+        logger.error(f"WB warehouse_remains task {task_id} timed out for cabinet {cab_num}")
+        return []
     
 @shared_task(bind=True, max_retries=3, default_retry_delay=300)
 def get_cluster_stocks_data_async(self, cab_num):
@@ -172,58 +294,7 @@ async def get_stocks_data(cab_num, date_from_str):
             return []
         
         headers = {'Authorization': jwt_token}
-        
-        all_stocks_data = []
-        date_from = date_from_str
-        request_count = 0
-        max_requests = 10
-        
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
-            while request_count < max_requests:
-                request_count += 1
-                
-                params = {
-                    "dateFrom": date_from,
-                }
-                
-                logger.info(f"Запрос остатков {request_count} с dateFrom: {date_from}")
-                
-                # Получаем данные напрямую, без проверки status_code
-                stocks_batch = await make_async_request(
-                    session,
-                    url_stocks,
-                    method='GET',
-                    headers=headers,
-                    params=params,
-                    max_retries=10
-                )
-                
-                # make_async_request возвращает данные напрямую или None при ошибке
-                if stocks_batch is None:
-                    logger.warning(f"Ошибка при получении остатков (запрос {request_count})")
-                    break
-                
-                if not stocks_batch:
-                    logger.info("Получен пустой ответ - все данные выгружены")
-                    break
-                
-                if len(stocks_batch) == 0:
-                    logger.info("Получен пустой массив - все остатки выгружены")
-                    break
-                
-                logger.info(f"Получено {len(stocks_batch)} записей об остатках в батче {request_count}")
-                all_stocks_data.extend(stocks_batch)
-                
-                # Если получено меньше записей, значит это последний батч
-                if len(stocks_batch) < 50000:
-                    logger.info(f"Получен последний батч ({len(stocks_batch)} записей)")
-                    break
-                
-                # Задержка между запросами
-                await asyncio.sleep(1)
-        
-        logger.info(f"Всего получено {len(all_stocks_data)} записей об остатках для кабинета {cab_num}")
-        return all_stocks_data
+        return await _load_warehouse_remains_data(headers, cab_num, date_from_str)
         
     except Exception as exc:
         logger.error(f"Ошибка при получении остатков: {exc}")

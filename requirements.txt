@@ -16,3 +16,6 @@ charset-normalizer
 idna
 urllib3
 gunicorn
+whitenoise
+djangorestframework
+djangorestframework-simplejwt

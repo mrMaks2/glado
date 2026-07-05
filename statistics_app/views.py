@@ -705,8 +705,9 @@ def invalidate_user_stats_cache(user_id):
 def restore_defaultdicts_from_cache(cached_data):
     """Восстанавливает defaultdict структуры из кешированных данных"""
     cached_data['daily_stats'] = defaultdict(dict, cached_data['daily_stats'])
+    articles_data = cached_data.get('articles_data', {})
     cached_data['articles_data'] = defaultdict(lambda: defaultdict(dict))
-    for article, dates in cached_data['articles_data'].items():
+    for article, dates in articles_data.items():
         cached_data['articles_data'][article] = defaultdict(dict, dates)
     return cached_data
 
