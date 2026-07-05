@@ -36,6 +36,7 @@ urlpatterns = [
     path('leftovers/', include(('leftovers.urls', 'leftovers'))),
     path('trafic_statistic/', include(('trafic_statistic.urls', 'trafic_statistic'))),
     path('product_cards/', include(('product_cards.urls', 'product_cards'))),
+    path('api/frontend/', include(('glado_project.frontend_api_urls', 'frontend_api'))),
 
     # Юридические документы
     path('polzovatelskoe-soglashenie/', TemplateView.as_view(template_name='polzovatelskoe_soglashenie.html'), name='polzovatelskoe_soglashenie'),
