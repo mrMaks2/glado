@@ -15,6 +15,7 @@ urlpatterns = [
     path("theme/", frontend_api.theme_api, name="theme"),
     path("tokens/", frontend_api.tokens_api, name="tokens"),
     path("tokens/<int:token_id>/", frontend_api.token_detail_api, name="token_detail"),
+    path("articles/", frontend_api.articles_api, name="articles"),
     path("statistics/", frontend_api.statistics_api, name="statistics"),
     path("rabochka/", frontend_api.rabochka_api, name="rabochka"),
     path("rabochka/comment/", frontend_api.rabochka_comment_api, name="rabochka_comment"),

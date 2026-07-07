@@ -367,6 +367,89 @@ def get_all_wb_articles(api_token_wb):
     return results
 
 
+def build_article_suggestions(user):
+    article_map = {}
+
+    stats_rows = Statics.objects.filter(user=user).order_by("-date").values(
+        "article_number_WB",
+        "article_number_seller",
+        "product_name",
+        "img_url",
+        "token_name",
+    )
+    for row in stats_rows:
+        article = str(row.get("article_number_WB") or "").strip()
+        if not article:
+            continue
+
+        item = article_map.setdefault(
+            article,
+            {
+                "article": article,
+                "product_name": "",
+                "supplier_article": "",
+                "img_url": "",
+                "token_names": [],
+            },
+        )
+        item["product_name"] = item["product_name"] or row.get("product_name") or ""
+        item["supplier_article"] = item["supplier_article"] or row.get("article_number_seller") or ""
+        item["img_url"] = item["img_url"] or row.get("img_url") or ""
+        token_name = row.get("token_name")
+        if token_name and token_name not in item["token_names"]:
+            item["token_names"].append(token_name)
+
+    tokens = UserWBToken.objects.get_active_tokens(user=user).only("token_name", "articul_numbers")
+    for token in tokens:
+        for raw_article in token.articul_numbers or []:
+            article = str(raw_article or "").strip()
+            if not article:
+                continue
+
+            item = article_map.setdefault(
+                article,
+                {
+                    "article": article,
+                    "product_name": "",
+                    "supplier_article": "",
+                    "img_url": "",
+                    "token_names": [],
+                },
+            )
+            if token.token_name and token.token_name not in item["token_names"]:
+                item["token_names"].append(token.token_name)
+
+    return list(article_map.values())
+
+
+def rank_article_suggestion(item, query):
+    if not query:
+        return (0, item["article"])
+
+    article = item["article"].lower()
+    supplier_article = item["supplier_article"].lower()
+    product_name = item["product_name"].lower()
+
+    if article == query:
+        rank = 0
+    elif article.startswith(query):
+        rank = 1
+    elif supplier_article.startswith(query):
+        rank = 2
+    elif product_name.startswith(query):
+        rank = 3
+    elif query in article:
+        rank = 4
+    elif query in supplier_article:
+        rank = 5
+    elif query in product_name:
+        rank = 6
+    else:
+        rank = 7
+
+    return (rank, item["article"])
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def bootstrap(request):
@@ -595,6 +678,30 @@ def token_detail_api(request, token_id):
     token.has_jem = has_jem
     token.save()
     return JsonResponse({"success": True, "token": serialize_token(token), "tokens": serialize_tokens(user)})
+
+
+@api_view(["GET"])
+@permission_classes([HasPremiumAccess])
+def articles_api(request):
+    user = User.objects.get(id=request.user.id)
+    query = (request.GET.get("q") or "").strip().lower()
+    try:
+        limit = min(max(int(request.GET.get("limit", 5000)), 1), 10000)
+    except (TypeError, ValueError):
+        limit = 5000
+
+    articles = build_article_suggestions(user)
+    if query:
+        articles = [
+            item
+            for item in articles
+            if query in item["article"].lower()
+            or query in item["supplier_article"].lower()
+            or query in item["product_name"].lower()
+        ]
+
+    articles.sort(key=lambda item: rank_article_suggestion(item, query))
+    return JsonResponse({"success": True, "articles": json_safe(articles[:limit])})
 
 
 @api_view(["POST"])
