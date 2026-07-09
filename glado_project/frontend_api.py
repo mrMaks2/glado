@@ -33,13 +33,13 @@ from leftovers.models import UserResidual
 from leftovers.views import prepare_report_data
 from payments.models import Payment as PaymentModel
 from payments.views import TBankPayment
-from product_cards.forms import ProductCardForm
-from product_cards.views import (
-    jwts_medias,
-    url_product_list,
-    url_update_product_card,
-    url_upload_media,
-    url_save_media,
+from common.wb_api import get_user_wb_token
+from product_cards.services import (
+    ProductCardAPIError,
+    fetch_product_card,
+    reorder_product_images,
+    update_product_card as update_wb_product_card,
+    upload_product_media,
 )
 from statistics_app.forms import RabochkaForm, StatisticsForm
 from statistics_app.models import Statics, User
@@ -315,8 +315,8 @@ def get_base_options(user):
         "period_multipliers": PERIOD_MULTIPLIER_CHOICES,
         "min_residual": min_residual,
         "product_card_cabinets": [
-            {"value": value, "label": label}
-            for value, label in ProductCardForm.CHOICES
+            {"value": token["id"], "label": token["name"]}
+            for token in tokens
         ],
     }
 
@@ -994,70 +994,61 @@ def leftovers_clear_session_api(request):
     return JsonResponse({"success": True, "status": "cleared"})
 
 
+def get_product_card_token_from_payload(user, data):
+    token_id = data.get("token_id") or data.get("cabinet")
+    if not token_id:
+        raise ProductCardAPIError("Выберите кабинет (WB токен)")
+    try:
+        return get_user_wb_token(user, token_id)
+    except ValidationError as exc:
+        message = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+        raise ProductCardAPIError(message) from exc
+
+
+def product_card_json_error(exc):
+    return json_error(str(exc), status=getattr(exc, "status_code", 400), errors=getattr(exc, "detail", None))
+
+
 @api_view(["POST"])
 @permission_classes([HasPremiumAccess])
 def product_card_search_api(request):
     data = parse_payload(request)
-    form = ProductCardForm(data)
-    if not form.is_valid():
-        return json_error("Проверьте параметры поиска", errors=form_errors(form))
-
-    article_number = form.cleaned_data.get("article", "").strip()
-    cabinet = form.cleaned_data.get("cabinet")
-    headers = {"Authorization": jwts_medias[cabinet]}
-    params = {
-        "settings": {
-            "filter": {
-                "textSearch": article_number,
-                "withPhoto": -1,
-            }
-        }
-    }
-
+    article_number = str(data.get("article") or data.get("nmID") or "").strip()
+    if not article_number:
+        return json_error("Введите артикул товара")
     try:
-        response = requests.post(url_product_list, headers=headers, json=params, timeout=30)
-        if response.status_code != 200:
-            return json_error(f"Ошибка №{response.status_code} при получении карточки товара", status=502)
-        response_data = response.json()
-        cards = response_data.get("cards", [])
-        if not cards:
-            return json_error("Карточка товара не найдена", status=404)
-        return JsonResponse({"success": True, "product_card": json_safe(cards[0]), "cabinet": cabinet})
-    except requests.RequestException as exc:
-        return json_error(f"Ошибка соединения с WB API: {exc}", status=502)
+        token = get_product_card_token_from_payload(request.user, data)
+        product_card = fetch_product_card(request.user, token, article_number)
+    except ProductCardAPIError as exc:
+        return product_card_json_error(exc)
+
+    return JsonResponse(
+        {
+            "success": True,
+            "product_card": json_safe(product_card),
+            "cabinet": str(token.id),
+            "token": {"id": token.id, "name": token.token_name},
+        }
+    )
 
 
 @api_view(["POST"])
 @permission_classes([HasPremiumAccess])
 def product_card_update_api(request):
     data = parse_payload(request)
-    cabinet = data.get("cabinet")
-    if cabinet not in jwts_medias:
-        return json_error("Неизвестный кабинет")
-
-    update_data = [
-        {
-            "nmID": data.get("nmID"),
-            "vendorCode": data.get("vendorCode"),
-            "brand": data.get("brand", ""),
-            "title": data.get("title", ""),
-            "description": data.get("description", ""),
-            "dimensions": data.get("dimensions", {}),
-            "characteristics": data.get("characteristics", []),
-            "sizes": data.get("sizes", []),
-        }
-    ]
-    headers = {
-        "Authorization": jwts_medias[cabinet],
-        "Content-Type": "application/json",
-    }
     try:
-        response = requests.post(url_update_product_card, headers=headers, json=update_data, timeout=30)
-        if response.status_code == 200:
-            return JsonResponse({"success": True, "message": "Карточка товара успешно обновлена"})
-        return json_error(f"Ошибка обновления: {response.status_code}", status=502)
-    except requests.RequestException as exc:
-        return json_error(f"Ошибка соединения с WB API: {exc}", status=502)
+        token = get_product_card_token_from_payload(request.user, data)
+        result = update_wb_product_card(token, data)
+    except ProductCardAPIError as exc:
+        return product_card_json_error(exc)
+
+    return JsonResponse(
+        {
+            "success": True,
+            "message": "Карточка товара успешно обновлена",
+            "data": json_safe(result),
+        }
+    )
 
 
 @api_view(["POST"])
@@ -1066,105 +1057,42 @@ def product_card_upload_api(request):
     file = request.FILES.get("file")
     nm_id = request.POST.get("nmID")
     photo_number = request.POST.get("photoNumber")
-    cabinet = request.POST.get("cabinet")
-    if not all([file, nm_id, photo_number, cabinet]):
+    if not all([file, nm_id, photo_number]):
         return json_error("Не хватает данных для загрузки файла")
-    if cabinet not in jwts_medias:
-        return json_error("Неизвестный кабинет")
-    if file.size > 32 * 1024 * 1024:
-        return json_error("Размер файла превышает 32 МБ")
 
-    allowed_image_types = ["image/jpeg", "image/png", "image/bmp", "image/gif", "image/webp"]
-    allowed_video_types = ["video/mp4", "video/quicktime"]
-    if file.content_type not in allowed_image_types + allowed_video_types:
-        return json_error("Неподдерживаемый формат файла")
-
-    headers = {
-        "Authorization": jwts_medias[cabinet],
-        "X-Nm-Id": str(nm_id),
-        "X-Photo-Number": str(photo_number),
-    }
-    files = {"uploadfile": (file.name, file, file.content_type)}
     try:
-        response = requests.post(url_upload_media, headers=headers, files=files, timeout=60)
-        if response.status_code == 200:
-            return JsonResponse({"success": True, "message": "Файл успешно загружен", "data": response.json()})
-        return json_error(f"Ошибка загрузки файла: {response.status_code}", status=502)
-    except requests.RequestException as exc:
-        return json_error(f"Ошибка соединения с WB API: {exc}", status=502)
+        token = get_product_card_token_from_payload(request.user, request.POST)
+        result = upload_product_media(token, file, nm_id, photo_number)
+    except ProductCardAPIError as exc:
+        return product_card_json_error(exc)
+
+    return JsonResponse({"success": True, "message": "Файл успешно загружен", "data": json_safe(result)})
 
 
 @api_view(["POST"])
 @permission_classes([HasPremiumAccess])
 def product_card_reorder_api(request):
     nm_id = request.POST.get("nmID")
-    cabinet = request.POST.get("cabinet")
     new_order_json = request.POST.get("newOrder")
-    if not all([nm_id, cabinet, new_order_json]):
+    if not all([nm_id, new_order_json]):
         return json_error("Недостаточно данных: nmID, cabinet, newOrder")
-    if cabinet not in jwts_medias:
-        return json_error("Неизвестный кабинет")
 
     try:
+        token = get_product_card_token_from_payload(request.user, request.POST)
         new_order = json.loads(new_order_json)
-        headers = {"Authorization": jwts_medias[cabinet]}
-        params = {
-            "settings": {
-                "filter": {
-                    "textSearch": nm_id,
-                    "withPhoto": -1,
-                }
-            }
-        }
-        response = requests.post(url_product_list, headers=headers, json=params, timeout=10)
-        if response.status_code != 200:
-            return json_error(f"Ошибка получения карточки: {response.status_code}", status=502)
-
-        cards = response.json().get("cards", [])
-        if not cards:
-            return json_error("Карточка не найдена", status=404)
-
-        photos = cards[0].get("photos", [])
-        if len(new_order) != len(photos):
-            return json_error(f"Несоответствие количества изображений: было {len(photos)}, передано {len(new_order)}")
-
-        image_urls = []
-        seen_urls = set()
-        for item in new_order:
-            old_index = int(item["oldIndex"])
-            if old_index >= len(photos):
-                return json_error(f"Некорректный индекс изображения: {old_index}")
-            image_url = photos[old_index].get("big")
-            if not image_url:
-                image_url = next(
-                    (url for url in photos[old_index].values() if isinstance(url, str) and url.startswith("http")),
-                    None,
-                )
-            if not image_url:
-                return json_error(f"Не удалось получить ссылку для изображения {old_index}")
-            if image_url not in seen_urls:
-                image_urls.append(image_url)
-                seen_urls.add(image_url)
-
-        save_payload = {"nmId": int(nm_id), "data": image_urls}
-        save_headers = {
-            "Authorization": jwts_medias[cabinet],
-            "Content-Type": "application/json",
-        }
-        save_response = requests.post(url_save_media, headers=save_headers, json=save_payload, timeout=30)
-        if save_response.status_code == 200:
-            return JsonResponse(
-                {
-                    "success": True,
-                    "message": f"Порядок {len(image_urls)} изображений успешно обновлен",
-                    "data": save_response.json(),
-                }
-            )
-        return json_error(f"Ошибка обновления порядка изображений: {save_response.status_code}", status=502)
-    except (ValueError, KeyError, json.JSONDecodeError) as exc:
+        result = reorder_product_images(request.user, token, nm_id, new_order)
+    except json.JSONDecodeError as exc:
         return json_error(f"Некорректный порядок изображений: {exc}")
-    except requests.RequestException as exc:
-        return json_error(f"Ошибка соединения с WB API: {exc}", status=502)
+    except ProductCardAPIError as exc:
+        return product_card_json_error(exc)
+
+    return JsonResponse(
+        {
+            "success": True,
+            "message": f"Порядок {len(new_order)} изображений успешно обновлен",
+            "data": json_safe(result),
+        }
+    )
 
 
 @api_view(["GET"])
