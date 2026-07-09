@@ -6,10 +6,13 @@ from django.utils import timezone
 
 from accounts.models import Subscription, TrafficSource, User, UserProfile
 from api_tokens.models import UserWBToken
+from feedback_tools.models import AutoReplyRule
+from finance_tools.services import aggregate_demo_finance_rows_from_stats, save_finance_snapshot
 from leftovers.models import UserResidual
 from payments.models import Payment
 from statistics_app.models import Statics
 from statistics_app.views import invalidate_user_stats_cache
+from unit_economics.models import ProductCost
 
 
 class Command(BaseCommand):
@@ -146,6 +149,11 @@ class Command(BaseCommand):
                 )
                 created_stats += int(stat_created)
 
+        snapshot_from = today - timedelta(days=demo_days - 1)
+        snapshot_to = today
+        finance_rows = aggregate_demo_finance_rows_from_stats(user, token, snapshot_from, snapshot_to)
+        saved_finance_rows = save_finance_snapshot(user, token, finance_rows)
+
         Payment.objects.update_or_create(
             user=user,
             tbank_order_id="demo-order-advanced",
@@ -155,6 +163,52 @@ class Command(BaseCommand):
                 "status": "succeeded",
                 "tbank_payment_id": "demo-payment-001",
                 "payment_url": "https://example.com/demo-payment",
+            },
+        )
+
+        ProductCost.objects.update_or_create(
+            user=user,
+            article_number="1001001",
+            defaults={
+                "cost_price": Decimal("620.00"),
+                "packaging_cost": Decimal("45.00"),
+                "other_cost": Decimal("30.00"),
+                "tax_rate": Decimal("6.00"),
+            },
+        )
+        ProductCost.objects.update_or_create(
+            user=user,
+            article_number="1001002",
+            defaults={
+                "cost_price": Decimal("790.00"),
+                "packaging_cost": Decimal("55.00"),
+                "other_cost": Decimal("40.00"),
+                "tax_rate": Decimal("6.00"),
+            },
+        )
+
+        AutoReplyRule.objects.update_or_create(
+            user=user,
+            token=token,
+            defaults={
+                "name": "Демо-правило для 5 звезд",
+                "is_enabled": False,
+                "ratings": [5],
+                "daily_limit": 12,
+                "only_unanswered": True,
+                "common_pool": [
+                    "Здравствуйте! Спасибо за отзыв и высокую оценку. Очень рады, что товар вам понравился!",
+                    "Добрый день! Благодарим за доверие и теплый отзыв. Пользуйтесь с удовольствием!",
+                ],
+                "article_pools": {
+                    "1001001": [
+                        "Спасибо за отзыв! Для кухни этот набор особенно удобен, пусть служит долго.",
+                        "Благодарим за высокую оценку набора контейнеров. Нам очень приятно!",
+                    ],
+                    "1001002": [
+                        "Спасибо за отзыв! Рады, что органайзер помог сделать пространство удобнее.",
+                    ],
+                },
             },
         )
 
@@ -193,3 +247,4 @@ class Command(BaseCommand):
         self.stdout.write("Login: demo")
         self.stdout.write("Password: demo12345")
         self.stdout.write(f"Stats rows newly created: {created_stats}")
+        self.stdout.write(f"Finance rows saved: {saved_finance_rows}")

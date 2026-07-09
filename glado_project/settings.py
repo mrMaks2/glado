@@ -57,6 +57,12 @@ INSTALLED_APPS = [
     'leftovers',
     'trafic_statistic',
     'product_cards',
+    'finance_tools',
+    'unit_economics',
+    'search_tools',
+    'promotion_tools',
+    'price_tools',
+    'feedback_tools',
 ]
 
 MIDDLEWARE = [
@@ -175,6 +181,14 @@ CELERY_BEAT_SCHEDULE = {
     'get-batch-metrics-every-10-min': {
         'task': 'statistics_app.tasks.get_batch_processing_metrics', 
         'schedule': crontab(minute='*/10'), # Каждые 10 минут
+    },
+    'process-feedback-auto-replies-every-15-min': {
+        'task': 'feedback_tools.tasks.process_enabled_auto_reply_rules',
+        'schedule': crontab(minute='*/15'),
+    },
+    'fetch-finance-reports-every-day': {
+        'task': 'finance_tools.tasks.fetch_daily_finance_reports',
+        'schedule': crontab(hour=2, minute=30),
     },
 }
 

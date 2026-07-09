@@ -11,9 +11,81 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('leftovers.tasks')
 
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders'
-url_warehouse_remains = 'https://seller-analytics-api.wildberries.ru/api/v1/warehouse_remains'
-url_warehouse_remains_status = 'https://seller-analytics-api.wildberries.ru/api/v1/warehouse_remains/tasks/{task_id}/status'
-url_warehouse_remains_download = 'https://seller-analytics-api.wildberries.ru/api/v1/warehouse_remains/tasks/{task_id}/download'
+url_wb_warehouses_inventory = 'https://seller-analytics-api.wildberries.ru/api/analytics/v1/stocks-report/wb-warehouses'
+
+
+def _is_demo_jwt(jwt_token):
+    return str(jwt_token or '').startswith('demo-wb-token')
+
+
+def _demo_stocks_data():
+    articles = [
+        (1001001, 'GLD-BASIL-01', 'Набор кухонных контейнеров Basil', 1.0),
+        (1001002, 'GLD-LEMON-02', 'Органайзер для ванной Lemon', 0.78),
+    ]
+    warehouses = [
+        ('Рязань (Тюшевское)', 118),
+        ('Сабурово', 94),
+        ('Владимир', 76),
+        ('Тула', 61),
+        ('Электросталь', 88),
+        ('Казань', 72),
+        ('Краснодар', 54),
+        ('Екатеринбург - Испытателей 14г', 43),
+        ('Санкт-Петербург Уткина Заводь', 39),
+        ('Новосибирск', 52),
+        ('Минск', 31),
+    ]
+    rows = []
+    for nm_id, supplier_article, subject, factor in articles:
+        for warehouse_name, base_quantity in warehouses:
+            quantity = int(base_quantity * factor)
+            rows.append({
+                'warehouseName': warehouse_name,
+                'supplierArticle': supplier_article,
+                'nmId': nm_id,
+                'barcode': f'{nm_id}000',
+                'quantity': quantity,
+                'quantityFull': quantity,
+                'category': 'Товары для дома',
+                'subject': subject,
+                'brand': 'GlaDO Demo',
+                'techSize': '0',
+            })
+    return rows
+
+
+def _demo_orders_data(date_from_str):
+    start_date = datetime.datetime.strptime(date_from_str[:10], '%Y-%m-%d').date()
+    articles = [
+        (1001001, 'GLD-BASIL-01', 1.0),
+        (1001002, 'GLD-LEMON-02', 0.82),
+    ]
+    regions = [
+        'Московская область',
+        'Республика Татарстан',
+        'Краснодарский край',
+        'Свердловская область',
+        'Ленинградская область',
+        'Новосибирская область',
+        'Минская область',
+    ]
+    rows = []
+    for day_index in range(14):
+        order_date = start_date + datetime.timedelta(days=day_index)
+        for article_index, (nm_id, supplier_article, factor) in enumerate(articles):
+            daily_orders = max(3, int((7 + day_index + article_index * 2) * factor))
+            for order_index in range(daily_orders):
+                rows.append({
+                    'nmId': nm_id,
+                    'supplierArticle': supplier_article,
+                    'regionName': regions[(day_index + order_index + article_index) % len(regions)],
+                    'warehouseName': 'Коледино',
+                    'date': order_date.isoformat(),
+                    'lastChangeDate': f'{order_date.isoformat()}T12:00:00',
+                    'isCancel': False,
+                })
+    return rows
 
 # Асинхронная версия функции получения токена
 @sync_to_async
@@ -55,7 +127,35 @@ def _normalize_warehouse_remains_rows(report_rows):
 
         warehouses = item.get('warehouses')
         if not isinstance(warehouses, list):
-            normalized.append(item)
+            nm_id = item.get('nmId') or item.get('nmID')
+            warehouse_name = (
+                item.get('warehouseName')
+                or item.get('warehouse')
+                or item.get('warehouse_name')
+                or item.get('officeName')
+                or item.get('office')
+                or ''
+            )
+            quantity = (
+                item.get('quantity')
+                or item.get('quantityFull')
+                or item.get('qty')
+                or item.get('stock')
+                or item.get('stocks')
+                or 0
+            )
+            normalized.append({
+                'warehouseName': warehouse_name,
+                'supplierArticle': item.get('supplierArticle') or item.get('vendorCode') or '',
+                'nmId': nm_id,
+                'barcode': item.get('barcode') or '',
+                'quantity': quantity,
+                'quantityFull': quantity,
+                'category': item.get('category') or item.get('subjectName') or item.get('subject') or '',
+                'subject': item.get('subject') or item.get('subjectName') or item.get('category') or '',
+                'brand': item.get('brand') or '',
+                'techSize': item.get('techSize') or item.get('size') or '',
+            })
             continue
 
         nm_id = item.get('nmId') or item.get('nmID')
@@ -87,66 +187,39 @@ def _normalize_warehouse_remains_rows(report_rows):
     return normalized
 
 async def _load_warehouse_remains_data(headers, cab_num, date_from_str):
+    """
+    Loads the current WB warehouses inventory report and adapts it to the
+    historical row shape consumed by the existing leftovers tables.
+    """
     params = {
         'locale': 'ru',
-        'groupBySubject': 'true',
-        'groupBySa': 'true',
-        'groupByNm': 'true',
-        'filterPics': 0,
-        'filterVolume': 0,
     }
 
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=180)) as session:
-        logger.info(f"WB warehouse_remains create request for cabinet {cab_num}, requested from {date_from_str}")
-        create_response = await make_async_request(
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90)) as session:
+        logger.info(f"WB updated stocks-report/wb-warehouses request for cabinet {cab_num}")
+        response_data = await make_async_request(
             session,
-            url_warehouse_remains,
+            url_wb_warehouses_inventory,
             method='GET',
             headers=headers,
             params=params,
             max_retries=5,
         )
-        task_id = _extract_task_id(create_response)
-        if not task_id:
-            logger.error(f"WB warehouse_remains did not return task id for cabinet {cab_num}: {create_response}")
-            return []
 
-        logger.info(f"WB warehouse_remains task {task_id} created for cabinet {cab_num}")
-        status_url = url_warehouse_remains_status.format(task_id=task_id)
-        download_url = url_warehouse_remains_download.format(task_id=task_id)
+    if isinstance(response_data, dict):
+        report_rows = (
+            response_data.get('data', {}).get('items')
+            if isinstance(response_data.get('data'), dict)
+            else response_data.get('data')
+        )
+        if report_rows is None:
+            report_rows = response_data.get('items') or response_data.get('report') or []
+    else:
+        report_rows = response_data or []
 
-        for attempt in range(30):
-            status_response = await make_async_request(
-                session,
-                status_url,
-                method='GET',
-                headers=headers,
-                max_retries=3,
-            )
-            status = _extract_task_status(status_response)
-            logger.info(f"WB warehouse_remains task {task_id} status attempt {attempt + 1}: {status or status_response}")
-
-            if status == 'done':
-                download_response = await make_async_request(
-                    session,
-                    download_url,
-                    method='GET',
-                    headers=headers,
-                    max_retries=3,
-                )
-                report_rows = download_response.get('data') if isinstance(download_response, dict) else download_response
-                normalized_rows = _normalize_warehouse_remains_rows(report_rows)
-                logger.info(f"WB warehouse_remains task {task_id} downloaded: {len(normalized_rows)} normalized rows")
-                return normalized_rows
-
-            if status in {'error', 'failed', 'canceled', 'cancelled'}:
-                logger.error(f"WB warehouse_remains task {task_id} failed: {status_response}")
-                return []
-
-            await asyncio.sleep(5)
-
-        logger.error(f"WB warehouse_remains task {task_id} timed out for cabinet {cab_num}")
-        return []
+    normalized_rows = _normalize_warehouse_remains_rows(report_rows)
+    logger.info(f"WB updated stocks report loaded for cabinet {cab_num}: {len(normalized_rows)} normalized rows")
+    return normalized_rows
     
 @shared_task(bind=True, max_retries=3, default_retry_delay=300)
 def get_cluster_stocks_data_async(self, cab_num):
@@ -292,6 +365,10 @@ async def get_stocks_data(cab_num, date_from_str):
         if not jwt_token:
             logger.error(f"Не удалось получить JWT токен для кабинета {cab_num}")
             return []
+
+        if _is_demo_jwt(jwt_token):
+            logger.info(f"Возвращаем demo-остатки для кабинета {cab_num}")
+            return _demo_stocks_data()
         
         headers = {'Authorization': jwt_token}
         return await _load_warehouse_remains_data(headers, cab_num, date_from_str)
@@ -312,6 +389,10 @@ async def get_orders_data(cab_num, date_from_str):
         if not jwt_token:
             logger.error(f"Не удалось получить JWT токен для кабинета {cab_num}")
             return []
+
+        if _is_demo_jwt(jwt_token):
+            logger.info(f"Возвращаем demo-заказы для кабинета {cab_num}")
+            return _demo_orders_data(date_from_str)
         
         headers = {'Authorization': jwt_token}
         
