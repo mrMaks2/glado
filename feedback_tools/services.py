@@ -1,0 +1,137 @@
+import random
+from datetime import timedelta
+
+from django.utils import timezone
+
+from common.wb_api import WBAPIError, is_demo_token, wb_request
+
+from .models import AutoReplyRule, FeedbackReplyLog
+
+
+FEEDBACKS_URL = "https://feedbacks-api.wildberries.ru/api/v1/feedbacks"
+FEEDBACK_ANSWER_URL = "https://feedbacks-api.wildberries.ru/api/v1/feedbacks/answer"
+
+
+def normalize_text_pool(value):
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if not value:
+        return []
+    return [line.strip() for line in str(value).splitlines() if line.strip()]
+
+
+def normalize_article_pools(value):
+    if not isinstance(value, dict):
+        return {}
+    return {str(article).strip(): normalize_text_pool(pool) for article, pool in value.items() if str(article).strip()}
+
+
+def serialize_rule(rule):
+    return {
+        "id": rule.id,
+        "token_id": rule.token_id,
+        "token_name": rule.token.token_name,
+        "name": rule.name,
+        "is_enabled": rule.is_enabled,
+        "ratings": rule.ratings or [],
+        "only_unanswered": rule.only_unanswered,
+        "daily_limit": rule.daily_limit,
+        "common_pool": rule.common_pool or [],
+        "article_pools": rule.article_pools or {},
+        "last_run_at": rule.last_run_at,
+        "updated_at": rule.updated_at,
+    }
+
+
+def build_demo_feedbacks(rule):
+    articles = list((rule.article_pools or {}).keys()) or [str(item) for item in rule.token.articul_numbers or []] or ["1001001"]
+    feedbacks = []
+    for index, article in enumerate(articles[:4], start=1):
+        feedbacks.append(
+            {
+                "id": f"demo-feedback-{rule.id}-{index}",
+                "productValuation": int((rule.ratings or [5])[0]),
+                "text": "Демо-отзыв для проверки автоответа",
+                "productDetails": {"nmId": int(article) if str(article).isdigit() else article, "productName": f"Товар {article}"},
+            }
+        )
+    return feedbacks
+
+
+def choose_response(rule, nm_id):
+    pools = rule.article_pools or {}
+    pool = pools.get(str(nm_id)) or rule.common_pool or []
+    pool = normalize_text_pool(pool)
+    if not pool:
+        return ""
+    return random.choice(pool)
+
+
+def process_rule(rule, *, dry_run=False, limit=None):
+    today = timezone.now() - timedelta(hours=24)
+    sent_today = FeedbackReplyLog.objects.filter(rule=rule, status="sent", created_at__gte=today).count()
+    allowed = max(0, min(limit or rule.daily_limit, rule.daily_limit) - sent_today)
+    if allowed <= 0:
+        return {"processed": 0, "sent_today": sent_today, "items": [], "message": "Дневной лимит уже исчерпан"}
+
+    if is_demo_token(rule.token):
+        feedbacks = build_demo_feedbacks(rule)
+    else:
+        params = {"take": min(5000, max(allowed * 5, 100)), "skip": 0}
+        if rule.only_unanswered:
+            params["isAnswered"] = "false"
+        response = wb_request("GET", FEEDBACKS_URL, rule.token.wb_api_token, params=params, timeout=50)
+        data = response.get("data", {}) if isinstance(response, dict) else {}
+        feedbacks = data.get("feedbacks") or []
+
+    random.shuffle(feedbacks)
+    ratings = {int(value) for value in (rule.ratings or [])}
+    items = []
+    processed = 0
+    for feedback in feedbacks:
+        if processed >= allowed:
+            break
+        rating = int(feedback.get("productValuation") or 0)
+        if ratings and rating not in ratings:
+            continue
+        feedback_id = str(feedback.get("id") or "")
+        details = feedback.get("productDetails") or {}
+        nm_id = str(details.get("nmId") or details.get("nmID") or "")
+        if not feedback_id:
+            continue
+        if FeedbackReplyLog.objects.filter(user=rule.user, token=rule.token, feedback_id=feedback_id, status="sent").exists():
+            continue
+
+        response_text = choose_response(rule, nm_id)
+        if not response_text:
+            items.append({"feedback_id": feedback_id, "nm_id": nm_id, "rating": rating, "status": "skipped", "error": "Нет подходящего пула ответов"})
+            continue
+
+        status = "preview" if dry_run else "sent"
+        error = ""
+        if not dry_run and not is_demo_token(rule.token):
+            try:
+                wb_request("POST", FEEDBACK_ANSWER_URL, rule.token.wb_api_token, json={"id": feedback_id, "text": response_text}, timeout=40)
+            except WBAPIError as exc:
+                status = "error"
+                error = str(exc)
+
+        FeedbackReplyLog.objects.create(
+            user=rule.user,
+            token=rule.token,
+            rule=rule,
+            feedback_id=feedback_id,
+            nm_id=nm_id,
+            rating=rating,
+            response_text=response_text,
+            status=status,
+            error=error,
+        )
+        items.append({"feedback_id": feedback_id, "nm_id": nm_id, "rating": rating, "response_text": response_text, "status": status, "error": error})
+        if status in {"sent", "preview"}:
+            processed += 1
+
+    rule.last_run_at = timezone.now()
+    rule.save(update_fields=["last_run_at", "updated_at"])
+    return {"processed": processed, "sent_today": sent_today, "items": items}
+

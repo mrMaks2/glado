@@ -1,6 +1,13 @@
 from django.urls import path
 from rest_framework_simplejwt.views import TokenRefreshView, TokenVerifyView
 
+from feedback_tools import views as feedback_views
+from finance_tools import views as finance_views
+from price_tools import views as price_views
+from promotion_tools import views as promotion_views
+from search_tools import views as search_views
+from unit_economics import views as unit_views
+
 from . import frontend_api
 
 app_name = "frontend_api"
@@ -26,6 +33,14 @@ urlpatterns = [
     path("product-cards/update/", frontend_api.product_card_update_api, name="product_card_update"),
     path("product-cards/upload/", frontend_api.product_card_upload_api, name="product_card_upload"),
     path("product-cards/reorder/", frontend_api.product_card_reorder_api, name="product_card_reorder"),
+    path("tools/finance/summary/", finance_views.finance_summary_api, name="finance_summary"),
+    path("tools/unit-economics/costs/", unit_views.product_costs_api, name="unit_economics_costs"),
+    path("tools/unit-economics/summary/", unit_views.unit_economics_summary_api, name="unit_economics_summary"),
+    path("tools/search/queries/", search_views.search_queries_api, name="search_queries"),
+    path("tools/promotion/summary/", promotion_views.promotion_summary_api, name="promotion_summary"),
+    path("tools/prices/overview/", price_views.prices_overview_api, name="prices_overview"),
+    path("tools/feedback/rules/", feedback_views.feedback_rules_api, name="feedback_rules"),
+    path("tools/feedback/run/", feedback_views.feedback_run_api, name="feedback_run"),
     path("payments/profile/", frontend_api.payments_profile_api, name="payments_profile"),
     path("payments/create/", frontend_api.create_payment_api, name="create_payment"),
     path("payments/<int:payment_id>/", frontend_api.delete_payment_api, name="delete_payment"),
