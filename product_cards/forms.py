@@ -1,5 +1,8 @@
 from django import forms
 
+from api_tokens.models import UserWBToken
+
+
 class ProductCardForm(forms.Form):
     article = forms.CharField(
         label='Артикул товара',
@@ -8,10 +11,14 @@ class ProductCardForm(forms.Form):
             'placeholder': 'Введите артикул товара'
         })
     )
-
-    CHOICES = (('cab_1', 'Кабинет 1'), ('cab_2', 'Кабинет 2'), ('cab_3', 'Кабинет 3'))
-    cabinet = forms.ChoiceField(
-        choices=CHOICES, 
+    cabinet = forms.ModelChoiceField(
+        queryset=UserWBToken.objects.none(),
         widget=forms.Select(attrs={'class': 'form-select'}),
-        label='Кабинет'
+        label='Кабинет (WB токен)',
+        empty_label='Выберите кабинет'
     )
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user and user.is_authenticated:
+            self.fields['cabinet'].queryset = UserWBToken.objects.get_active_tokens(user=user).order_by('token_name')
