@@ -1,8 +1,9 @@
 import logging
 import base64
 import hashlib
-import json
+import json as json_lib
 from datetime import datetime, timedelta
+from urllib.parse import urlparse
 
 import requests
 from django.core.cache import cache
@@ -13,6 +14,28 @@ from api_tokens.models import UserWBToken
 logger = logging.getLogger("wb_api")
 
 SELLER_INFO_URL = "https://common-api.wildberries.ru/api/v1/seller-info"
+WB_API_STALE_CACHE_TTL = 60 * 60
+
+# Read-like WB endpoints that are commonly triggered from UI actions.
+# TTL equals the safe interval implied by the published rate window.
+WB_API_CACHE_TTLS = (
+    ("GET", "https://common-api.wildberries.ru/api/v1/seller-info", 60),
+    ("POST", "https://content-api.wildberries.ru/content/v2/get/cards/list", 1),
+    ("GET", "https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter", 6),
+    ("GET", "https://feedbacks-api.wildberries.ru/api/v1/feedbacks", 1),
+    ("GET", "https://advert-api.wildberries.ru/adv/v1/promotion/count", 5),
+    ("POST", "https://advert-api.wildberries.ru/adv/v1/promotion/adverts", 5),
+    ("GET", "https://advert-api.wildberries.ru/adv/v3/fullstats", 60),
+    ("GET", "https://advert-api.wildberries.ru/adv/v1/upd", 60),
+    ("GET", "https://statistics-api.wildberries.ru/api/v1/supplier/orders", 60),
+    ("GET", "https://statistics-api.wildberries.ru/api/v1/supplier/sales", 60),
+    ("GET", "https://statistics-api.wildberries.ru/api/v1/supplier/stocks", 60),
+    ("POST", "https://seller-analytics-api.wildberries.ru/api/analytics/v1/stocks-report/wb-warehouses", 20),
+    ("POST", "https://seller-analytics-api.wildberries.ru/api/analytics/v3/sales-funnel/products/history", 20),
+    ("POST", "https://seller-analytics-api.wildberries.ru/api/v2/search-report/product/search-texts", 20),
+    ("POST", "https://seller-analytics-api.wildberries.ru/api/v2/nm-report/downloads", 20),
+    ("GET", "https://seller-analytics-api.wildberries.ru/api/v2/nm-report/downloads/file/", 20),
+)
 
 
 class WBAPIError(Exception):
@@ -20,6 +43,85 @@ class WBAPIError(Exception):
         self.status_code = status_code
         self.payload = payload
         super().__init__(message)
+
+
+def _normalized_url(url):
+    parsed = urlparse(str(url))
+    return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+
+
+def _stable_json(value):
+    return json_lib.dumps(value or {}, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
+
+
+def _positive_int(value, default=0):
+    try:
+        parsed = int(float(value))
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
+def wb_cache_ttl(method, url, *, cache_ttl=None, use_cache=None):
+    if use_cache is False:
+        return 0
+    if cache_ttl is not None:
+        return max(0, int(cache_ttl))
+
+    method = str(method or "GET").upper()
+    normalized = _normalized_url(url)
+    for rule_method, rule_url, ttl in WB_API_CACHE_TTLS:
+        if method == rule_method and normalized.startswith(rule_url):
+            return int(ttl)
+    return 0
+
+
+def wb_cache_ttl_from_headers(headers, fallback_ttl=0):
+    if not headers:
+        return int(fallback_ttl or 0)
+    retry_ttl = _positive_int(headers.get("X-Ratelimit-Retry") or headers.get("Retry-After"))
+    reset_ttl = _positive_int(headers.get("X-Ratelimit-Reset"))
+    if reset_ttl > 3600:
+        reset_ttl = 0
+    return max(int(fallback_ttl or 0), retry_ttl, reset_ttl if retry_ttl else 0)
+
+
+def wb_cache_key(method, url, token_value, *, params=None, json_body=None, expect_json=True):
+    token_hash = hashlib.sha256(str(token_value or "").encode("utf-8")).hexdigest()
+    payload = {
+        "method": str(method or "GET").upper(),
+        "url": _normalized_url(url),
+        "token": token_hash,
+        "params": params or {},
+        "json": json_body or {},
+        "expect_json": bool(expect_json),
+    }
+    digest = hashlib.sha256(_stable_json(payload).encode("utf-8")).hexdigest()
+    return f"wb_api:response:{digest}"
+
+
+def get_wb_cached_response(method, url, token_value, *, params=None, json_body=None, expect_json=True, cache_ttl=None, use_cache=None, stale=False):
+    ttl = wb_cache_ttl(method, url, cache_ttl=cache_ttl, use_cache=use_cache)
+    if ttl <= 0:
+        return None
+    key = wb_cache_key(method, url, token_value, params=params, json_body=json_body, expect_json=expect_json)
+    cached = cache.get(f"{key}:stale" if stale else key)
+    if cached is None:
+        return None
+    logger.info("WB API cache hit for %s %s%s", method, _normalized_url(url), " stale" if stale else "")
+    return cached
+
+
+def set_wb_cached_response(method, url, token_value, value, *, params=None, json_body=None, expect_json=True, cache_ttl=None, use_cache=None, response_headers=None):
+    base_ttl = wb_cache_ttl(method, url, cache_ttl=cache_ttl, use_cache=use_cache)
+    ttl = wb_cache_ttl_from_headers(response_headers, base_ttl)
+    if ttl <= 0 or value is None:
+        return False
+    key = wb_cache_key(method, url, token_value, params=params, json_body=json_body, expect_json=expect_json)
+    cache.set(key, value, timeout=ttl)
+    cache.set(f"{key}:stale", value, timeout=max(WB_API_STALE_CACHE_TTL, ttl * 10))
+    logger.info("WB API cache set for %s %s, ttl=%ss", method, _normalized_url(url), ttl)
+    return True
 
 
 def get_user_wb_token(user, token_id=None):
@@ -50,7 +152,7 @@ def decode_wb_token_payload(token_value):
     payload_part += "=" * (-len(payload_part) % 4)
     try:
         decoded = base64.urlsafe_b64decode(payload_part.encode("utf-8"))
-        payload = json.loads(decoded.decode("utf-8"))
+        payload = json_lib.loads(decoded.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         return {}
     return payload if isinstance(payload, dict) else {}
@@ -74,7 +176,7 @@ def get_wb_seller_info(token_value):
     info = wb_request("GET", SELLER_INFO_URL, token_value, timeout=20)
     if not isinstance(info, dict):
         info = {}
-    cache.set(cache_key, info, timeout=60 * 60)
+    cache.set(cache_key, info, timeout=60)
     return info
 
 
@@ -122,7 +224,19 @@ def parse_date_pair(data, default_days=14):
     return date_from, date_to
 
 
-def wb_request(method, url, token_value, *, params=None, json=None, timeout=40, expected=(200,)):
+def wb_request(method, url, token_value, *, params=None, json=None, timeout=40, expected=(200,), cache_ttl=None, use_cache=None):
+    cached = get_wb_cached_response(
+        method,
+        url,
+        token_value,
+        params=params,
+        json_body=json,
+        cache_ttl=cache_ttl,
+        use_cache=use_cache,
+    )
+    if cached is not None:
+        return cached
+
     headers = {"Authorization": token_value}
     try:
         response = requests.request(
@@ -137,6 +251,21 @@ def wb_request(method, url, token_value, *, params=None, json=None, timeout=40, 
         raise WBAPIError(f"WB API недоступен: {exc}") from exc
 
     if response.status_code not in expected:
+        if response.status_code == 429:
+            stale = get_wb_cached_response(
+                method,
+                url,
+                token_value,
+                params=params,
+                json_body=json,
+                cache_ttl=cache_ttl,
+                use_cache=use_cache,
+                stale=True,
+            )
+            if stale is not None:
+                logger.warning("WB API %s %s returned 429, serving stale cache", method, url)
+                return stale
+
         payload = None
         try:
             payload = response.json()
@@ -152,9 +281,21 @@ def wb_request(method, url, token_value, *, params=None, json=None, timeout=40, 
     if response.status_code == 204 or not response.content:
         return None
     try:
-        return response.json()
+        result = response.json()
     except ValueError as exc:
         raise WBAPIError("WB API вернул не JSON ответ", status_code=response.status_code) from exc
+    set_wb_cached_response(
+        method,
+        url,
+        token_value,
+        result,
+        params=params,
+        json_body=json,
+        cache_ttl=cache_ttl,
+        use_cache=use_cache,
+        response_headers=response.headers,
+    )
+    return result
 
 
 def number(value, default=0):

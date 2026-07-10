@@ -7,7 +7,7 @@ import requests
 from django.db import IntegrityError
 from django.utils import timezone
 
-from common.wb_api import is_demo_token
+from common.wb_api import WBAPIError, is_demo_token, wb_request
 from statistics_app.models import Statics
 from .models import ProductCardSnapshot
 
@@ -61,19 +61,27 @@ def _read_json_response(response):
         raise ProductCardAPIError("WB API вернул не JSON ответ", status_code=502) from exc
 
 
-def _post_wb_json(url, token_value, payload, *, action, timeout=30):
+def _post_wb_json(url, token_value, payload, *, action, timeout=30, use_cache=False):
     try:
-        response = requests.post(
+        response = wb_request(
+            "POST",
             url,
-            headers={"Authorization": token_value, "Content-Type": "application/json"},
+            token_value,
             json=payload,
             timeout=timeout,
+            use_cache=use_cache,
         )
+    except WBAPIError as exc:
+        logger.warning("WB product cards %s failed: %s %s", action, exc.status_code, exc.payload)
+        raise ProductCardAPIError(
+            f"WB API РІРµСЂРЅСѓР» РѕС€РёР±РєСѓ {exc.status_code or ''} РїСЂРё РѕРїРµСЂР°С†РёРё: {action}",
+            status_code=502,
+            detail=exc.payload,
+        ) from exc
     except requests.RequestException as exc:
         raise ProductCardAPIError(f"WB API недоступен: {exc}", status_code=502) from exc
 
-    _raise_for_wb_response(response, action)
-    return _read_json_response(response)
+    return response or {}
 
 
 def _first_url(photo):
@@ -322,6 +330,7 @@ def fetch_product_card(user, token, article):
         PRODUCT_CARDS_LIST_URL,
         token.wb_api_token,
         payload,
+        use_cache=True,
         action="получение карточки товара",
     )
     cards = response.get("cards", []) if isinstance(response, dict) else []

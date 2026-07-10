@@ -57,7 +57,6 @@ INSTALLED_APPS = [
     'leftovers',
     'trafic_statistic',
     'product_cards',
-    'finance_tools',
     'unit_economics',
     'search_tools',
     'promotion_tools',
@@ -197,10 +196,6 @@ CELERY_BEAT_SCHEDULE = {
     'process-feedback-auto-replies-every-15-min': {
         'task': 'feedback_tools.tasks.process_enabled_auto_reply_rules',
         'schedule': crontab(minute='*/15'),
-    },
-    'fetch-finance-reports-every-day': {
-        'task': 'finance_tools.tasks.fetch_daily_finance_reports',
-        'schedule': crontab(hour=2, minute=30),
     },
 }
 

@@ -268,15 +268,15 @@ async def _load_warehouse_remains_data(headers, cab_num, date_from_str, nm_ids=N
             )
             if response_data is None:
                 logger.warning(
-                    "WB stocks-report/wb-warehouses unavailable for cabinet %s, falling back to supplier/stocks",
+                    "WB stocks-report/wb-warehouses POST failed for cabinet %s, falling back to supplier/stocks",
                     cab_num,
                 )
                 return await _load_supplier_stocks_data(headers, cab_num, date_from_str, nm_ids)
 
             page_rows = _extract_warehouse_report_rows(response_data)
             if not isinstance(page_rows, list):
-                logger.warning("WB stocks report response has unexpected shape for cabinet %s", cab_num)
-                break
+                logger.warning("WB stocks report response has unexpected shape for cabinet %s, falling back to supplier/stocks", cab_num)
+                return await _load_supplier_stocks_data(headers, cab_num, date_from_str, nm_ids)
 
             report_rows.extend(page_rows)
             if len(page_rows) < WB_WAREHOUSES_REPORT_LIMIT:
@@ -285,6 +285,13 @@ async def _load_warehouse_remains_data(headers, cab_num, date_from_str, nm_ids=N
             await asyncio.sleep(WB_WAREHOUSES_REPORT_PAGE_DELAY_SECONDS)
 
     normalized_rows = _normalize_warehouse_remains_rows(report_rows)
+    if not normalized_rows:
+        logger.warning(
+            "WB stocks-report/wb-warehouses returned 0 normalized rows for cabinet %s, falling back to supplier/stocks",
+            cab_num,
+        )
+        return await _load_supplier_stocks_data(headers, cab_num, date_from_str, nm_ids)
+
     logger.info(f"WB updated stocks report loaded for cabinet {cab_num}: {len(normalized_rows)} normalized rows")
     return normalized_rows
 

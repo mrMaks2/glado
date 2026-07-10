@@ -8,24 +8,10 @@ from .models import RepricerRule
 from .services import (
     get_or_create_repricer_rule,
     latest_repricer_logs,
-    price_overview,
     run_repricer_rule,
     serialize_repricer_rule,
     update_repricer_rule,
 )
-
-
-@api_view(["POST"])
-@permission_classes([HasPremiumAccess])
-def prices_overview_api(request):
-    data = parse_payload(request)
-    try:
-        token = get_user_wb_token(request.user, data.get("token_id"))
-    except Exception as exc:
-        return JsonResponse({"success": False, "error": str(exc)}, status=400)
-
-    overview = price_overview(request.user, token, data)
-    return JsonResponse(json_safe({"success": True, **overview}))
 
 
 @api_view(["GET", "POST"])

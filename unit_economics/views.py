@@ -1,11 +1,12 @@
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError
 from django.db.models import Sum
 from django.http import JsonResponse
 from rest_framework.decorators import api_view, permission_classes
 
 from common.frontend_api import HasPremiumAccess, json_safe, parse_payload
-from common.wb_api import parse_date_pair
+from common.wb_api import get_user_wb_token, parse_date_pair
 from statistics_app.models import Statics
 
 from .models import ProductCost
@@ -58,10 +59,34 @@ def unit_economics_summary_api(request):
     date_from, date_to = parse_date_pair(data, default_days=14)
     articles_raw = str(data.get("articles") or "").replace(";", ",")
     articles = [item.strip() for item in articles_raw.split(",") if item.strip()]
+    token_id = data.get("token_id") or data.get("cabinet")
+    token_articles = None
+
+    if token_id:
+        try:
+            token = get_user_wb_token(request.user, token_id)
+        except ValidationError as exc:
+            return JsonResponse({"success": False, "error": str(exc)}, status=400)
+
+        token_articles = [str(item).strip() for item in token.articul_numbers or [] if str(item).strip()]
+        if articles:
+            invalid_articles = [article for article in articles if article not in token_articles]
+            if invalid_articles:
+                return JsonResponse(
+                    {
+                        "success": False,
+                        "error": f"Артикулы не относятся к выбранному кабинету: {', '.join(invalid_articles)}",
+                    },
+                    status=400,
+                )
+        else:
+            articles = token_articles
 
     queryset = Statics.objects.filter(user=request.user, date__range=(date_from, date_to))
     if articles:
         queryset = queryset.filter(article_number_WB__in=articles)
+    elif token_articles == []:
+        queryset = queryset.none()
 
     stats = (
         queryset.values("article_number_WB", "product_name")
@@ -125,4 +150,3 @@ def unit_economics_summary_api(request):
 
     totals["margin"] = round(totals["profit"] / totals["buyouts_sum"] * 100, 2) if totals["buyouts_sum"] else 0
     return JsonResponse(json_safe({"success": True, "date_from": date_from, "date_to": date_to, "summary": totals, "rows": rows}))
-

@@ -7,7 +7,6 @@ from django.utils import timezone
 from accounts.models import Subscription, TrafficSource, User, UserProfile
 from api_tokens.models import UserWBToken
 from feedback_tools.models import AutoReplyRule
-from finance_tools.services import aggregate_demo_finance_rows_from_stats, save_finance_snapshot
 from leftovers.models import UserResidual
 from payments.models import Payment
 from statistics_app.models import Statics
@@ -149,11 +148,6 @@ class Command(BaseCommand):
                 )
                 created_stats += int(stat_created)
 
-        snapshot_from = today - timedelta(days=demo_days - 1)
-        snapshot_to = today
-        finance_rows = aggregate_demo_finance_rows_from_stats(user, token, snapshot_from, snapshot_to)
-        saved_finance_rows = save_finance_snapshot(user, token, finance_rows)
-
         Payment.objects.update_or_create(
             user=user,
             tbank_order_id="demo-order-advanced",
@@ -247,4 +241,3 @@ class Command(BaseCommand):
         self.stdout.write("Login: demo")
         self.stdout.write("Password: demo12345")
         self.stdout.write(f"Stats rows newly created: {created_stats}")
-        self.stdout.write(f"Finance rows saved: {saved_finance_rows}")
