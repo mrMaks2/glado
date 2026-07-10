@@ -36,7 +36,7 @@ def _extract_wb_error_message(result, status=None):
         parts.append(str(status))
 
     if isinstance(result, dict):
-        for key in ('error', 'title', 'detail', 'status', 'statusText', 'message'):
+        for key in ('error', 'title', 'detail', 'status', 'statusText', 'message', 'body'):
             value = result.get(key)
             if value not in (None, ''):
                 parts.append(str(value))
@@ -526,7 +526,7 @@ def should_retry_for_error(error_message):
     # Ошибки, для которых НЕ нужно повторять (критические)
     non_retry_errors = [
         # Коды ошибок
-        '400', '401', '403', '404', '422',
+        '400', '401', '403', '404', '405', '422',
         # Текстовые описания
         'invalid token',
         'unauthorized',
@@ -544,7 +544,9 @@ def should_retry_for_error(error_message):
         'could not base64 decode',
         'illegal base64 data',
         'no active tokens',
-        'token not found or not active'
+        'token not found or not active',
+        'method not allowed',
+        'allowed methods',
     ]
     
     # Ошибки, для которых нужно повторять (временные)

@@ -37,6 +37,8 @@ from common.wb_api import get_user_wb_token, resolve_wb_seller_id_from_token_val
 from product_cards.services import (
     ProductCardAPIError,
     fetch_product_card,
+    get_product_card_history,
+    record_product_card_snapshot,
     reorder_product_images,
     update_product_card as update_wb_product_card,
     upload_product_media,
@@ -301,7 +303,12 @@ def get_base_options(user):
     tokens = []
     if user.is_authenticated:
         tokens = [
-            {"id": token.id, "name": token.token_name, "seller_id": token.seller_id}
+            {
+                "id": token.id,
+                "name": token.token_name,
+                "seller_id": token.seller_id,
+                "articul_numbers": token.articul_numbers or [],
+            }
             for token in UserWBToken.objects.get_active_tokens(user=user).order_by("token_name")
         ]
 
@@ -318,7 +325,7 @@ def get_base_options(user):
         "period_multipliers": PERIOD_MULTIPLIER_CHOICES,
         "min_residual": min_residual,
         "product_card_cabinets": [
-            {"value": token["id"], "label": token["name"]}
+            {"value": token["id"], "label": token["name"], "articul_numbers": token.get("articul_numbers", [])}
             for token in tokens
         ],
     }
@@ -373,12 +380,13 @@ def get_all_wb_articles(api_token_wb):
 def build_article_suggestions(user):
     article_map = {}
 
-    stats_rows = Statics.objects.filter(user=user).order_by("-date").values(
+    stats_rows = Statics.objects.filter(user=user, token__deleted_at__isnull=True).order_by("-date").values(
         "article_number_WB",
         "article_number_seller",
         "product_name",
         "img_url",
         "token_name",
+        "token_id",
     )
     for row in stats_rows:
         article = str(row.get("article_number_WB") or "").strip()
@@ -393,6 +401,7 @@ def build_article_suggestions(user):
                 "supplier_article": "",
                 "img_url": "",
                 "token_names": [],
+                "token_ids": [],
             },
         )
         item["product_name"] = item["product_name"] or row.get("product_name") or ""
@@ -401,28 +410,28 @@ def build_article_suggestions(user):
         token_name = row.get("token_name")
         if token_name and token_name not in item["token_names"]:
             item["token_names"].append(token_name)
+        token_id = row.get("token_id")
+        if token_id and str(token_id) not in item["token_ids"]:
+            item["token_ids"].append(str(token_id))
 
-    tokens = UserWBToken.objects.get_active_tokens(user=user).only("token_name", "articul_numbers")
+    tokens = UserWBToken.objects.get_active_tokens(user=user).only("id", "token_name", "articul_numbers")
     for token in tokens:
         for raw_article in token.articul_numbers or []:
             article = str(raw_article or "").strip()
             if not article:
                 continue
 
-            item = article_map.setdefault(
-                article,
-                {
-                    "article": article,
-                    "product_name": "",
-                    "supplier_article": "",
-                    "img_url": "",
-                    "token_names": [],
-                },
-            )
+            item = article_map.get(article)
+            if not item:
+                continue
+
             if token.token_name and token.token_name not in item["token_names"]:
                 item["token_names"].append(token.token_name)
+            token_id = str(token.id)
+            if token_id not in item["token_ids"]:
+                item["token_ids"].append(token_id)
 
-    return list(article_map.values())
+    return [item for item in article_map.values() if item["product_name"]]
 
 
 def rank_article_suggestion(item, query):
@@ -692,12 +701,15 @@ def token_detail_api(request, token_id):
 def articles_api(request):
     user = User.objects.get(id=request.user.id)
     query = (request.GET.get("q") or "").strip().lower()
+    token_id = (request.GET.get("token_id") or request.GET.get("cabinet") or "").strip()
     try:
         limit = min(max(int(request.GET.get("limit", 5000)), 1), 10000)
     except (TypeError, ValueError):
         limit = 5000
 
     articles = build_article_suggestions(user)
+    if token_id:
+        articles = [item for item in articles if token_id in item.get("token_ids", [])]
     if query:
         articles = [
             item
@@ -1026,6 +1038,8 @@ def product_card_search_api(request):
     try:
         token = get_product_card_token_from_payload(request.user, data)
         product_card = fetch_product_card(request.user, token, article_number)
+        record_product_card_snapshot(request.user, token, product_card)
+        product_card_history = get_product_card_history(request.user, token, product_card.get("nmID"))
     except ProductCardAPIError as exc:
         return product_card_json_error(exc)
 
@@ -1033,6 +1047,7 @@ def product_card_search_api(request):
         {
             "success": True,
             "product_card": json_safe(product_card),
+            "product_card_history": json_safe(product_card_history),
             "cabinet": str(token.id),
             "token": {"id": token.id, "name": token.token_name},
         }
