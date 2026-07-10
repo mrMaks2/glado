@@ -1,9 +1,15 @@
 import logging
+import hashlib
+import json
+from datetime import timedelta
 
 import requests
+from django.db import IntegrityError
+from django.utils import timezone
 
 from common.wb_api import is_demo_token
 from statistics_app.models import Statics
+from .models import ProductCardSnapshot
 
 logger = logging.getLogger("product_cards.services")
 
@@ -15,6 +21,8 @@ PRODUCT_MEDIA_SAVE_URL = "https://content-api.wildberries.ru/content/v3/media/sa
 ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/bmp", "image/gif", "image/webp"]
 ALLOWED_VIDEO_TYPES = ["video/mp4", "video/quicktime"]
 MAX_MEDIA_SIZE = 32 * 1024 * 1024
+PRODUCT_CARD_HISTORY_DAYS = 30
+PRODUCT_CARD_HISTORY_MAX_ROWS = 500
 
 
 class ProductCardAPIError(Exception):
@@ -75,6 +83,158 @@ def _first_url(photo):
         (url for url in photo.values() if isinstance(url, str) and url.startswith("http")),
         "",
     )
+
+
+def _compact_string(value):
+    if value in (None, ""):
+        return ""
+    if isinstance(value, bool):
+        return "Да" if value else "Нет"
+    if isinstance(value, (list, tuple, set)):
+        return ", ".join(_compact_string(item) for item in value if item not in (None, ""))
+    if isinstance(value, dict):
+        return ", ".join(
+            f"{key}: {_compact_string(item)}"
+            for key, item in value.items()
+            if item not in (None, "", [], {})
+        )
+    return str(value)
+
+
+def build_product_card_parameters(card):
+    dimensions = card.get("dimensions") or {}
+    photos = card.get("photos") or []
+    sizes = card.get("sizes") or []
+    characteristics = card.get("characteristics") or []
+
+    params = {
+        "Артикул WB": _compact_string(card.get("nmID")),
+        "Артикул продавца": _compact_string(card.get("vendorCode")),
+        "Бренд": _compact_string(card.get("brand")),
+        "Название": _compact_string(card.get("title")),
+        "Категория": _compact_string(card.get("subjectName")),
+        "Описание": _compact_string(card.get("description")),
+        "Длина, см": _compact_string(dimensions.get("length")),
+        "Ширина, см": _compact_string(dimensions.get("width")),
+        "Высота, см": _compact_string(dimensions.get("height")),
+        "Вес брутто, кг": _compact_string(dimensions.get("weightBrutto")),
+        "Статус КИЗ": _compact_string(card.get("needKiz")),
+        "Фото, шт": _compact_string(len(photos)),
+        "Видео": _compact_string("Есть" if card.get("video") else "Нет"),
+    }
+
+    for item in characteristics:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name") or item.get("charcName") or item.get("id")
+        if not name:
+            continue
+        params[f"Характеристика: {name}"] = _compact_string(item.get("value"))
+
+    for index, size in enumerate(sizes, start=1):
+        if not isinstance(size, dict):
+            continue
+        label = size.get("techSize") or size.get("wbSize") or f"#{index}"
+        params[f"Размер {label}: chrtID"] = _compact_string(size.get("chrtID"))
+        params[f"Размер {label}: SKU"] = _compact_string(size.get("skus"))
+
+    return {key: value for key, value in params.items() if value not in (None, "")}
+
+
+def _product_card_fingerprint(parameters):
+    payload = json.dumps(parameters, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def record_product_card_snapshot(user, token, card):
+    nm_id = _compact_string(card.get("nmID"))
+    if not nm_id:
+        return None
+
+    cutoff = timezone.now() - timedelta(days=PRODUCT_CARD_HISTORY_DAYS)
+    ProductCardSnapshot.objects.filter(
+        user=user,
+        token=token,
+        nm_id=nm_id,
+        captured_at__lt=cutoff,
+    ).delete()
+
+    parameters = build_product_card_parameters(card)
+    fingerprint = _product_card_fingerprint(parameters)
+    defaults = {
+        "vendor_code": _compact_string(card.get("vendorCode")),
+        "parameters": parameters,
+        "data": card,
+    }
+
+    latest_snapshot = (
+        ProductCardSnapshot.objects.filter(user=user, token=token, nm_id=nm_id)
+        .order_by("-captured_at")
+        .first()
+    )
+    if latest_snapshot and latest_snapshot.fingerprint == fingerprint:
+        latest_snapshot.vendor_code = defaults["vendor_code"]
+        latest_snapshot.parameters = defaults["parameters"]
+        latest_snapshot.data = defaults["data"]
+        latest_snapshot.save(update_fields=["vendor_code", "parameters", "data"])
+        return latest_snapshot
+
+    try:
+        snapshot, created = ProductCardSnapshot.objects.get_or_create(
+            user=user,
+            token=token,
+            nm_id=nm_id,
+            fingerprint=fingerprint,
+            defaults=defaults,
+        )
+        if not created:
+            snapshot.vendor_code = defaults["vendor_code"]
+            snapshot.parameters = defaults["parameters"]
+            snapshot.data = defaults["data"]
+            snapshot.captured_at = timezone.now()
+            snapshot.save(update_fields=["vendor_code", "parameters", "data", "captured_at"])
+    except IntegrityError:
+        snapshot = ProductCardSnapshot.objects.filter(
+            user=user,
+            token=token,
+            nm_id=nm_id,
+            fingerprint=fingerprint,
+        ).first()
+        if snapshot:
+            snapshot.vendor_code = defaults["vendor_code"]
+            snapshot.parameters = defaults["parameters"]
+            snapshot.data = defaults["data"]
+            snapshot.captured_at = timezone.now()
+            snapshot.save(update_fields=["vendor_code", "parameters", "data", "captured_at"])
+    return snapshot
+
+
+def get_product_card_history(user, token, nm_id, limit=PRODUCT_CARD_HISTORY_MAX_ROWS):
+    cutoff = timezone.now() - timedelta(days=PRODUCT_CARD_HISTORY_DAYS)
+    snapshots = list(
+        ProductCardSnapshot.objects.filter(
+            user=user,
+            token=token,
+            nm_id=str(nm_id),
+            captured_at__gte=cutoff,
+        )
+        .order_by("-captured_at")[:limit]
+    )
+    snapshots.reverse()
+
+    history = []
+    for snapshot in snapshots:
+        captured_at = timezone.localtime(snapshot.captured_at)
+        history.append(
+            {
+                "id": snapshot.id,
+                "captured_at": captured_at.isoformat(),
+                "date_key": captured_at.strftime("%Y-%m-%d"),
+                "date_label": captured_at.strftime("%d.%m.%Y"),
+                "parameters": snapshot.parameters or {},
+            }
+        )
+    return history
 
 
 def _choose_card(cards, query):

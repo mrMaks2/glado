@@ -14,6 +14,8 @@ from .forms import ProductCardForm
 from .services import (
     ProductCardAPIError,
     fetch_product_card,
+    get_product_card_history,
+    record_product_card_snapshot,
     reorder_product_images,
     update_product_card as update_wb_product_card,
     upload_product_media,
@@ -65,7 +67,9 @@ def product_cards(request):
             token = form.cleaned_data.get("cabinet")
             try:
                 product_card = fetch_product_card(request.user, token, article_number)
+                record_product_card_snapshot(request.user, token, product_card)
                 context["product_card"] = product_card
+                context["product_card_history"] = get_product_card_history(request.user, token, product_card.get("nmID"))
                 context["product_data_json"] = json.dumps(json_safe(product_card), ensure_ascii=False)
                 context["cabinet"] = str(token.id)
                 context["token_name"] = token.token_name

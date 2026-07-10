@@ -11,11 +11,39 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('leftovers.tasks')
 
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders'
+url_supplier_stocks = 'https://statistics-api.wildberries.ru/api/v1/supplier/stocks'
 url_wb_warehouses_inventory = 'https://seller-analytics-api.wildberries.ru/api/analytics/v1/stocks-report/wb-warehouses'
+WB_WAREHOUSES_REPORT_LIMIT = 250000
+WB_WAREHOUSES_REPORT_MAX_PAGES = 5
+WB_WAREHOUSES_REPORT_PAGE_DELAY_SECONDS = 20
 
 
 def _is_demo_jwt(jwt_token):
     return str(jwt_token or '').startswith('demo-wb-token')
+
+
+def _to_int_list(values, limit=None):
+    result = []
+    for value in values or []:
+        try:
+            int_value = int(value)
+        except (TypeError, ValueError):
+            continue
+        if int_value <= 0:
+            continue
+        result.append(int_value)
+        if limit and len(result) >= limit:
+            break
+    return result
+
+
+def _item_nm_id(item):
+    if not isinstance(item, dict):
+        return None
+    try:
+        return int(item.get('nmId') or item.get('nmID') or 0)
+    except (TypeError, ValueError):
+        return None
 
 
 def _demo_stocks_data():
@@ -99,6 +127,16 @@ def get_jwt_token_by_cab_num_async(cab_num):
     except UserWBToken.DoesNotExist:
         logger.error(f"Токен с ID {cab_num} не найден или не активен")
         return None
+
+@sync_to_async
+def get_leftovers_token_context_async(cab_num):
+    try:
+        token_obj = UserWBToken.objects.select_related('user').get(id=cab_num, is_active=True)
+        return token_obj.wb_api_token, token_obj.articul_numbers or []
+    except UserWBToken.DoesNotExist:
+        logger.error(f"Token with ID {cab_num} not found or inactive")
+        return None, []
+
 
 def _extract_task_id(response_data):
     if not isinstance(response_data, dict):
@@ -186,40 +224,123 @@ def _normalize_warehouse_remains_rows(report_rows):
 
     return normalized
 
-async def _load_warehouse_remains_data(headers, cab_num, date_from_str):
+def _extract_warehouse_report_rows(response_data):
+    if isinstance(response_data, dict):
+        data = response_data.get('data')
+        if isinstance(data, dict):
+            return data.get('items') or data.get('report') or []
+        if isinstance(data, list):
+            return data
+        return response_data.get('items') or response_data.get('report') or []
+    return response_data or []
+
+
+async def _load_warehouse_remains_data(headers, cab_num, date_from_str, nm_ids=None):
     """
     Loads the current WB warehouses inventory report and adapts it to the
     historical row shape consumed by the existing leftovers tables.
     """
-    params = {
-        'locale': 'ru',
-    }
+    nm_ids = _to_int_list(nm_ids, limit=1000)
+    report_rows = []
 
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90)) as session:
-        logger.info(f"WB updated stocks-report/wb-warehouses request for cabinet {cab_num}")
-        response_data = await make_async_request(
-            session,
-            url_wb_warehouses_inventory,
-            method='GET',
-            headers=headers,
-            params=params,
-            max_retries=5,
-        )
+        for page in range(WB_WAREHOUSES_REPORT_MAX_PAGES):
+            offset = page * WB_WAREHOUSES_REPORT_LIMIT
+            payload = {
+                'nmIds': nm_ids,
+                'chrtIds': [],
+                'limit': WB_WAREHOUSES_REPORT_LIMIT,
+                'offset': offset,
+            }
+            logger.info(
+                "WB stocks-report/wb-warehouses POST for cabinet %s, offset %s, nmIds %s",
+                cab_num,
+                offset,
+                len(nm_ids),
+            )
+            response_data = await make_async_request(
+                session,
+                url_wb_warehouses_inventory,
+                method='POST',
+                headers=headers,
+                data=payload,
+                max_retries=3,
+            )
+            if response_data is None:
+                logger.warning(
+                    "WB stocks-report/wb-warehouses unavailable for cabinet %s, falling back to supplier/stocks",
+                    cab_num,
+                )
+                return await _load_supplier_stocks_data(headers, cab_num, date_from_str, nm_ids)
 
-    if isinstance(response_data, dict):
-        report_rows = (
-            response_data.get('data', {}).get('items')
-            if isinstance(response_data.get('data'), dict)
-            else response_data.get('data')
-        )
-        if report_rows is None:
-            report_rows = response_data.get('items') or response_data.get('report') or []
-    else:
-        report_rows = response_data or []
+            page_rows = _extract_warehouse_report_rows(response_data)
+            if not isinstance(page_rows, list):
+                logger.warning("WB stocks report response has unexpected shape for cabinet %s", cab_num)
+                break
+
+            report_rows.extend(page_rows)
+            if len(page_rows) < WB_WAREHOUSES_REPORT_LIMIT:
+                break
+
+            await asyncio.sleep(WB_WAREHOUSES_REPORT_PAGE_DELAY_SECONDS)
 
     normalized_rows = _normalize_warehouse_remains_rows(report_rows)
     logger.info(f"WB updated stocks report loaded for cabinet {cab_num}: {len(normalized_rows)} normalized rows")
     return normalized_rows
+
+
+async def _load_supplier_stocks_data(headers, cab_num, date_from_str, nm_ids=None):
+    nm_ids = set(_to_int_list(nm_ids))
+    all_stocks_data = []
+    last_change_date = date_from_str
+    request_count = 0
+    max_requests = 10
+
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90)) as session:
+        while request_count < max_requests:
+            request_count += 1
+            params = {"dateFrom": last_change_date}
+            logger.info("WB supplier/stocks GET for cabinet %s, request %s, dateFrom %s", cab_num, request_count, last_change_date)
+            stocks_batch = await make_async_request(
+                session,
+                url=url_supplier_stocks,
+                method='GET',
+                headers=headers,
+                params=params,
+                max_retries=3,
+            )
+            if stocks_batch is None:
+                logger.warning("WB supplier/stocks failed for cabinet %s on request %s", cab_num, request_count)
+                break
+            if not isinstance(stocks_batch, list) or not stocks_batch:
+                break
+
+            if nm_ids:
+                filtered_batch = [
+                    item for item in stocks_batch
+                    if _item_nm_id(item) in nm_ids
+                ]
+            else:
+                filtered_batch = stocks_batch
+            logger.info(
+                "WB supplier/stocks batch for cabinet %s: %s raw rows, %s rows after nmIds filter",
+                cab_num,
+                len(stocks_batch),
+                len(filtered_batch),
+            )
+            all_stocks_data.extend(filtered_batch)
+
+            if len(stocks_batch) < 100000:
+                break
+
+            last_record = stocks_batch[-1]
+            last_change_date = last_record.get('lastChangeDate', '')
+            if not last_change_date:
+                break
+            await asyncio.sleep(1)
+
+    logger.info("WB supplier/stocks loaded for cabinet %s: %s rows", cab_num, len(all_stocks_data))
+    return all_stocks_data
     
 @shared_task(bind=True, max_retries=3, default_retry_delay=300)
 def get_cluster_stocks_data_async(self, cab_num):
@@ -361,7 +482,7 @@ async def get_stocks_data(cab_num, date_from_str):
         logger.info(f"Получение остатков для кабинета {cab_num}")
         
         # Получаем JWT токен из базы данных асинхронно
-        jwt_token = await get_jwt_token_by_cab_num_async(cab_num)
+        jwt_token, nm_ids = await get_leftovers_token_context_async(cab_num)
         if not jwt_token:
             logger.error(f"Не удалось получить JWT токен для кабинета {cab_num}")
             return []
@@ -371,7 +492,7 @@ async def get_stocks_data(cab_num, date_from_str):
             return _demo_stocks_data()
         
         headers = {'Authorization': jwt_token}
-        return await _load_warehouse_remains_data(headers, cab_num, date_from_str)
+        return await _load_warehouse_remains_data(headers, cab_num, date_from_str, nm_ids)
         
     except Exception as exc:
         logger.error(f"Ошибка при получении остатков: {exc}")
