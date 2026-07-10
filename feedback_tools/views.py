@@ -75,4 +75,3 @@ def feedback_run_api(request):
         return JsonResponse({"success": False, "error": str(exc), "details": exc.payload}, status=502)
 
     return JsonResponse(json_safe({"success": True, **result, "rule": serialize_rule(rule)}))
-

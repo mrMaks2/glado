@@ -33,7 +33,7 @@ from leftovers.models import UserResidual
 from leftovers.views import prepare_report_data
 from payments.models import Payment as PaymentModel
 from payments.views import TBankPayment
-from common.wb_api import get_user_wb_token
+from common.wb_api import get_user_wb_token, resolve_wb_seller_id_from_token_value
 from product_cards.services import (
     ProductCardAPIError,
     fetch_product_card,
@@ -55,6 +55,8 @@ from trafic_statistic.views import (
 )
 
 logger = logging.getLogger("frontend_api")
+
+WB_PRODUCT_CARDS_LIST_URL = "https://content-api.wildberries.ru/content/v2/get/cards/list"
 
 
 REPORT_TYPE_CHOICES = [
@@ -255,6 +257,7 @@ def serialize_token(token):
             "articul_numbers": token.articul_numbers or [],
             "is_active": token.is_active,
             "has_jem": token.has_jem,
+            "seller_id": token.seller_id,
             "created_at": token.created_at,
             "updated_at": token.updated_at,
             "deleted_at": token.deleted_at,
@@ -298,7 +301,7 @@ def get_base_options(user):
     tokens = []
     if user.is_authenticated:
         tokens = [
-            {"id": token.id, "name": token.token_name}
+            {"id": token.id, "name": token.token_name, "seller_id": token.seller_id}
             for token in UserWBToken.objects.get_active_tokens(user=user).order_by("token_name")
         ]
 
@@ -341,7 +344,7 @@ def get_all_wb_articles(api_token_wb):
     }
 
     while True:
-        response = requests.post(url_product_list, headers=headers, json=params, timeout=30)
+        response = requests.post(WB_PRODUCT_CARDS_LIST_URL, headers=headers, json=params, timeout=30)
         if response.status_code != 200:
             raise ValidationError(f"Ошибка №{response.status_code} при получении данных. Проверьте правильность токена.")
 
@@ -608,11 +611,13 @@ def tokens_api(request):
 
     try:
         articles = get_all_wb_articles(api_token_wb)
+        seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
         if deleted_token:
             deleted_token.token_name = token_name
             deleted_token.wb_api_token = api_token_wb
             deleted_token.articul_numbers = articles
             deleted_token.has_jem = has_jem
+            deleted_token.seller_id = seller_id
             deleted_token.is_active = True
             deleted_token.deleted_at = None
             deleted_token.save()
@@ -624,6 +629,7 @@ def tokens_api(request):
                 token_name=token_name,
                 articul_numbers=articles,
                 has_jem=has_jem,
+                seller_id=seller_id,
             )
 
         time.sleep(2)
@@ -676,6 +682,7 @@ def token_detail_api(request, token_id):
     token.wb_api_token = api_token_wb
     token.token_hash = token_hash
     token.has_jem = has_jem
+    token.seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
     token.save()
     return JsonResponse({"success": True, "token": serialize_token(token), "tokens": serialize_tokens(user)})
 

@@ -41,6 +41,7 @@ class UserWBToken(models.Model):
     deleted_at = models.DateTimeField(null=True, blank=True, verbose_name='Дата и время удаления')
     token_hash = models.CharField(max_length=64, unique=True, verbose_name='Хэш токена')
     has_jem = models.BooleanField(default=False, verbose_name='Подписка "Джем" активна')
+    seller_id = models.CharField(max_length=64, blank=True, default='', db_index=True, verbose_name='WB seller ID')
 
     objects = UserWBTokenManager()  # Кастомный менеджер
 

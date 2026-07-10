@@ -134,4 +134,3 @@ def process_rule(rule, *, dry_run=False, limit=None):
     rule.last_run_at = timezone.now()
     rule.save(update_fields=["last_run_at", "updated_at"])
     return {"processed": processed, "sent_today": sent_today, "items": items}
-

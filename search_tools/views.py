@@ -8,6 +8,9 @@ from common.frontend_api import HasPremiumAccess, json_safe, parse_payload
 from common.wb_api import WBAPIError, get_user_wb_token, is_demo_token, parse_date_pair, wb_request
 from statistics_app.models import Statics
 
+from .models import SeoTrackingRule
+from .services import latest_seo_snapshots, run_seo_tracking_rule, serialize_seo_rule, upsert_seo_rule
+
 
 SEARCH_TEXTS_URL = "https://seller-analytics-api.wildberries.ru/api/analytics/v1/search-report/product/search-texts"
 
@@ -80,3 +83,33 @@ def search_queries_api(request):
         )
     )
 
+
+@api_view(["GET", "POST"])
+@permission_classes([HasPremiumAccess])
+def seo_tracker_rules_api(request):
+    if request.method == "GET":
+        rules = [
+            serialize_seo_rule(rule)
+            for rule in SeoTrackingRule.objects.select_related("token").filter(user=request.user).order_by("article_id", "name")
+        ]
+        return JsonResponse(json_safe({"success": True, "rules": rules, "snapshots": latest_seo_snapshots(request.user)}))
+
+    data = parse_payload(request)
+    try:
+        token = get_user_wb_token(request.user, data.get("token_id"))
+        rule = upsert_seo_rule(request.user, token, data)
+    except Exception as exc:
+        return JsonResponse({"success": False, "error": str(exc)}, status=400)
+    return JsonResponse(json_safe({"success": True, "rule": serialize_seo_rule(rule)}))
+
+
+@api_view(["POST"])
+@permission_classes([HasPremiumAccess])
+def seo_tracker_run_api(request):
+    data = parse_payload(request)
+    try:
+        rule = SeoTrackingRule.objects.select_related("token").get(id=data.get("rule_id"), user=request.user)
+        snapshots = run_seo_tracking_rule(rule)
+    except Exception as exc:
+        return JsonResponse({"success": False, "error": str(exc)}, status=400)
+    return JsonResponse(json_safe({"success": True, "snapshots": snapshots, "rule": serialize_seo_rule(rule)}))

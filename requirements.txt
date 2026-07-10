@@ -19,3 +19,5 @@ gunicorn
 whitenoise
 djangorestframework
 djangorestframework-simplejwt
+DrissionPage
+fake_useragent
