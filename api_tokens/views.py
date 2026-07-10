@@ -14,6 +14,7 @@ from django.contrib.auth.decorators import login_required
 from statistics_app.models import User
 from api_tokens.forms import UserWbAPITokenEditForm
 from common.decorators import subscription_required
+from common.wb_api import resolve_wb_seller_id_from_token_value
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('api_tokens.views')
@@ -117,6 +118,7 @@ def api_token_wb_register(request):
             }
 
             try:
+                seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
                 response = requests.post(url_for_art_list, headers=headers, json=params)
                 if response.status_code != 200:
                     return render(request, 'api_tokens/api_token_register.html', {
@@ -167,6 +169,7 @@ def api_token_wb_register(request):
                     token_to_update.wb_api_token = api_token_wb
                     token_to_update.articul_numbers = results
                     token_to_update.has_jem = has_jem
+                    token_to_update.seller_id = seller_id
                     token_to_update.is_active = True
                     token_to_update.deleted_at = None
                     token_to_update.save()
@@ -177,7 +180,8 @@ def api_token_wb_register(request):
                         wb_api_token=api_token_wb,
                         token_name=token_name,
                         articul_numbers=results,
-                        has_jem=has_jem
+                        has_jem=has_jem,
+                        seller_id=seller_id
                     )
                     logger.info(f"Создан новый токен {token_name}")
 
@@ -299,6 +303,7 @@ def update_token(request, token_id):
                 # Обновляем только значение токена
                 token.wb_api_token = api_token_wb
                 token.has_jem = has_jem
+                token.seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
                 token.save()
                 
                 logger.info(f"Токен {token.token_name} обновлен. Статистические данные сохранены.")

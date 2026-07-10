@@ -178,6 +178,18 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'statistics_app.tasks.cleanup_stale_batch_status',
         'schedule': crontab(minute=0),  # Каждый час
     },
+    'run-hourly-repricer': {
+        'task': 'price_tools.tasks.run_hourly_repricer',
+        'schedule': crontab(minute=0),
+    },
+    'process-autobidders-every-hour': {
+        'task': 'promotion_tools.tasks.process_enabled_autobidder_rules',
+        'schedule': crontab(minute=10),
+    },
+    'process-seo-trackers-every-hour': {
+        'task': 'search_tools.tasks.process_enabled_seo_trackers',
+        'schedule': crontab(minute=20),
+    },
     'get-batch-metrics-every-10-min': {
         'task': 'statistics_app.tasks.get_batch_processing_metrics', 
         'schedule': crontab(minute='*/10'), # Каждые 10 минут

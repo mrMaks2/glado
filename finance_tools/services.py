@@ -8,7 +8,7 @@ from django.db.models import Sum
 from common.wb_api import number, wb_request
 from statistics_app.models import Statics
 
-from .models import FinanceReportRow
+from .models import ExternalAnalyticsSnapshot, FinanceReportRow
 
 
 DETAIL_REPORT_URL = "https://statistics-api.wildberries.ru/api/v5/supplier/reportDetailByPeriod"
@@ -16,6 +16,16 @@ DETAIL_REPORT_URL = "https://statistics-api.wildberries.ru/api/v5/supplier/repor
 
 def decimal_value(value):
     return Decimal(str(round(number(value), 2)))
+
+
+def json_ready(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, dict):
+        return {key: json_ready(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_ready(item) for item in value]
+    return value
 
 
 def parse_wb_date(value, fallback_date):
@@ -245,3 +255,71 @@ def read_finance_summary(user, token, date_from, date_to):
         "is_loaded": bool(items),
     }
 
+
+def build_external_analytics(user, token, date_from, date_to):
+    stats = (
+        Statics.objects.filter(user=user, token=token, date__range=(date_from, date_to))
+        .values("article_number_WB", "product_name")
+        .annotate(
+            views=Sum("total_views"),
+            clicks=Sum("total_clicks"),
+            baskets=Sum("total_basket"),
+            orders=Sum("total_num_orders"),
+            revenue=Sum("total_sum_orders"),
+            ad_cost=Sum("adv_expenses"),
+        )
+        .order_by("article_number_WB")
+    )
+
+    rows = []
+    totals = defaultdict(Decimal)
+    for row in stats:
+        views = Decimal(str(number(row.get("views"))))
+        clicks = Decimal(str(number(row.get("clicks"))))
+        baskets = Decimal(str(number(row.get("baskets"))))
+        orders = Decimal(str(number(row.get("orders"))))
+        revenue = Decimal(str(number(row.get("revenue"))))
+        ad_cost = Decimal(str(number(row.get("ad_cost"))))
+        ctr = decimal_value(float(clicks / views * 100)) if views else Decimal("0.00")
+        cr = decimal_value(float(orders / clicks * 100)) if clicks else Decimal("0.00")
+        acos = decimal_value(float(ad_cost / revenue * 100)) if revenue else Decimal("0.00")
+        item = {
+            "article": row["article_number_WB"],
+            "product_name": row.get("product_name") or "",
+            "views": views,
+            "clicks": clicks,
+            "baskets": baskets,
+            "orders": orders,
+            "revenue": revenue,
+            "ad_cost": ad_cost,
+            "ctr": ctr,
+            "cr": cr,
+            "acos": acos,
+        }
+        rows.append(item)
+        for key in ["views", "clicks", "baskets", "orders", "revenue", "ad_cost"]:
+            totals[key] += item[key]
+
+    totals["ctr"] = decimal_value(float(totals["clicks"] / totals["views"] * 100)) if totals["views"] else Decimal("0.00")
+    totals["cr"] = decimal_value(float(totals["orders"] / totals["clicks"] * 100)) if totals["clicks"] else Decimal("0.00")
+    totals["acos"] = decimal_value(float(totals["ad_cost"] / totals["revenue"] * 100)) if totals["revenue"] else Decimal("0.00")
+
+    metrics = {
+        "summary": dict(totals),
+        "rows": rows[:1000],
+        "benchmarks": {
+            "ctr_target": 1.2,
+            "cr_target": 8.0,
+            "acos_target": 12.0,
+        },
+    }
+    ExternalAnalyticsSnapshot.objects.create(
+        user=user,
+        token=token,
+        source="local_stats",
+        period_start=date_from,
+        period_end=date_to,
+        metrics=json_ready(metrics),
+        raw_payload={"source": "statics"},
+    )
+    return metrics

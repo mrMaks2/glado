@@ -38,3 +38,28 @@ class FinanceReportRow(models.Model):
     def __str__(self):
         return f"{self.article_number} за {self.report_date}"
 
+
+class ExternalAnalyticsSnapshot(models.Model):
+    SOURCE_CHOICES = [
+        ("wb_seller", "WB seller analytics"),
+        ("external", "External analytics"),
+        ("local_stats", "Local stats"),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="external_analytics_snapshots")
+    token = models.ForeignKey(UserWBToken, on_delete=models.SET_NULL, null=True, blank=True, related_name="external_analytics_snapshots")
+    source = models.CharField(max_length=40, choices=SOURCE_CHOICES, default="local_stats")
+    period_start = models.DateField()
+    period_end = models.DateField()
+    metrics = models.JSONField(default=dict, blank=True)
+    raw_payload = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["user", "source", "created_at"]),
+            models.Index(fields=["token", "period_start", "period_end"]),
+        ]
+
+    def __str__(self):
+        return f"{self.source}: {self.period_start} - {self.period_end}"

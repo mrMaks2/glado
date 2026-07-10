@@ -4,12 +4,17 @@ WORKDIR /app
 
 # Объединяем RUN команды и устанавливаем только необходимое
 RUN apt-get update && apt-get install -y \
+    chromium \
+    fonts-liberation \
     libpq-dev \
     gcc \
     gettext \
     netcat-openbsd \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
+
+ENV CHROME_PATH=/usr/bin/chromium
+ENV WB_PRICE_SOURCE=dom
 
 # Копируем requirements первыми для лучшего кэширования
 COPY requirements.txt .

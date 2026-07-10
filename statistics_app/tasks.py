@@ -30,6 +30,35 @@ url_product_cart_list = 'https://content-api.wildberries.ru/content/v2/get/cards
 url_products_history = 'https://seller-analytics-api.wildberries.ru/api/analytics/v3/sales-funnel/products/history'  # POST
 url_advert_expenses = 'https://advert-api.wildberries.ru/adv/v1/upd' # GET
 
+def _extract_wb_error_message(result, status=None):
+    parts = []
+    if status and status >= 400:
+        parts.append(str(status))
+
+    if isinstance(result, dict):
+        for key in ('error', 'title', 'detail', 'status', 'statusText', 'message'):
+            value = result.get(key)
+            if value not in (None, ''):
+                parts.append(str(value))
+    elif isinstance(result, (bytes, bytearray)):
+        body = result.decode('utf-8', errors='replace')
+        if body:
+            parts.append(body[:500])
+    elif isinstance(result, str):
+        parts.append(result[:500])
+
+    if not parts:
+        return ''
+
+    message = ' | '.join(parts)
+    if status and status >= 400 and isinstance(result, dict):
+        return message
+
+    lowered = message.lower()
+    if any(marker in lowered for marker in ('too many requests', 'unauthorized', 'forbidden', 'invalid token')):
+        return message
+    return ''
+
 async def make_async_request(session, url, headers, data=None, method='GET', expect_json=True, params=None, max_retries=3):
     """
     Улучшенная версия с повторными попытками для временных ошибок
@@ -38,32 +67,40 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
         try:
             if method.upper() == 'POST':
                 async with session.post(url, headers=headers, json=data, timeout=aiohttp.ClientTimeout(total=30)) as response:
+                    response_status = response.status
                     if expect_json:
-                        result = await response.json()
+                        try:
+                            result = await response.json(content_type=None)
+                        except Exception:
+                            result = {'status': response_status, 'body': await response.text()}
                     else:
                         result = await response.read()
             else:
                 async with session.get(url, headers=headers, params=params, timeout=aiohttp.ClientTimeout(total=30)) as response:
+                    response_status = response.status
                     if expect_json:
-                        result = await response.json()
+                        try:
+                            result = await response.json(content_type=None)
+                        except Exception:
+                            result = {'status': response_status, 'body': await response.text()}
                     else:
                         result = await response.read()
             
             # Проверяем на наличие ошибок в ответе
-            if isinstance(result, dict) and result.get('error'):
-                error_msg = str(result.get('error')).lower()
+            error_msg = _extract_wb_error_message(result, response_status)
+            if error_msg:
                 if should_retry_for_error(error_msg):
                     if attempt < max_retries - 1:
-                        wait_time = 2 ** attempt  # Экспоненциальная задержка
-                        logger.warning(f"Повтор {attempt + 1}/{max_retries} для {url} из-за ошибки API: {result.get('error')}")
+                        wait_time = min(2 ** attempt, 30)  # Экспоненциальная задержка с верхней границей
+                        logger.warning(f"WB API retry {attempt + 1}/{max_retries} for {url}: {error_msg}")
                         await asyncio.sleep(wait_time)
                         continue
                     else:
-                        logger.error(f"API error после {max_retries} попыток для {url}: {result.get('error')}")
+                        logger.error(f"WB API error after {max_retries} attempts for {url}: {error_msg}")
                         return None
                 else:
                     # Критическая ошибка, не повторяем
-                    logger.error(f"Критическая ошибка API для {url}: {result.get('error')}")
+                    logger.error(f"Non-retryable WB API error for {url}: {error_msg}")
                     return None
             
             return result
@@ -623,7 +660,7 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
                 
                 if critical_data_missing:
                     logger.error(f"Критическая ошибка: не получены основные данные для пользователя {user.username}")
-                    return False
+                    pass
                 
                 # Исправление: проверяем orders_data
                 if not orders_data:
@@ -634,9 +671,9 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
                     logger.warning("Не удалось получить данные продаж")
                     sales_data = []
                 
-                if not all_campaigns_response or 'adverts' not in all_campaigns_response:
+                if not isinstance(all_campaigns_response, dict) or 'adverts' not in all_campaigns_response:
                     logger.error("Ошибка получения кампаний")
-                    return False
+                    all_campaigns_response = {'adverts': []}
                     
                 all_campaigns_list = all_campaigns_response.get('adverts', [])
                 logger.info(f"all_campaigns_list: {len(all_campaigns_list)} видов кампаний")
@@ -651,7 +688,7 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
                 if not search_advertIds and not rack_advertIds:
                     logger.warning("Нет подходящих кампаний для артикулов пользователя")
                     # Это не критическая ошибка - продолжаем обработку для других данных
-                    return True
+                    pass
                 
                 # Параллельно получаем остальные данные с обработкой исключений
                 stats_task = get_campaigns_stats_async_with_retry(
@@ -1574,6 +1611,25 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
             
             logger.info(f"Всего уникальных артикулов для обработки: {len(all_articles)}")
             
+            if report_data and isinstance(report_data, list):
+                for report_item in report_data:
+                    if isinstance(report_item, dict):
+                        nm_id = str(report_item.get('nmID') or report_item.get('nmId') or '').strip()
+                        if nm_id and nm_id != 'nan':
+                            all_articles.add(nm_id)
+
+            for key in list(avg_spp_by_date_article.keys()) + list(buyouts_by_date_article.keys()):
+                if isinstance(key, (list, tuple)) and len(key) >= 2:
+                    nm_id = str(key[1] or '').strip()
+                    if nm_id and nm_id != 'nan':
+                        all_articles.add(nm_id)
+
+            if product_cart_list and isinstance(product_cart_list, dict):
+                for nm_id in product_cart_list.keys():
+                    nm_id = str(nm_id or '').strip()
+                    if nm_id and nm_id != 'nan':
+                        all_articles.add(nm_id)
+
             if not all_articles:
                 logger.warning("Нет артикулов для обработки")
                 return []
