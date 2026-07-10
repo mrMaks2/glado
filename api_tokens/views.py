@@ -14,7 +14,7 @@ from django.contrib.auth.decorators import login_required
 from statistics_app.models import User
 from api_tokens.forms import UserWbAPITokenEditForm
 from common.decorators import subscription_required
-from common.wb_api import resolve_wb_seller_id_from_token_value
+from common.wb_api import WBAPIError, resolve_wb_seller_id_from_token_value, wb_request
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('api_tokens.views')
@@ -119,14 +119,14 @@ def api_token_wb_register(request):
 
             try:
                 seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
-                response = requests.post(url_for_art_list, headers=headers, json=params)
-                if response.status_code != 200:
+                response_json = wb_request("POST", url_for_art_list, api_token_wb, json=params, use_cache=True)
+                if False:
                     return render(request, 'api_tokens/api_token_register.html', {
                         'form': form,
-                        'error': f'Ошибка №{response.status_code} при получении данных. Проверьте правильность токена.'
+                        'error': 'WB API request failed'
                     })
                 
-                response_json = response.json()
+                response_json = response_json
                 updatedAt = response_json.get('cursor', {}).get('updatedAt', '')
                 nmID = response_json.get('cursor', {}).get('nmID', 0)
                 total = response_json.get('cursor', {}).get('total', 0)
@@ -148,14 +148,14 @@ def api_token_wb_register(request):
                         }
                     }
 
-                    response = requests.post(url_for_art_list, headers=headers, json=params)
-                    if response.status_code != 200:
+                    response_json = wb_request("POST", url_for_art_list, api_token_wb, json=params, use_cache=True)
+                    if False:
                         return render(request, 'api_tokens/api_token_register.html', {
                             'form': form,
-                            'error': f'Ошибка №{response.status_code} при получении дополнительных данных'
+                            'error': 'WB API request failed'
                         })
                     
-                    response_json = response.json()
+                    response_json = response_json
                     updatedAt = response_json.get('cursor', {}).get('updatedAt', '')
                     nmID = response_json.get('cursor', {}).get('nmID', 0)
                     total = response_json.get('cursor', {}).get('total', 0)
@@ -207,6 +207,12 @@ def api_token_wb_register(request):
                     'error': f'Ошибка соединения с WB API: {e}'
                 })
             
+            except WBAPIError as e:
+                return render(request, 'api_tokens/api_token_register.html', {
+                    'form': form,
+                    'error': f'WB API returned error {e.status_code or ""}'
+                })
+
             except ValidationError as e:
                 return render(request, 'api_tokens/api_token_register.html', {
                     'form': form,

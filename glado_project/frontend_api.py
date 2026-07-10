@@ -33,7 +33,7 @@ from leftovers.models import UserResidual
 from leftovers.views import prepare_report_data
 from payments.models import Payment as PaymentModel
 from payments.views import TBankPayment
-from common.wb_api import get_user_wb_token, resolve_wb_seller_id_from_token_value
+from common.wb_api import WBAPIError, get_user_wb_token, resolve_wb_seller_id_from_token_value, wb_request
 from product_cards.services import (
     ProductCardAPIError,
     fetch_product_card,
@@ -351,11 +351,11 @@ def get_all_wb_articles(api_token_wb):
     }
 
     while True:
-        response = requests.post(WB_PRODUCT_CARDS_LIST_URL, headers=headers, json=params, timeout=30)
-        if response.status_code != 200:
-            raise ValidationError(f"Ошибка №{response.status_code} при получении данных. Проверьте правильность токена.")
+        response_json = wb_request("POST", WB_PRODUCT_CARDS_LIST_URL, api_token_wb, json=params, timeout=30, use_cache=True)
+        if False:
+            raise ValidationError("WB API request failed")
 
-        response_json = response.json()
+        response_json = response_json
         cursor = response_json.get("cursor", {})
         for card in response_json.get("cards", []):
             results.append(card.get("nmID", 0))
@@ -646,6 +646,8 @@ def tokens_api(request):
         process_all_users_advertising_stats.delay(interval=interval, token_id=token.id)
     except ValidationError as exc:
         return json_error(str(exc))
+    except WBAPIError as exc:
+        return json_error(f"WB API returned error {exc.status_code or ''}", status=502, errors=exc.payload)
     except requests.RequestException as exc:
         logger.error("WB API connection error: %s", exc)
         return json_error(f"Ошибка соединения с WB API: {exc}", status=502)

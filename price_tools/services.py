@@ -205,46 +205,6 @@ def build_price_alerts(rows):
     return alerts
 
 
-def price_overview(user, token, payload=None, *, prefer_cache=True):
-    payload = payload or {}
-    rows = []
-    source = "local_stats"
-    external_error = None
-
-    has_article_filter = bool(payload.get("articles") or payload.get("article_ids"))
-    if not is_demo_token(token):
-        cached = get_cached_repricer_rows(token) if prefer_cache and not has_article_filter else None
-        if cached:
-            rows = cached.get("rows") or []
-            source = cached.get("source") or "wb_dom_cache"
-
-        if not rows:
-            try:
-                rows = fetch_dom_price_rows(user, token, payload)
-                if rows:
-                    source = "wb_dom"
-                    cache_repricer_rows(token, rows, source=source)
-            except (WBDOMParserError, WBAPIError) as exc:
-                external_error = f"WB DOM parser: {exc}"
-
-    if not rows and not is_demo_token(token):
-        try:
-            rows = fetch_wb_prices_api_rows(token)
-            source = "wb_prices"
-        except WBAPIError as exc:
-            external_error = str(exc) if not external_error else f"{external_error}; WB Prices API: {exc}"
-
-    if not rows:
-        rows = local_price_rows(user)
-
-    return {
-        "source": source,
-        "external_error": external_error,
-        "rows": rows[:1000],
-        "alerts": build_price_alerts(rows),
-    }
-
-
 def acquire_hourly_repricer_lock():
     lock_id = uuid.uuid4().hex
     if cache.add(REPRICER_LOCK_KEY, lock_id, timeout=70 * 60):

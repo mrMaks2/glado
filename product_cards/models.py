@@ -33,8 +33,8 @@ class ProductCardSnapshot(models.Model):
             )
         ]
         indexes = [
-            models.Index(fields=["user", "token", "nm_id", "-captured_at"]),
-            models.Index(fields=["nm_id", "captured_at"]),
+            models.Index(fields=["user", "token", "nm_id", "-captured_at"], name="product_car_user_id_a031f3_idx"),
+            models.Index(fields=["nm_id", "captured_at"], name="product_car_nm_id_2c0392_idx"),
         ]
 
     def __str__(self):

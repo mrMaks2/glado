@@ -2,11 +2,10 @@ from django.urls import path
 from rest_framework_simplejwt.views import TokenRefreshView, TokenVerifyView
 
 from feedback_tools import views as feedback_views
-from finance_tools import views as finance_views
 from price_tools import views as price_views
-from promotion_tools import views as promotion_views
 from search_tools import views as search_views
 from unit_economics import views as unit_views
+from promotion_tools import views as promotion_views
 
 from . import frontend_api
 
@@ -33,17 +32,13 @@ urlpatterns = [
     path("product-cards/update/", frontend_api.product_card_update_api, name="product_card_update"),
     path("product-cards/upload/", frontend_api.product_card_upload_api, name="product_card_upload"),
     path("product-cards/reorder/", frontend_api.product_card_reorder_api, name="product_card_reorder"),
-    path("tools/finance/summary/", finance_views.finance_summary_api, name="finance_summary"),
-    path("tools/external-analytics/summary/", finance_views.external_analytics_api, name="external_analytics"),
     path("tools/unit-economics/costs/", unit_views.product_costs_api, name="unit_economics_costs"),
     path("tools/unit-economics/summary/", unit_views.unit_economics_summary_api, name="unit_economics_summary"),
     path("tools/search/queries/", search_views.search_queries_api, name="search_queries"),
     path("tools/search/seo-tracker/", search_views.seo_tracker_rules_api, name="seo_tracker_rules"),
     path("tools/search/seo-tracker/run/", search_views.seo_tracker_run_api, name="seo_tracker_run"),
-    path("tools/promotion/summary/", promotion_views.promotion_summary_api, name="promotion_summary"),
     path("tools/autobidder/rules/", promotion_views.autobidder_rules_api, name="autobidder_rules"),
     path("tools/autobidder/run/", promotion_views.autobidder_run_api, name="autobidder_run"),
-    path("tools/prices/overview/", price_views.prices_overview_api, name="prices_overview"),
     path("tools/repricer/rules/", price_views.repricer_rules_api, name="repricer_rules"),
     path("tools/repricer/run/", price_views.repricer_run_api, name="repricer_run"),
     path("tools/feedback/rules/", feedback_views.feedback_rules_api, name="feedback_rules"),

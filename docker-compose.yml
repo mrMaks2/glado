@@ -52,6 +52,8 @@ services:
     links:
       - redis:redis
     command: celery -A glado_project.celery worker -l info # --concurrency=12 --max-tasks-per-child=50
+    volumes:
+      - .:/app
     networks:
       - app-network
     restart: unless-stopped
@@ -74,6 +76,8 @@ services:
     links:
       - redis:redis
     command: celery -A glado_project.celery beat -l info
+    volumes:
+      - .:/app
     networks:
       - app-network
     restart: unless-stopped
@@ -129,6 +133,8 @@ services:
 
   nginx:
     image: nginx:latest
+    profiles:
+      - prod
     ports:
       - "80:80"
       - "443:443"

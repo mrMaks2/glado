@@ -16,6 +16,7 @@ from celery.exceptions import MaxRetriesExceededError
 import time
 from django.core.cache import cache
 from django.utils import timezone
+from common.wb_api import get_wb_cached_response, set_wb_cached_response, wb_cache_ttl
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.tasks')
@@ -63,6 +64,20 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
     """
     Улучшенная версия с повторными попытками для временных ошибок
     """
+    token_value = (headers or {}).get('Authorization', '')
+    cache_ttl = wb_cache_ttl(method, url)
+    if cache_ttl > 0:
+        cached = get_wb_cached_response(
+            method,
+            url,
+            token_value,
+            params=params,
+            json_body=data,
+            expect_json=expect_json,
+        )
+        if cached is not None:
+            return cached
+
     for attempt in range(max_retries):
         try:
             if method.upper() == 'POST':
@@ -89,6 +104,19 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
             # Проверяем на наличие ошибок в ответе
             error_msg = _extract_wb_error_message(result, response_status)
             if error_msg:
+                if response_status == 429:
+                    stale = get_wb_cached_response(
+                        method,
+                        url,
+                        token_value,
+                        params=params,
+                        json_body=data,
+                        expect_json=expect_json,
+                        stale=True,
+                    )
+                    if stale is not None:
+                        logger.warning("WB API %s %s returned 429, serving stale cache", method, url)
+                        return stale
                 if should_retry_for_error(error_msg):
                     if attempt < max_retries - 1:
                         wait_time = min(2 ** attempt, 30)  # Экспоненциальная задержка с верхней границей
@@ -103,6 +131,17 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
                     logger.error(f"Non-retryable WB API error for {url}: {error_msg}")
                     return None
             
+            if cache_ttl > 0:
+                set_wb_cached_response(
+                    method,
+                    url,
+                    token_value,
+                    result,
+                    params=params,
+                    json_body=data,
+                    expect_json=expect_json,
+                    response_headers=response.headers,
+                )
             return result
             
         except (aiohttp.ClientError, asyncio.TimeoutError, ConnectionError) as e:
@@ -677,6 +716,9 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
                     logger.error("Ошибка получения кампаний")
                     all_campaigns_response = {'adverts': []}
                     
+                if not isinstance(all_campaigns_response.get('adverts'), list):
+                    all_campaigns_response['adverts'] = []
+
                 all_campaigns_list = all_campaigns_response.get('adverts', [])
                 logger.info(f"all_campaigns_list: {len(all_campaigns_list)} видов кампаний")
                 
@@ -968,7 +1010,10 @@ async def check_critical_data_missing(orders_data, sales_data, expenses_data, al
     has_orders = orders_data and len(orders_data) > 0
     has_sales = sales_data and len(sales_data) > 0
     has_expenses = expenses_data and len(expenses_data) > 0
-    has_campaigns = all_campaigns_response and 'adverts' in all_campaigns_response and len(all_campaigns_response['adverts']) > 0
+    adverts = all_campaigns_response.get('adverts') if isinstance(all_campaigns_response, dict) else []
+    if not isinstance(adverts, list):
+        adverts = []
+    has_campaigns = len(adverts) > 0
     
     # Если нет вообще никаких данных - это критическая ошибка
     if not has_orders and not has_sales and not has_expenses and not has_campaigns:
