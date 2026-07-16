@@ -62,6 +62,7 @@ INSTALLED_APPS = [
     'promotion_tools',
     'price_tools',
     'feedback_tools',
+    'ab_tests',
 ]
 
 MIDDLEWARE = [
@@ -148,6 +149,8 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 STATIC_ROOT = os.path.join(BASE_DIR, 'static')
+MEDIA_URL = '/media/'
+MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -196,6 +199,10 @@ CELERY_BEAT_SCHEDULE = {
     'process-feedback-auto-replies-every-15-min': {
         'task': 'feedback_tools.tasks.process_enabled_auto_reply_rules',
         'schedule': crontab(minute='*/15'),
+    },
+    'process-due-ab-tests-every-minute': {
+        'task': 'ab_tests.tasks.process_due_ab_tests',
+        'schedule': crontab(),
     },
 }
 

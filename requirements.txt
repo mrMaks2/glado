@@ -21,3 +21,4 @@ djangorestframework
 djangorestframework-simplejwt
 DrissionPage
 fake_useragent
+Pillow
