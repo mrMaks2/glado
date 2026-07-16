@@ -82,11 +82,23 @@ backend:deploy-stage:
     - cp "$SSH_KNOWN_HOSTS" ~/.ssh/known_hosts
     - chmod 600 ~/.ssh/known_hosts "$SSH_PRIVATE_KEY"
   script:
-    - test -f "$BACKEND_ENV_FILE"
+    - test -n "${APP_STG:-}" || (echo "GitLab variable APP_STG is not configured" >&2; exit 1)
+    - umask 077
+    - printf '%s\n' "$APP_STG" > app-stg.env
+    - |
+      for key in SECRET_KEY DB_NAME DB_USER DB_PASSWORD POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD FIELD_ENCRYPTION_KEY S3_BUCKET_NAME S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY; do
+        grep -q "^${key}=" app-stg.env || {
+          echo "APP_STG does not contain ${key}" >&2
+          exit 1
+        }
+      done
+    - if grep -q "REPLACE_WITH_" app-stg.env; then echo "APP_STG still contains placeholders" >&2; exit 1; fi
     - ssh -i "$SSH_PRIVATE_KEY" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_ROOT/backend' && (docker network inspect glado-stage-network >/dev/null 2>&1 || docker network create glado-stage-network)"
     - scp -i "$SSH_PRIVATE_KEY" -P "${DEPLOY_PORT:-22}" docker-compose.stage.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/docker-compose.yml"
-    - scp -i "$SSH_PRIVATE_KEY" -P "${DEPLOY_PORT:-22}" "$BACKEND_ENV_FILE" "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/.env.next"
+    - scp -i "$SSH_PRIVATE_KEY" -P "${DEPLOY_PORT:-22}" app-stg.env "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/.env.next"
     - printf '%s' "$CI_REGISTRY_PASSWORD" | ssh -i "$SSH_PRIVATE_KEY" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "docker login '$CI_REGISTRY' --username '$CI_REGISTRY_USER' --password-stdin"
     - ssh -i "$SSH_PRIVATE_KEY" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_ROOT/backend' && mv .env.next .env && chmod 600 .env && printf 'BACKEND_IMAGE=%s\n' '$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA' > .deploy.env && docker compose --env-file .deploy.env pull && docker compose --env-file .deploy.env up -d --remove-orphans && docker compose --env-file .deploy.env ps && docker image prune -f"
+  after_script:
+    - rm -f app-stg.env
   rules:
     - if: '$CI_COMMIT_BRANCH == "develop"'
