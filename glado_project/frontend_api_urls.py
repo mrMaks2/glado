@@ -6,6 +6,7 @@ from price_tools import views as price_views
 from search_tools import views as search_views
 from unit_economics import views as unit_views
 from promotion_tools import views as promotion_views
+from ab_tests import views as ab_test_views
 
 from . import frontend_api
 
@@ -43,6 +44,9 @@ urlpatterns = [
     path("tools/repricer/run/", price_views.repricer_run_api, name="repricer_run"),
     path("tools/feedback/rules/", feedback_views.feedback_rules_api, name="feedback_rules"),
     path("tools/feedback/run/", feedback_views.feedback_run_api, name="feedback_run"),
+    path("tools/ab-tests/", ab_test_views.ab_tests_api, name="ab_tests"),
+    path("tools/ab-tests/<int:test_id>/", ab_test_views.ab_test_detail_api, name="ab_test_detail"),
+    path("tools/ab-tests/<int:test_id>/actions/", ab_test_views.ab_test_action_api, name="ab_test_action"),
     path("payments/profile/", frontend_api.payments_profile_api, name="payments_profile"),
     path("payments/create/", frontend_api.create_payment_api, name="create_payment"),
     path("payments/<int:payment_id>/", frontend_api.delete_payment_api, name="delete_payment"),
