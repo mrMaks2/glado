@@ -15,6 +15,15 @@ logger = logging.getLogger("wb_api")
 
 SELLER_INFO_URL = "https://common-api.wildberries.ru/api/v1/seller-info"
 WB_API_STALE_CACHE_TTL = 60 * 60
+WB_TOKEN_CATEGORY_BITS = {
+    "Контент": 1,
+    "Аналитика": 2,
+    "Цены и скидки": 3,
+    "Статистика": 5,
+    "Продвижение": 6,
+    "Отзывы и вопросы": 7,
+}
+GLADO_REQUIRED_TOKEN_CATEGORIES = tuple(WB_TOKEN_CATEGORY_BITS)
 
 # Read-like WB endpoints that are commonly triggered from UI actions.
 # TTL equals the safe interval implied by the published rate window.
@@ -156,6 +165,56 @@ def decode_wb_token_payload(token_value):
     except (ValueError, UnicodeDecodeError):
         return {}
     return payload if isinstance(payload, dict) else {}
+
+
+def inspect_wb_token_permissions(token_value):
+    payload = decode_wb_token_payload(token_value)
+    try:
+        scope = int(payload.get("s") or 0)
+    except (TypeError, ValueError):
+        scope = 0
+
+    categories = [
+        name
+        for name, bit in WB_TOKEN_CATEGORY_BITS.items()
+        if scope & (1 << bit)
+    ]
+    try:
+        expires_at = int(payload.get("exp") or 0)
+    except (TypeError, ValueError):
+        expires_at = 0
+
+    return {
+        "payload": payload,
+        "is_personal": payload.get("acc") == 3 and payload.get("for") == "self" and payload.get("t") is False,
+        "read_only": bool(scope & (1 << 30)),
+        "categories": categories,
+        "missing_categories": [name for name in GLADO_REQUIRED_TOKEN_CATEGORIES if name not in categories],
+        "expires_at": expires_at,
+        "expired": bool(expires_at and expires_at <= int(datetime.now().timestamp())),
+    }
+
+
+def validate_glado_wb_token(token_value):
+    info = inspect_wb_token_permissions(token_value)
+    if not info["payload"]:
+        raise ValidationError("WB API токен должен быть корректным JWT.")
+    if not info["is_personal"]:
+        raise ValidationError("Для GlaDO нужен Personal token, созданный для собственной интеграции.")
+    if info["expired"]:
+        raise ValidationError("Срок действия WB API токена истёк. Создайте новый Personal token.")
+    if info["missing_categories"]:
+        raise ValidationError(
+            "В WB API токене отсутствуют категории: "
+            + ", ".join(info["missing_categories"])
+            + "."
+        )
+    if info["read_only"]:
+        raise ValidationError(
+            "WB API токен создан в режиме Read Only. Для карточек, A/B-тестов, "
+            "автобиддера, репрайсера и автоответов требуется общий режим Read and Write."
+        )
+    return info
 
 
 def get_wb_token_seller_id(token_value):

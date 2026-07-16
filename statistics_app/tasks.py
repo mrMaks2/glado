@@ -463,6 +463,43 @@ def process_all_users_advertising_stats(self, interval=1, token_id=None):
             logger.error(f"Превышено количество попыток для process_all_users_advertising_stats")
             return f"Failed after {self.max_retries} retries: {e}"
 
+def mark_initial_sync_running(token):
+    if token.initial_sync_status not in {"pending", "running"}:
+        return False
+    now = timezone.now()
+    UserWBToken.objects.filter(id=token.id).update(
+        initial_sync_status="running",
+        initial_sync_error="",
+        initial_sync_started_at=token.initial_sync_started_at or now,
+        initial_sync_completed_at=None,
+    )
+    token.initial_sync_status = "running"
+    token.initial_sync_started_at = token.initial_sync_started_at or now
+    return True
+
+
+def mark_initial_sync_completed(token):
+    if token.initial_sync_status not in {"pending", "running"}:
+        return
+    UserWBToken.objects.filter(id=token.id).update(
+        initial_sync_status="completed",
+        initial_sync_error="",
+        initial_sync_completed_at=timezone.now(),
+    )
+    token.initial_sync_status = "completed"
+
+
+def mark_initial_sync_failed(token, error):
+    if token.initial_sync_status not in {"pending", "running"}:
+        return
+    UserWBToken.objects.filter(id=token.id).update(
+        initial_sync_status="failed",
+        initial_sync_error=str(error)[:4000],
+        initial_sync_completed_at=timezone.now(),
+    )
+    token.initial_sync_status = "failed"
+
+
 @shared_task(bind=True, max_retries=5, default_retry_delay=3600)
 def process_single_user_token(self, token_id, interval):
     """
@@ -471,9 +508,11 @@ def process_single_user_token(self, token_id, interval):
     try:
         token = UserWBToken.objects.select_related('user').get(id=token_id, is_active=True)
         user = token.user
+        mark_initial_sync_running(token)
 
         if not user.has_active_subscription():
             logger.warning(f"У пользователя {user.username} нет активной подписки, пропускаем обработку токена {token.token_name}")
+            mark_initial_sync_failed(token, "У пользователя нет активной подписки")
             return f"Пропущено - нет активной подписки у пользователя {user.username}"
 
         wb_api_token = token.wb_api_token
@@ -488,6 +527,7 @@ def process_single_user_token(self, token_id, interval):
         user_articles = token.articul_numbers
         if not user_articles:
             logger.warning(f"У пользователя {user.username} нет артикулов для токена {token.token_name}")
+            mark_initial_sync_completed(token)
             return f"No articles for user {user.username}"
         
         # Запускаем асинхронную обработку через asyncio.run
@@ -496,6 +536,7 @@ def process_single_user_token(self, token_id, interval):
             
             if success:
                 logger.info(f"Успешно обработана статистика для пользователя {user.username}")
+                mark_initial_sync_completed(token)
                 return f"Success for user {user.username}"
             else:
                 logger.error(f"Ошибка при обработке статистики для пользователя {user.username}")
@@ -511,6 +552,7 @@ def process_single_user_token(self, token_id, interval):
                 if not success:
                     raise Exception(f"Ошибка обработки данных для пользователя {user.username}")
                 else:
+                    mark_initial_sync_completed(token)
                     return f"Success for user {user.username} (existing loop)"
             else:
                 # Повторный запуск при других ошибках asyncio
@@ -533,12 +575,16 @@ def process_single_user_token(self, token_id, interval):
                 logger.error(f"Критическая ошибка для токена {token_id}, повтор не требуется: {e}")
                 # Записываем в метрики
                 update_failed_token_metric(token_id)
+                if 'token' in locals():
+                    mark_initial_sync_failed(token, e)
                 return f"Critical error for token {token_id}: {e}"
                 
         except MaxRetriesExceededError:
             logger.error(f"Превышено максимальное количество попыток для токена {token_id}")
             update_failed_token_metric(token_id, max_retries=True)
             send_admin_notification(token_id, str(e))
+            if 'token' in locals():
+                mark_initial_sync_failed(token, e)
             return f"Max retries exceeded for token {token_id}"
         
 def update_failed_token_metric(token_id, max_retries=False):

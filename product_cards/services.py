@@ -1,6 +1,7 @@
 import logging
 import hashlib
 import json
+import uuid
 from datetime import timedelta
 
 import requests
@@ -9,7 +10,7 @@ from django.utils import timezone
 
 from common.wb_api import WBAPIError, is_demo_token, wb_request
 from statistics_app.models import Statics
-from .models import ProductCardSnapshot
+from .models import ProductCardMediaVersion, ProductCardSnapshot
 
 logger = logging.getLogger("product_cards.services")
 
@@ -74,7 +75,7 @@ def _post_wb_json(url, token_value, payload, *, action, timeout=30, use_cache=Fa
     except WBAPIError as exc:
         logger.warning("WB product cards %s failed: %s %s", action, exc.status_code, exc.payload)
         raise ProductCardAPIError(
-            f"WB API РІРµСЂРЅСѓР» РѕС€РёР±РєСѓ {exc.status_code or ''} РїСЂРё РѕРїРµСЂР°С†РёРё: {action}",
+            f"WB API вернул ошибку {exc.status_code or ''} при операции: {action}",
             status_code=502,
             detail=exc.payload,
         ) from exc
@@ -149,8 +150,27 @@ def build_product_card_parameters(card):
     return {key: value for key, value in params.items() if value not in (None, "")}
 
 
-def _product_card_fingerprint(parameters):
-    payload = json.dumps(parameters, ensure_ascii=False, sort_keys=True, default=str)
+def _product_card_fingerprint(parameters, card=None):
+    card = card or {}
+    media = [
+        {
+            key: value
+            for key, value in photo.items()
+            if isinstance(value, str) and value.startswith("http")
+        }
+        for photo in (card.get("photos") or [])
+        if isinstance(photo, dict)
+    ]
+    payload = json.dumps(
+        {
+            "parameters": parameters,
+            "media": media,
+            "video": card.get("video") or "",
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -168,7 +188,7 @@ def record_product_card_snapshot(user, token, card):
     ).delete()
 
     parameters = build_product_card_parameters(card)
-    fingerprint = _product_card_fingerprint(parameters)
+    fingerprint = _product_card_fingerprint(parameters, card)
     defaults = {
         "vendor_code": _compact_string(card.get("vendorCode")),
         "parameters": parameters,
@@ -364,6 +384,67 @@ def update_product_card(token, data):
     )
 
 
+def _file_sha256(file):
+    digest = hashlib.sha256()
+    for chunk in file.chunks():
+        digest.update(chunk)
+    file.seek(0)
+    return digest.hexdigest()
+
+
+def _cleanup_product_media_history(user, token, nm_id):
+    cutoff = timezone.now() - timedelta(days=PRODUCT_CARD_HISTORY_DAYS)
+    expired = ProductCardMediaVersion.objects.filter(
+        user=user,
+        token=token,
+        nm_id=str(nm_id),
+        created_at__lt=cutoff,
+    )
+    for version in expired.iterator():
+        version.file.delete(save=False)
+        version.delete()
+
+    excess_ids = list(
+        ProductCardMediaVersion.objects.filter(user=user, token=token, nm_id=str(nm_id))
+        .order_by("-created_at")
+        .values_list("id", flat=True)[PRODUCT_CARD_HISTORY_MAX_ROWS:]
+    )
+    if excess_ids:
+        for version in ProductCardMediaVersion.objects.filter(id__in=excess_ids).iterator():
+            version.file.delete(save=False)
+            version.delete()
+
+
+def _archive_product_media(token, file, nm_id, photo_number):
+    storage_key = uuid.uuid4().hex
+    version = ProductCardMediaVersion(
+        user=token.user,
+        token=token,
+        nm_id=str(nm_id),
+        photo_number=max(1, int(photo_number)),
+        storage_key=storage_key,
+        original_name=(getattr(file, "name", "") or "")[:255],
+        content_type=(getattr(file, "content_type", "") or "")[:120],
+        size=getattr(file, "size", 0) or 0,
+        sha256=_file_sha256(file),
+        status="stored",
+    )
+    try:
+        version.file.save(getattr(file, "name", "") or f"{storage_key}.bin", file, save=False)
+        version.save()
+    except Exception as exc:
+        logger.exception("Could not archive product media for nmID %s", nm_id)
+        raise ProductCardAPIError(
+            f"Не удалось сохранить исходный медиафайл в хранилище: {exc}",
+            status_code=502,
+        ) from exc
+    finally:
+        file.seek(0)
+
+    _cleanup_product_media_history(token.user, token, nm_id)
+    return version
+
+
 def upload_product_media(token, file, nm_id, photo_number):
     if not file:
         raise ProductCardAPIError("Файл не найден")
@@ -376,21 +457,56 @@ def upload_product_media(token, file, nm_id, photo_number):
         return {"demo": True}
 
     try:
+        normalized_photo_number = max(1, int(photo_number))
+    except (TypeError, ValueError) as exc:
+        raise ProductCardAPIError("Номер фотографии должен быть целым положительным числом") from exc
+
+    media_version = _archive_product_media(token, file, nm_id, normalized_photo_number)
+    try:
         response = requests.post(
             PRODUCT_MEDIA_UPLOAD_URL,
             headers={
                 "Authorization": token.wb_api_token,
                 "X-Nm-Id": str(nm_id),
-                "X-Photo-Number": str(photo_number),
+                "X-Photo-Number": str(normalized_photo_number),
             },
-            files={"uploadfile": (file.name, file, file.content_type)},
+            files={
+                "uploadfile": (
+                    getattr(file, "name", "") or "upload.bin",
+                    file,
+                    getattr(file, "content_type", "") or "application/octet-stream",
+                )
+            },
             timeout=60,
         )
     except requests.RequestException as exc:
+        media_version.status = "failed"
+        media_version.error = str(exc)
+        media_version.save(update_fields=["status", "error"])
         raise ProductCardAPIError(f"WB API недоступен: {exc}", status_code=502) from exc
 
-    _raise_for_wb_response(response, "загрузка медиафайла")
-    return _read_json_response(response)
+    try:
+        _raise_for_wb_response(response, "загрузка медиафайла")
+        wb_response = _read_json_response(response)
+    except ProductCardAPIError as exc:
+        media_version.status = "failed"
+        media_version.error = str(exc)
+        media_version.wb_response = exc.detail if isinstance(exc.detail, (dict, list)) else {"detail": str(exc.detail or "")}
+        media_version.save(update_fields=["status", "error", "wb_response"])
+        raise
+
+    media_version.status = "uploaded"
+    media_version.wb_response = wb_response if isinstance(wb_response, (dict, list)) else {}
+    media_version.save(update_fields=["status", "wb_response"])
+    return {
+        **(wb_response if isinstance(wb_response, dict) else {}),
+        "archive": {
+            "id": media_version.id,
+            "status": media_version.status,
+            "sha256": media_version.sha256,
+            "created_at": media_version.created_at.isoformat(),
+        },
+    }
 
 
 def reorder_product_images(user, token, nm_id, new_order):

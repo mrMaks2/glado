@@ -31,6 +31,13 @@ class UserWBTokenManager(models.Manager):
 
 
 class UserWBToken(models.Model):
+    INITIAL_SYNC_STATUS_CHOICES = [
+        ("pending", "Ожидает"),
+        ("running", "Выполняется"),
+        ("completed", "Завершена"),
+        ("failed", "Ошибка"),
+    ]
+
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='wb_tokens', verbose_name='Пользователь')
     token_name = models.CharField(max_length=100, default='Основной токен', verbose_name='Название токена')
     wb_api_token = EncryptedCharField(verbose_name='WB API Токен')
@@ -42,6 +49,18 @@ class UserWBToken(models.Model):
     token_hash = models.CharField(max_length=64, unique=True, verbose_name='Хэш токена')
     has_jem = models.BooleanField(default=False, verbose_name='Подписка "Джем" активна')
     seller_id = models.CharField(max_length=64, blank=True, default='', db_index=True, verbose_name='WB seller ID')
+    articles_synced_at = models.DateTimeField(null=True, blank=True, verbose_name="Дата синхронизации товаров")
+    initial_sync_status = models.CharField(
+        max_length=16,
+        choices=INITIAL_SYNC_STATUS_CHOICES,
+        default="pending",
+        db_index=True,
+        verbose_name="Статус первичной синхронизации",
+    )
+    initial_sync_task_id = models.CharField(max_length=255, blank=True, default="", verbose_name="ID задачи первичной синхронизации")
+    initial_sync_error = models.TextField(blank=True, default="", verbose_name="Ошибка первичной синхронизации")
+    initial_sync_started_at = models.DateTimeField(null=True, blank=True, verbose_name="Начало первичной синхронизации")
+    initial_sync_completed_at = models.DateTimeField(null=True, blank=True, verbose_name="Завершение первичной синхронизации")
 
     objects = UserWBTokenManager()  # Кастомный менеджер
 

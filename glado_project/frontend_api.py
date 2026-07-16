@@ -1,7 +1,6 @@
 import hashlib
 import json
 import logging
-import time
 import uuid
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -14,6 +13,7 @@ from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -28,12 +28,19 @@ from accounts.models import Subscription, TrafficSource
 from accounts.utils.traffic_analysis import get_traffic_stats
 from api_tokens.forms import UserWbAPITokenForm
 from api_tokens.models import UserWBToken
+from api_tokens.services import schedule_token_initial_sync
 from leftovers.forms import StocksOrdersForm
 from leftovers.models import UserResidual
 from leftovers.views import prepare_report_data
 from payments.models import Payment as PaymentModel
 from payments.views import TBankPayment
-from common.wb_api import WBAPIError, get_user_wb_token, resolve_wb_seller_id_from_token_value, wb_request
+from common.wb_api import (
+    WBAPIError,
+    get_user_wb_token,
+    resolve_wb_seller_id_from_token_value,
+    validate_glado_wb_token,
+    wb_request,
+)
 from product_cards.services import (
     ProductCardAPIError,
     fetch_product_card,
@@ -45,7 +52,6 @@ from product_cards.services import (
 )
 from statistics_app.forms import RabochkaForm, StatisticsForm
 from statistics_app.models import Statics, User
-from statistics_app.tasks import process_all_users_advertising_stats
 from statistics_app.views import (
     invalidate_user_stats_cache,
     prepare_statistics_data,
@@ -260,10 +266,17 @@ def serialize_token(token):
             "is_active": token.is_active,
             "has_jem": token.has_jem,
             "seller_id": token.seller_id,
+            "articles_count": len(token.articul_numbers or []),
             "created_at": token.created_at,
             "updated_at": token.updated_at,
             "deleted_at": token.deleted_at,
             "restore_until": token.deleted_at + timedelta(days=7) if token.deleted_at else None,
+            "articles_synced_at": token.articles_synced_at,
+            "initial_sync_status": token.initial_sync_status,
+            "initial_sync_task_id": token.initial_sync_task_id,
+            "initial_sync_error": token.initial_sync_error,
+            "initial_sync_started_at": token.initial_sync_started_at,
+            "initial_sync_completed_at": token.initial_sync_completed_at,
         }
     )
 
@@ -341,38 +354,64 @@ def check_redis_connection():
 
 
 def get_all_wb_articles(api_token_wb):
-    headers = {"Authorization": api_token_wb}
     results = []
+    seen_articles = set()
+    seen_cursors = set()
+    page_limit = 100
     params = {
         "settings": {
-            "cursor": {"limit": 100},
+            "cursor": {"limit": page_limit},
             "filter": {"withPhoto": -1},
         }
     }
 
-    while True:
-        response_json = wb_request("POST", WB_PRODUCT_CARDS_LIST_URL, api_token_wb, json=params, timeout=30, use_cache=True)
-        if False:
-            raise ValidationError("WB API request failed")
+    for _page in range(1000):
+        response_json = wb_request(
+            "POST",
+            WB_PRODUCT_CARDS_LIST_URL,
+            api_token_wb,
+            json=params,
+            timeout=30,
+            use_cache=False,
+        )
+        if not isinstance(response_json, dict):
+            raise ValidationError("WB API вернул некорректный список карточек.")
 
-        response_json = response_json
+        cards = response_json.get("cards") or []
         cursor = response_json.get("cursor", {})
-        for card in response_json.get("cards", []):
-            results.append(card.get("nmID", 0))
+        for card in cards:
+            raw_article = card.get("nmID") if isinstance(card, dict) else None
+            try:
+                article = int(raw_article)
+            except (TypeError, ValueError):
+                continue
+            if article <= 0 or article in seen_articles:
+                continue
+            seen_articles.add(article)
+            results.append(article)
 
-        if cursor.get("total", 0) <= 99:
+        if len(cards) < page_limit:
             break
+
+        next_updated_at = cursor.get("updatedAt")
+        next_nm_id = cursor.get("nmID")
+        cursor_key = (str(next_updated_at or ""), str(next_nm_id or ""))
+        if not all(cursor_key) or cursor_key in seen_cursors:
+            raise ValidationError("WB API вернул повторяющийся cursor списка карточек.")
+        seen_cursors.add(cursor_key)
 
         params = {
             "settings": {
                 "cursor": {
-                    "limit": 100,
-                    "updatedAt": cursor.get("updatedAt", ""),
-                    "nmID": cursor.get("nmID", 0),
+                    "limit": page_limit,
+                    "updatedAt": next_updated_at,
+                    "nmID": next_nm_id,
                 },
                 "filter": {"withPhoto": -1},
             }
         }
+    else:
+        raise ValidationError("Превышен безопасный лимит страниц при загрузке карточек WB.")
 
     return results
 
@@ -421,9 +460,17 @@ def build_article_suggestions(user):
             if not article:
                 continue
 
-            item = article_map.get(article)
-            if not item:
-                continue
+            item = article_map.setdefault(
+                article,
+                {
+                    "article": article,
+                    "product_name": "",
+                    "supplier_article": "",
+                    "img_url": "",
+                    "token_names": [],
+                    "token_ids": [],
+                },
+            )
 
             if token.token_name and token.token_name not in item["token_names"]:
                 item["token_names"].append(token.token_name)
@@ -431,7 +478,7 @@ def build_article_suggestions(user):
             if token_id not in item["token_ids"]:
                 item["token_ids"].append(token_id)
 
-    return [item for item in article_map.values() if item["product_name"]]
+    return list(article_map.values())
 
 
 def rank_article_suggestion(item, query):
@@ -601,6 +648,11 @@ def tokens_api(request):
     api_token_wb = form.cleaned_data.get("api_token_wb")
     token_name = form.cleaned_data.get("token_name") or "Основной токен"
     has_jem = bool(form.cleaned_data.get("has_jem"))
+    try:
+        validate_glado_wb_token(api_token_wb)
+    except ValidationError as exc:
+        return json_error(str(exc), status=400)
+
     token_hash = hashlib.sha256(api_token_wb.encode()).hexdigest()
 
     existing_active = UserWBToken.objects.filter(user=user, deleted_at__isnull=True)
@@ -621,29 +673,30 @@ def tokens_api(request):
     try:
         articles = get_all_wb_articles(api_token_wb)
         seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
-        if deleted_token:
-            deleted_token.token_name = token_name
-            deleted_token.wb_api_token = api_token_wb
-            deleted_token.articul_numbers = articles
-            deleted_token.has_jem = has_jem
-            deleted_token.seller_id = seller_id
-            deleted_token.is_active = True
-            deleted_token.deleted_at = None
-            deleted_token.save()
-            token = deleted_token
-        else:
-            token = UserWBToken.objects.create(
-                user=user,
-                wb_api_token=api_token_wb,
-                token_name=token_name,
-                articul_numbers=articles,
-                has_jem=has_jem,
-                seller_id=seller_id,
-            )
+        with transaction.atomic():
+            if deleted_token:
+                deleted_token.token_name = token_name
+                deleted_token.wb_api_token = api_token_wb
+                deleted_token.articul_numbers = articles
+                deleted_token.has_jem = has_jem
+                deleted_token.seller_id = seller_id
+                deleted_token.articles_synced_at = timezone.now()
+                deleted_token.is_active = True
+                deleted_token.deleted_at = None
+                deleted_token.save()
+                token = deleted_token
+            else:
+                token = UserWBToken.objects.create(
+                    user=user,
+                    wb_api_token=api_token_wb,
+                    token_name=token_name,
+                    articul_numbers=articles,
+                    has_jem=has_jem,
+                    seller_id=seller_id,
+                    articles_synced_at=timezone.now(),
+                )
 
-        time.sleep(2)
-        interval = 30 if has_jem else 7
-        process_all_users_advertising_stats.delay(interval=interval, token_id=token.id)
+        sync_task = schedule_token_initial_sync(token)
     except ValidationError as exc:
         return json_error(str(exc))
     except WBAPIError as exc:
@@ -655,7 +708,24 @@ def tokens_api(request):
         logger.exception("Unexpected token registration error")
         return json_error(f"Произошла непредвиденная ошибка: {exc}", status=500)
 
-    return JsonResponse({"success": True, "token": serialize_token(token), "tokens": serialize_tokens(user)})
+    return JsonResponse(
+        {
+            "success": True,
+            "token": serialize_token(token),
+            "tokens": serialize_tokens(user),
+            "articles_count": len(token.articul_numbers or []),
+            "initial_sync_scheduled": sync_task is not None,
+            "message": (
+                f"Токен добавлен. Загружено товаров: {len(token.articul_numbers or [])}. "
+                + (
+                    "Первичная синхронизация поставлена в очередь."
+                    if sync_task is not None
+                    else "Товары загружены, но первичную синхронизацию не удалось поставить в очередь."
+                )
+            ),
+        },
+        status=201,
+    )
 
 
 @api_view(["PUT", "DELETE", "POST"])
@@ -681,6 +751,15 @@ def token_detail_api(request, token_id):
     if len(api_token_wb) < 10:
         return json_error("Токен слишком короткий. Проверьте правильность ввода.")
 
+    try:
+        validate_glado_wb_token(api_token_wb)
+        articles = get_all_wb_articles(api_token_wb)
+        seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
+    except ValidationError as exc:
+        return json_error(str(exc), status=400)
+    except WBAPIError as exc:
+        return json_error(f"WB API returned error {exc.status_code or ''}", status=502, errors=exc.payload)
+
     token_hash = hashlib.sha256(api_token_wb.encode()).hexdigest()
     duplicate = UserWBToken.objects.filter(
         user=user,
@@ -690,12 +769,33 @@ def token_detail_api(request, token_id):
     if duplicate.exists():
         return json_error("Токен с таким значением уже существует среди ваших активных токенов.")
 
-    token.wb_api_token = api_token_wb
-    token.token_hash = token_hash
-    token.has_jem = has_jem
-    token.seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
-    token.save()
-    return JsonResponse({"success": True, "token": serialize_token(token), "tokens": serialize_tokens(user)})
+    with transaction.atomic():
+        token.wb_api_token = api_token_wb
+        token.token_hash = token_hash
+        token.has_jem = has_jem
+        token.seller_id = seller_id
+        token.articul_numbers = articles
+        token.articles_synced_at = timezone.now()
+        token.save()
+
+    sync_task = schedule_token_initial_sync(token)
+    return JsonResponse(
+        {
+            "success": True,
+            "token": serialize_token(token),
+            "tokens": serialize_tokens(user),
+            "articles_count": len(token.articul_numbers or []),
+            "initial_sync_scheduled": sync_task is not None,
+            "message": (
+                f"Токен обновлён. Перечитано товаров: {len(token.articul_numbers or [])}. "
+                + (
+                    "Повторная первичная синхронизация поставлена в очередь."
+                    if sync_task is not None
+                    else "Товары обновлены, но синхронизацию не удалось поставить в очередь."
+                )
+            ),
+        }
+    )
 
 
 @api_view(["GET"])

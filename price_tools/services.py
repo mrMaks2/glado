@@ -154,33 +154,114 @@ def fetch_dom_price_rows(user, token, payload=None, *, max_articles=None):
     return rows
 
 
-def fetch_wb_prices_api_rows(token):
-    response = wb_request(
-        "GET",
-        GOODS_PRICES_URL,
-        token.wb_api_token,
-        params={"limit": 1000, "offset": 0},
-    )
-    data_block = response.get("data", {}) if isinstance(response, dict) else {}
-    goods = data_block.get("listGoods") or data_block.get("goods") or []
+def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None):
+    requested = set(split_articles(article_ids))
     rows = []
-    for good in goods:
-        sizes = good.get("sizes") or [{}]
-        first_size = sizes[0] if sizes else {}
-        price = number(first_size.get("price") or good.get("price"))
-        discounted_price = number(first_size.get("discountedPrice") or good.get("discountedPrice"))
-        discount = number(good.get("discount"))
-        rows.append(
-            {
-                "article": good.get("nmID") or good.get("nmId"),
-                "product_name": good.get("vendorCode") or "",
-                "price": price,
-                "discount": discount,
-                "discounted_price": discounted_price,
-                "status": "WB",
-            }
+    seen = set()
+    page_limit = 1000
+
+    for page in range(1000):
+        response = wb_request(
+            "GET",
+            GOODS_PRICES_URL,
+            token.wb_api_token,
+            params={"limit": page_limit, "offset": page * page_limit},
         )
+        data_block = response.get("data", {}) if isinstance(response, dict) else {}
+        goods = data_block.get("listGoods") or data_block.get("goods") or []
+        if not isinstance(goods, list):
+            raise WBAPIError("WB Prices API вернул некорректный список товаров.")
+
+        for good in goods:
+            article = str(good.get("nmID") or good.get("nmId") or "").strip()
+            if not article or article in seen or (requested and article not in requested):
+                continue
+            sizes = good.get("sizes") or [{}]
+            first_size = sizes[0] if sizes else {}
+            price = number(first_size.get("price") or good.get("price"))
+            discounted_price = number(first_size.get("discountedPrice") or good.get("discountedPrice"))
+            discount = number(good.get("discount"))
+            seen.add(article)
+            rows.append(
+                {
+                    "article": article,
+                    "product_name": good.get("vendorCode") or "",
+                    "price": price,
+                    "discount": discount,
+                    "discounted_price": discounted_price,
+                    "status": "WB Prices API",
+                }
+            )
+            if max_articles and len(rows) >= int(max_articles):
+                break
+
+        if max_articles and len(rows) >= int(max_articles):
+            break
+        if requested and requested.issubset(seen):
+            break
+        if len(goods) < page_limit:
+            break
+    else:
+        raise WBAPIError("Превышен безопасный лимит страниц WB Prices API.")
+
+    if max_articles:
+        return rows[: int(max_articles)]
     return rows
+
+
+def fetch_price_rows(user, token, payload=None, *, max_articles=None):
+    article_ids = known_articles(user, token, payload, max_articles=max_articles)
+    names = product_names(user, token)
+    dom_rows = []
+    dom_error = None
+
+    try:
+        dom_rows = fetch_dom_price_rows(
+            user,
+            token,
+            {"article_ids": article_ids},
+            max_articles=max_articles,
+        )
+    except WBDOMParserError as exc:
+        dom_error = exc
+        logger.warning("WB DOM failed for token %s, using Prices API fallback: %s", token.id, exc)
+
+    dom_map = {str(row.get("article")): row for row in dom_rows}
+    missing_articles = [article for article in article_ids if str(article) not in dom_map]
+    api_rows = []
+    if missing_articles or not dom_rows:
+        try:
+            api_rows = fetch_wb_prices_api_rows(
+                token,
+                missing_articles or article_ids,
+                max_articles=max_articles,
+            )
+        except WBAPIError as exc:
+            if not dom_rows:
+                raise
+            logger.warning("WB Prices API fallback failed for token %s; returning DOM rows", token.id)
+
+    row_map = {str(row.get("article")): row for row in dom_rows}
+    row_map.update({str(row.get("article")): row for row in api_rows})
+    for article, row in row_map.items():
+        if names.get(article):
+            row["product_name"] = names[article]
+
+    if article_ids:
+        rows = [row_map[str(article)] for article in article_ids if str(article) in row_map]
+    else:
+        rows = list(row_map.values())
+    if max_articles:
+        rows = rows[: int(max_articles)]
+
+    if dom_rows and api_rows:
+        source = "wb_dom+prices_api_fallback"
+    elif dom_rows:
+        source = "wb_dom"
+    else:
+        source = "wb_prices_api_fallback"
+
+    return rows, source, str(dom_error or "")
 
 
 def build_price_alerts(rows):
@@ -234,9 +315,12 @@ def hourly_reprice_active_tokens():
             continue
 
         try:
-            rows = fetch_dom_price_rows(token.user, token, max_articles=max_articles)
-            cache_repricer_rows(token, rows, source="wb_dom_hourly")
-            results.append({"token_id": token.id, "rows": len(rows)})
+            rows, source, api_error = fetch_price_rows(token.user, token, max_articles=max_articles)
+            cache_repricer_rows(token, rows, source=source)
+            result = {"token_id": token.id, "rows": len(rows), "source": source}
+            if api_error:
+                result["api_error"] = api_error
+            results.append(result)
         except (WBDOMParserError, WBAPIError) as exc:
             logger.warning("Hourly repricer failed for token %s: %s", token.id, exc)
             results.append({"token_id": token.id, "error": str(exc)})
@@ -474,7 +558,11 @@ def run_repricer_rule(rule, *, dry_run=True):
     if not article_ids:
         return {"decisions": [], "status": "skipped", "external_error": "No articles configured"}
 
-    rows = fetch_dom_price_rows(rule.user, rule.token, {"article_ids": article_ids})
+    rows, price_source, price_source_error = fetch_price_rows(
+        rule.user,
+        rule.token,
+        {"article_ids": article_ids},
+    )
     row_map = {str(row.get("article")): row for row in rows}
     costs = cost_map_for_articles(rule.user, article_ids)
     decisions = []
@@ -528,6 +616,8 @@ def run_repricer_rule(rule, *, dry_run=True):
         ],
         "status": status,
         "external_error": external_error,
+        "price_source": price_source,
+        "price_source_error": price_source_error,
     }
 
 
