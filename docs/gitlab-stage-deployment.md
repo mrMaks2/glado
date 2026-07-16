@@ -240,8 +240,13 @@ Settings → CI/CD → Variables
 
 | Key | Type | Value |
 | --- | --- | --- |
-| `SSH_PRIVATE_KEY` | `File` | приватный SSH-ключ deploy-пользователя |
-| `SSH_KNOWN_HOSTS` | `File` | результат `ssh-keyscan -H SERVER` |
+| `SSH_PRIVATE_KEY` | `File` или `Variable` | приватный SSH-ключ deploy-пользователя |
+| `SSH_KNOWN_HOSTS` | `File` или `Variable` | содержимое файла `known_hosts` |
+
+Рекомендуемый тип — `File`, но pipeline также поддерживает обычные
+многострочные `Variable`. Перед использованием значения записываются во
+временные файлы, CRLF преобразуется в LF, а приватный ключ проверяется через
+`ssh-keygen`.
 
 Настройки:
 
