@@ -2,7 +2,6 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Объединяем RUN команды и устанавливаем только необходимое
 RUN apt-get update && apt-get install -y \
     chromium \
     fonts-liberation \
@@ -15,24 +14,18 @@ RUN apt-get update && apt-get install -y \
 
 ENV CHROME_PATH=/usr/bin/chromium
 ENV WB_PRICE_SOURCE=dom
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
 
-# Копируем requirements первыми для лучшего кэширования
 COPY requirements.txt .
 
-RUN pip install --no-cache-dir --upgrade pip
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
 
-# Устанавливаем остальные зависимости
-RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
-
-# Копируем остальные файлы
 COPY . .
 
-# Создаем директории и настраиваем entrypoint
-RUN mkdir -p migrations && \
-    chmod +x entrypoint.sh
+RUN mkdir -p /app/staticfiles /app/media \
+    && chmod +x /app/entrypoint.sh
 
-# Collectstatic (можно вынести в entrypoint для продакшена)
-RUN python manage.py collectstatic --noinput
-
-# Используем entrypoint для миграций
-CMD ["gunicorn", "glado_project.wsgi:application", "--bind", "0.0.0.0:8000"]
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["gunicorn", "glado_project.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "120"]

@@ -11,6 +11,9 @@ class TrafficTrackingMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        if request.path == '/health/':
+            return self.get_response(request)
+
         # Создаем сессию если ее нет
         if not request.session.session_key:
             request.session.create()

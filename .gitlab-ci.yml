@@ -1,0 +1,92 @@
+stages:
+  - test
+  - build
+  - deploy
+
+default:
+  interruptible: true
+
+backend:test:
+  stage: test
+  image: python:3.11-slim
+  services:
+    - name: postgres:15-alpine
+      alias: db
+    - name: redis:7.2-alpine
+      alias: redis
+  variables:
+    SECRET_KEY: ci-only-secret-key
+    DEBUG: "False"
+    ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+    DB_NAME: glado_ci
+    DB_USER: glado_ci
+    DB_PASSWORD: glado_ci
+    DB_HOST: db
+    DB_PORT: "5432"
+    POSTGRES_DB: glado_ci
+    POSTGRES_USER: glado_ci
+    POSTGRES_PASSWORD: glado_ci
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    REDIS_DB: "0"
+    FIELD_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+    TBANK_TERMINAL_KEY: ci-terminal
+    TBANK_PASSWORD: ci-password
+    S3_ENABLED: "False"
+    SESSION_COOKIE_SECURE: "False"
+    CSRF_COOKIE_SECURE: "False"
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  cache:
+    key: pip-$CI_COMMIT_REF_SLUG
+    paths:
+      - .cache/pip
+  before_script:
+    - pip install --no-cache-dir -r requirements.txt
+  script:
+    - python manage.py check
+    - python manage.py makemigrations --check --dry-run
+    - python manage.py test
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+
+backend:image:
+  stage: build
+  image: docker:27-cli
+  services:
+    - name: docker:27-dind
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
+  script:
+    - docker build --pull --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" --tag "$CI_REGISTRY_IMAGE:develop" .
+    - docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+    - docker push "$CI_REGISTRY_IMAGE:develop"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+
+backend:deploy-stage:
+  stage: deploy
+  image: alpine:3.20
+  needs:
+    - backend:image
+  environment:
+    name: staging
+    url: $STAGE_URL
+  before_script:
+    - apk add --no-cache openssh-client
+    - install -d -m 700 ~/.ssh
+    - cp "$SSH_KNOWN_HOSTS" ~/.ssh/known_hosts
+    - chmod 600 ~/.ssh/known_hosts "$SSH_PRIVATE_KEY"
+  script:
+    - test -f "$BACKEND_ENV_FILE"
+    - ssh -i "$SSH_PRIVATE_KEY" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_ROOT/backend' && (docker network inspect glado-stage-network >/dev/null 2>&1 || docker network create glado-stage-network)"
+    - scp -i "$SSH_PRIVATE_KEY" -P "${DEPLOY_PORT:-22}" docker-compose.stage.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/docker-compose.yml"
+    - scp -i "$SSH_PRIVATE_KEY" -P "${DEPLOY_PORT:-22}" "$BACKEND_ENV_FILE" "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/.env.next"
+    - printf '%s' "$CI_REGISTRY_PASSWORD" | ssh -i "$SSH_PRIVATE_KEY" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "docker login '$CI_REGISTRY' --username '$CI_REGISTRY_USER' --password-stdin"
+    - ssh -i "$SSH_PRIVATE_KEY" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_ROOT/backend' && mv .env.next .env && chmod 600 .env && printf 'BACKEND_IMAGE=%s\n' '$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA' > .deploy.env && docker compose --env-file .deploy.env pull && docker compose --env-file .deploy.env up -d --remove-orphans && docker compose --env-file .deploy.env ps && docker image prune -f"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'

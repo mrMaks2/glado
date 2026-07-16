@@ -13,6 +13,8 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 import os
 from datetime import timedelta
 from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -25,6 +27,18 @@ else:
     load_dotenv(BASE_DIR / '.env')
 
 
+def env_bool(name, default=False):
+    return os.getenv(name, str(default)).lower() in ('1', 'true', 'yes', 'on')
+
+
+def env_list(name, default=''):
+    return [
+        value.strip()
+        for value in os.getenv(name, default).split(',')
+        if value.strip()
+    ]
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
@@ -32,9 +46,12 @@ else:
 SECRET_KEY = os.getenv('SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DEBUG', 'False').lower() in ('1', 'true', 'yes', 'on')
+DEBUG = env_bool('DEBUG')
 
-ALLOWED_HOSTS = ['localhost', 'glado.systems', 'www.glado.systems', '0.0.0.0', '127.0.0.1', '185.246.118.36']
+ALLOWED_HOSTS = env_list(
+    'ALLOWED_HOSTS',
+    'localhost,127.0.0.1,0.0.0.0',
+)
 
 # Application definition
 
@@ -83,7 +100,7 @@ ROOT_URLCONF = 'glado_project.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [BASE_DIR / 'templates'],
+        'DIRS': [],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -148,9 +165,53 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = '/static/'
-STATIC_ROOT = os.path.join(BASE_DIR, 'static')
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 MEDIA_URL = '/media/'
-MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+MEDIA_ROOT = BASE_DIR / 'media'
+
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+    },
+}
+
+S3_ENABLED = env_bool('S3_ENABLED')
+if S3_ENABLED:
+    required_s3_settings = [
+        'S3_ACCESS_KEY_ID',
+        'S3_SECRET_ACCESS_KEY',
+        'S3_BUCKET_NAME',
+    ]
+    missing_s3_settings = [
+        name for name in required_s3_settings if not os.getenv(name)
+    ]
+    if missing_s3_settings:
+        raise ImproperlyConfigured(
+            f'Missing S3 settings: {", ".join(missing_s3_settings)}'
+        )
+
+    AWS_ACCESS_KEY_ID = os.getenv('S3_ACCESS_KEY_ID')
+    AWS_SECRET_ACCESS_KEY = os.getenv('S3_SECRET_ACCESS_KEY')
+    AWS_STORAGE_BUCKET_NAME = os.getenv('S3_BUCKET_NAME')
+    AWS_S3_ENDPOINT_URL = os.getenv(
+        'S3_ENDPOINT_URL',
+        'https://storage.yandexcloud.net',
+    )
+    AWS_S3_REGION_NAME = os.getenv('S3_REGION_NAME', 'ru-central1')
+    AWS_S3_SIGNATURE_VERSION = 's3v4'
+    AWS_DEFAULT_ACL = None
+    AWS_S3_FILE_OVERWRITE = False
+    AWS_QUERYSTRING_AUTH = env_bool('S3_QUERYSTRING_AUTH', True)
+    AWS_QUERYSTRING_EXPIRE = int(os.getenv('S3_QUERYSTRING_EXPIRE', 3600))
+    AWS_S3_OBJECT_PARAMETERS = {
+        'CacheControl': os.getenv('S3_CACHE_CONTROL', 'max-age=86400'),
+    }
+    STORAGES['default'] = {
+        'BACKEND': 'storages.backends.s3.S3Storage',
+    }
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -207,16 +268,22 @@ CELERY_BEAT_SCHEDULE = {
 }
 
 REDIS_HOST = os.getenv('REDIS_HOST', 'redis')
-REDIS_PORT = os.getenv('REDIS_PORT', 6379)
-REDIS_DB = os.getenv('REDIS_DB', 0)
+REDIS_PORT = int(os.getenv('REDIS_PORT', 6379))
+REDIS_DB = int(os.getenv('REDIS_DB', 0))
 
-# Убедитесь, что URL правильно сформирован
-REDIS_URL = f'redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}'
+REDIS_URL = os.getenv(
+    'REDIS_URL',
+    f'redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}',
+)
+CACHE_REDIS_URL = os.getenv(
+    'CACHE_REDIS_URL',
+    f'redis://{REDIS_HOST}:{REDIS_PORT}/1',
+)
 
 CACHES = {
     'default': {
         'BACKEND': 'django_redis.cache.RedisCache',
-        'LOCATION': 'redis://redis:6379/1',
+        'LOCATION': CACHE_REDIS_URL,
         'OPTIONS': {
             'CLIENT_CLASS': 'django_redis.client.DefaultClient',
             'COMPRESSOR': 'django_redis.compressors.zlib.ZlibCompressor',
@@ -252,16 +319,15 @@ SUBSCRIPTION_PRICES = {
     'advanced': 1490.00,
 }
 
-SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED', 'https')
-SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'False').lower() in ('1', 'true', 'yes', 'on')
-SESSION_COOKIE_SECURE = os.getenv('SESSION_COOKIE_SECURE', 'True').lower() in ('1', 'true', 'yes', 'on')
-CSRF_COOKIE_SECURE = os.getenv('CSRF_COOKIE_SECURE', 'True').lower() in ('1', 'true', 'yes', 'on')
-CSRF_TRUSTED_ORIGINS = [
-    'https://glado.systems',
-    'https://www.glado.systems',
-]
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+USE_X_FORWARDED_HOST = True
+SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT')
+SESSION_COOKIE_SECURE = env_bool('SESSION_COOKIE_SECURE')
+CSRF_COOKIE_SECURE = env_bool('CSRF_COOKIE_SECURE')
+CSRF_TRUSTED_ORIGINS = env_list('CSRF_TRUSTED_ORIGINS')
 
 DOMAIN_NAME = os.getenv('DOMAIN_NAME')
+FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173')
 
 SESSION_SAVE_EVERY_REQUEST = True
 

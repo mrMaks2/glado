@@ -22,3 +22,5 @@ djangorestframework-simplejwt
 DrissionPage
 fake_useragent
 Pillow
+boto3
+django-storages
