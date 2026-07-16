@@ -43,7 +43,7 @@ services:
     volumes:
       - staticfiles:/app/staticfiles
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/', timeout=5)\""]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; request = urllib.request.Request('http://localhost:8000/health/', headers={'X-Forwarded-Proto': 'https'}); urllib.request.urlopen(request, timeout=5)\""]
       interval: 15s
       timeout: 5s
       retries: 10
