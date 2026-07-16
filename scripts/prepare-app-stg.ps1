@@ -2,7 +2,7 @@
 param(
     [string]$Source = "",
     [string]$Output = "",
-    [string]$StageUrl = "https://stage.glado.systems",
+    [string]$StageUrl = "https://stg.glado.systems",
     [string]$S3Bucket = "glado-stage-media",
     [string]$S3Profile = ""
 )
@@ -83,7 +83,7 @@ $sourceValues = Read-DotEnv -Path $Source
 try {
     $stageUri = [Uri]$StageUrl
 } catch {
-    throw "StageUrl must be a valid absolute URL, for example https://stage.glado.systems"
+    throw "StageUrl must be a valid absolute URL, for example https://stg.glado.systems"
 }
 if ($stageUri.Scheme -notin @("http", "https") -or [string]::IsNullOrWhiteSpace($stageUri.Host)) {
     throw "StageUrl must be an absolute HTTP or HTTPS URL"
@@ -149,6 +149,7 @@ $sections = @(
         REDIS_DB = "0"
         REDIS_URL = "redis://redis:6379/0"
         CACHE_REDIS_URL = "redis://redis:6379/1"
+        CELERY_WORKER_CONCURRENCY = "2"
     },
     [ordered]@{
         FIELD_ENCRYPTION_KEY = Get-RequiredValue $sourceValues "FIELD_ENCRYPTION_KEY"

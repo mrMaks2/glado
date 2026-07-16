@@ -30,7 +30,7 @@ app.conf.update(
     timezone='Europe/Moscow',
     enable_utc=False,
     # Настройки worker для лучшей устойчивости
-    worker_concurrency=8,  # Уменьшите concurrency
+    worker_concurrency=int(os.getenv('CELERY_WORKER_CONCURRENCY', '2')),
     worker_max_tasks_per_child=50,
     worker_max_memory_per_child=200000,  # ~200MB
     task_acks_late=True,

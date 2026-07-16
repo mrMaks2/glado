@@ -65,7 +65,7 @@ Set-Location C:\my_projects\glado
 
 powershell.exe -NoProfile -ExecutionPolicy Bypass `
   -File .\scripts\prepare-app-stg.ps1 `
-  -StageUrl "https://stage.glado.systems" `
+  -StageUrl "https://stg.glado.systems" `
   -S3Bucket "glado-stage-media"
 ```
 
@@ -115,7 +115,7 @@ Get-Content .\APP_STG.env -Raw -Encoding UTF8 | Set-Clipboard
 
 ### Что содержит `APP_STG`
 
-В локальном файле подготовлены все 37 runtime-переменных приложения:
+В локальном файле подготовлены все 38 runtime-переменных приложения:
 
 ```text
 SECRET_KEY
@@ -140,6 +140,7 @@ REDIS_PORT
 REDIS_DB
 REDIS_URL
 CACHE_REDIS_URL
+CELERY_WORKER_CONCURRENCY
 
 FIELD_ENCRYPTION_KEY
 TBANK_TERMINAL_KEY
@@ -218,11 +219,11 @@ Settings → CI/CD → Variables
 
 | Key | Пример | Назначение |
 | --- | --- | --- |
-| `DEPLOY_HOST` | `stage.glado.systems` или IP | адрес Linux-сервера |
+| `DEPLOY_HOST` | `stg.glado.systems` | адрес Linux-сервера |
 | `DEPLOY_PORT` | `22` | SSH-порт |
 | `DEPLOY_USER` | `deploy` | SSH-пользователь с доступом к Docker |
 | `DEPLOY_ROOT` | `/opt/glado-stage` | корень stage-развёртывания |
-| `STAGE_URL` | `https://stage.glado.systems` | ссылка в GitLab Environment |
+| `STAGE_URL` | `https://stg.glado.systems` | ссылка в GitLab Environment |
 
 Для каждой:
 
@@ -255,10 +256,11 @@ Settings → CI/CD → Variables
 
 | Key | Type | Value |
 | --- | --- | --- |
-| `FRONTEND_PORT` | Variable | `80` |
+| `FRONTEND_PORT` | Variable | `8080` |
 
-Если порт 80 занят внешним reverse proxy, укажите, например, `8080`, а proxy
-направьте на `127.0.0.1:8080`.
+Frontend публикуется только на `127.0.0.1:8080`. Внешний Nginx занимает
+порты `80/443` и направляет запросы на этот локальный адрес. Порт 8080 не
+нужно открывать в firewall.
 
 Переменные `CI_REGISTRY`, `CI_REGISTRY_IMAGE`, `CI_REGISTRY_USER`,
 `CI_REGISTRY_PASSWORD` и `CI_COMMIT_SHA` создавать не нужно: GitLab
@@ -327,7 +329,8 @@ Get-Content "$env:TEMP\glado_stage_known_hosts" -Raw | Set-Clipboard
 - Docker Compose plugin (`docker compose`);
 - пользователь из `DEPLOY_USER`, имеющий право запускать Docker без `sudo`;
 - открытый SSH-порт;
-- открытый `FRONTEND_PORT` или внешний reverse proxy.
+- внешний Nginx на портах `80/443`; локальный `FRONTEND_PORT=8080`
+  не открывается в firewall.
 
 Проверка:
 
