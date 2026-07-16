@@ -5,6 +5,8 @@ stages:
 
 default:
   interruptible: true
+  tags:
+    - glado-stage
 
 backend:test:
   stage: test
