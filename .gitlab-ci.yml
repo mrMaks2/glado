@@ -126,17 +126,23 @@ backend:deploy-stage:
     - |
       ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" \
         "cd '$DEPLOY_ROOT/backend' && \
+        grep -E '^(POSTGRES_DB|POSTGRES_USER|POSTGRES_PASSWORD)=' .env.next > .postgres.env.next && \
         mv .env.next .env && \
-        chmod 600 .env && \
+        mv .postgres.env.next .postgres.env && \
+        chmod 600 .env .postgres.env && \
         printf 'BACKEND_IMAGE=%s\n' '$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA' > .deploy.env && \
+        docker image prune -af && \
         docker compose --env-file .deploy.env pull && \
         if docker compose --env-file .deploy.env up -d --remove-orphans; then \
           docker compose --env-file .deploy.env ps && \
-          docker image prune -af --filter 'until=168h'; \
+          docker image prune -af; \
         else \
           status=\$?; \
           docker compose --env-file .deploy.env ps --all; \
-          docker compose --env-file .deploy.env logs --no-color --tail=200 web; \
+          docker compose --env-file .deploy.env logs --no-color --tail=200 db web; \
+          df -h; \
+          df -i; \
+          docker system df; \
           exit \$status; \
         fi"
   after_script:

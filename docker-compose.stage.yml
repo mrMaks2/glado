@@ -2,7 +2,9 @@ services:
   db:
     image: postgres:15-alpine
     env_file:
-      - ${BACKEND_ENV_PATH:-.env}
+      # Keep application-only settings (SMTP, S3, Django, etc.) out of the
+      # database container. Otherwise every APP_STG change recreates Postgres.
+      - ${POSTGRES_ENV_PATH:-.postgres.env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
