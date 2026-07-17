@@ -7,31 +7,10 @@ from api_tokens.models import UserWBToken
 
 
 class RepricerRule(models.Model):
-    STRATEGY_CHOICES = [
-        ("corridor", "Коридор цен"),
-        ("target_margin", "Целевая маржа"),
-        ("raise_to_max", "Поднимать к максимуму"),
-    ]
-    ROUNDING_CHOICES = [
-        ("none", "Без округления"),
-        ("9", "До 9"),
-        ("90", "До 90"),
-        ("99", "До 99"),
-    ]
-
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="repricer_rules")
     token = models.ForeignKey(UserWBToken, on_delete=models.CASCADE, related_name="repricer_rules")
     name = models.CharField(max_length=120, default="Репрайсер WB")
     is_enabled = models.BooleanField(default=False)
-    strategy = models.CharField(max_length=32, choices=STRATEGY_CHOICES, default="corridor")
-    article_ids = models.JSONField(default=list, blank=True)
-    min_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
-    max_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
-    target_margin = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("20.00"))
-    price_step = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("50.00"))
-    max_change_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("10.00"))
-    rounding = models.CharField(max_length=12, choices=ROUNDING_CHOICES, default="9")
-    keep_discount = models.BooleanField(default=True)
     last_run_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -45,6 +24,39 @@ class RepricerRule(models.Model):
 
     def __str__(self):
         return f"{self.name}: {self.token}"
+
+
+class RepricerArticleRule(models.Model):
+    STRATEGY_CHOICES = [
+        ("corridor", "Коридор цен"),
+        ("target_margin", "Целевая маржа"),
+        ("raise_to_max", "Поднимать к максимуму"),
+    ]
+
+    rule = models.ForeignKey(RepricerRule, on_delete=models.CASCADE, related_name="article_rules")
+    article_id = models.CharField(max_length=100, db_index=True)
+    is_enabled = models.BooleanField(default=True)
+    strategy = models.CharField(max_length=32, choices=STRATEGY_CHOICES, default="corridor")
+    min_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    max_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    target_margin = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("20.00"))
+    price_step = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("50.00"))
+    max_change_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("10.00"))
+    keep_discount = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["article_id"]
+        constraints = [
+            models.UniqueConstraint(fields=["rule", "article_id"], name="unique_repricer_rule_article"),
+        ]
+        indexes = [
+            models.Index(fields=["rule", "is_enabled"], name="repricer_article_enabled"),
+        ]
+
+    def __str__(self):
+        return f"{self.article_id}: {self.rule}"
 
 
 class RepricerLog(models.Model):

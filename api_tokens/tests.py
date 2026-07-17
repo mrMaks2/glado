@@ -6,8 +6,15 @@ from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.test import TestCase
+from rest_framework.test import APIClient
 
-from common.wb_api import WB_TOKEN_CATEGORY_BITS, inspect_wb_token_permissions, validate_glado_wb_token
+from common.wb_api import (
+    WB_TOKEN_CATEGORY_BITS,
+    inspect_wb_token_permissions,
+    resolve_wb_seller_id,
+    resolve_wb_seller_id_from_token_value,
+    validate_glado_wb_token,
+)
 from glado_project.frontend_api import build_article_suggestions, get_all_wb_articles
 
 from .models import UserWBToken
@@ -50,6 +57,22 @@ class WBTokenPermissionTests(TestCase):
         self.assertIn("Цены и скидки", info["missing_categories"])
         with self.assertRaisesMessage(ValidationError, "отсутствуют категории"):
             validate_glado_wb_token(token)
+
+    @patch("common.wb_api.get_wb_seller_info", return_value={"sid": "seller-id-from-api"})
+    def test_seller_id_is_parsed_from_wb_seller_info(self, seller_info_mock):
+        seller_id = resolve_wb_seller_id_from_token_value(make_wb_token())
+
+        self.assertEqual(seller_id, "seller-id-from-api")
+        seller_info_mock.assert_called_once()
+
+    @patch("common.wb_api.resolve_wb_seller_id_from_token_value")
+    def test_saved_seller_id_has_priority(self, token_value_resolver_mock):
+        token = type("Token", (), {"seller_id": "saved-seller-id", "wb_api_token": "token"})()
+
+        seller_id = resolve_wb_seller_id(token)
+
+        self.assertEqual(seller_id, "saved-seller-id")
+        token_value_resolver_mock.assert_not_called()
 
 
 class InitialTokenDataTests(TestCase):
@@ -106,3 +129,41 @@ class InitialTokenDataTests(TestCase):
         self.assertEqual(token.initial_sync_status, "pending")
         self.assertEqual(token.initial_sync_task_id, "task-123")
         apply_async_mock.assert_called_once_with(args=[token.id, 30])
+
+
+class TokenSellerIDPersistenceTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_superuser(
+            username="seller-id-user",
+            email="seller-id@example.test",
+            password="test-password",
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    @patch("glado_project.frontend_api.schedule_token_initial_sync", return_value=None)
+    @patch("glado_project.frontend_api.resolve_wb_seller_id_from_token_value", return_value="seller-uuid-from-wb")
+    @patch("glado_project.frontend_api.get_all_wb_articles", return_value=[12345678])
+    @patch("glado_project.frontend_api.check_redis_connection", return_value=True)
+    def test_seller_id_is_saved_when_token_is_created(
+        self,
+        _redis_mock,
+        _articles_mock,
+        seller_id_mock,
+        _sync_mock,
+    ):
+        response = self.client.post(
+            "/api/frontend/tokens/",
+            {
+                "api_token_wb": make_wb_token(),
+                "token_name": "Основной",
+                "has_jem": False,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        token = UserWBToken.objects.get(user=self.user, token_name="Основной")
+        self.assertEqual(token.seller_id, "seller-uuid-from-wb")
+        self.assertEqual(token.articul_numbers, [12345678])
+        seller_id_mock.assert_called_once_with(token.wb_api_token)

@@ -1,7 +1,7 @@
 import logging
 import os
 import uuid
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 
 from django.core.cache import cache
 from django.db.models import Sum
@@ -12,7 +12,7 @@ from common.wb_dom_parser import WBDOMParserError, parse_wb_dom_prices
 from statistics_app.models import Statics
 from unit_economics.models import ProductCost
 
-from .models import RepricerLog, RepricerRule
+from .models import RepricerArticleRule, RepricerLog, RepricerRule
 
 
 logger = logging.getLogger("price_tools")
@@ -94,18 +94,8 @@ def split_articles(value):
 
 
 def known_articles(user, token, payload=None, *, max_articles=None):
-    payload = payload or {}
-    articles = split_articles(payload.get("articles") or payload.get("article_ids"))
-    if not articles:
-        articles = split_articles(token.articul_numbers or [])
-    if not articles:
-        rows = (
-            Statics.objects.filter(user=user, token=token)
-            .order_by("article_number_WB")
-            .values_list("article_number_WB", flat=True)
-            .distinct()
-        )
-        articles = split_articles(list(rows))
+    # The token database list is authoritative for repricer configuration and parsing.
+    articles = split_articles(token.articul_numbers or [])
 
     if max_articles:
         return articles[: int(max_articles)]
@@ -343,22 +333,56 @@ def decimal_number(value, default="0"):
         return Decimal(str(default))
 
 
+def sync_repricer_article_rules(rule):
+    article_ids = known_articles(rule.user, rule.token)
+    existing = {
+        item.article_id: item
+        for item in rule.article_rules.all()
+    }
+    missing = [
+        RepricerArticleRule(rule=rule, article_id=article_id)
+        for article_id in article_ids
+        if article_id not in existing
+    ]
+    if missing:
+        RepricerArticleRule.objects.bulk_create(missing, ignore_conflicts=True)
+
+    rule.article_rules.exclude(article_id__in=article_ids).delete()
+    current = {
+        item.article_id: item
+        for item in rule.article_rules.all()
+    }
+    return [current[article_id] for article_id in article_ids if article_id in current]
+
+
+def serialize_repricer_article_rule(article_rule, names=None):
+    names = names or {}
+    return {
+        "id": article_rule.id,
+        "article_id": article_rule.article_id,
+        "product_name": names.get(article_rule.article_id, ""),
+        "is_enabled": article_rule.is_enabled,
+        "strategy": article_rule.strategy,
+        "min_price": float(article_rule.min_price),
+        "max_price": float(article_rule.max_price),
+        "target_margin": float(article_rule.target_margin),
+        "price_step": float(article_rule.price_step),
+        "max_change_percent": float(article_rule.max_change_percent),
+        "keep_discount": article_rule.keep_discount,
+        "updated_at": article_rule.updated_at,
+    }
+
+
 def serialize_repricer_rule(rule):
+    article_rules = sync_repricer_article_rules(rule)
+    names = product_names(rule.user, rule.token)
     return {
         "id": rule.id,
         "token_id": rule.token_id,
         "token_name": rule.token.token_name,
         "name": rule.name,
         "is_enabled": rule.is_enabled,
-        "strategy": rule.strategy,
-        "article_ids": rule.article_ids or [],
-        "min_price": float(rule.min_price),
-        "max_price": float(rule.max_price),
-        "target_margin": float(rule.target_margin),
-        "price_step": float(rule.price_step),
-        "max_change_percent": float(rule.max_change_percent),
-        "rounding": rule.rounding,
-        "keep_discount": rule.keep_discount,
+        "articles": [serialize_repricer_article_rule(item, names) for item in article_rules],
         "last_run_at": rule.last_run_at,
         "updated_at": rule.updated_at,
     }
@@ -383,24 +407,68 @@ def serialize_repricer_log(log):
 
 def get_or_create_repricer_rule(user, token):
     rule, _ = RepricerRule.objects.get_or_create(user=user, token=token, name="Репрайсер WB")
+    sync_repricer_article_rules(rule)
     return rule
+
+
+def boolean_value(value, default=False):
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
 
 
 def update_repricer_rule(rule, data):
     rule.name = data.get("name") or rule.name
-    rule.is_enabled = bool(data.get("is_enabled"))
-    rule.strategy = data.get("strategy") or rule.strategy
-    rule.article_ids = split_articles(data.get("article_ids") or data.get("articles"))
-    rule.min_price = decimal_number(data.get("min_price"), rule.min_price)
-    rule.max_price = decimal_number(data.get("max_price"), rule.max_price)
-    if rule.max_price and rule.min_price and rule.max_price < rule.min_price:
-        rule.max_price = rule.min_price
-    rule.target_margin = max(Decimal("0"), min(Decimal("95"), decimal_number(data.get("target_margin"), rule.target_margin)))
-    rule.price_step = max(Decimal("1"), decimal_number(data.get("price_step"), rule.price_step))
-    rule.max_change_percent = max(Decimal("1"), min(Decimal("80"), decimal_number(data.get("max_change_percent"), rule.max_change_percent)))
-    rule.rounding = data.get("rounding") or rule.rounding
-    rule.keep_discount = bool(data.get("keep_discount", True))
-    rule.save()
+    rule.is_enabled = boolean_value(data.get("is_enabled"), rule.is_enabled)
+    rule.save(update_fields=["name", "is_enabled", "updated_at"])
+
+    article_rules = {item.article_id: item for item in sync_repricer_article_rules(rule)}
+    requested_articles = data.get("articles") or []
+    if not isinstance(requested_articles, list):
+        requested_articles = []
+
+    valid_strategies = {choice[0] for choice in RepricerArticleRule.STRATEGY_CHOICES}
+    for item in requested_articles:
+        if not isinstance(item, dict):
+            continue
+        article_id = str(item.get("article_id") or "").strip()
+        article_rule = article_rules.get(article_id)
+        if not article_rule:
+            continue
+
+        article_rule.is_enabled = boolean_value(item.get("is_enabled"), article_rule.is_enabled)
+        strategy = item.get("strategy") or article_rule.strategy
+        if strategy in valid_strategies:
+            article_rule.strategy = strategy
+        article_rule.min_price = max(Decimal("0"), decimal_number(item.get("min_price"), article_rule.min_price))
+        article_rule.max_price = max(Decimal("0"), decimal_number(item.get("max_price"), article_rule.max_price))
+        if article_rule.max_price and article_rule.min_price and article_rule.max_price < article_rule.min_price:
+            article_rule.max_price = article_rule.min_price
+        article_rule.target_margin = max(
+            Decimal("0"),
+            min(Decimal("95"), decimal_number(item.get("target_margin"), article_rule.target_margin)),
+        )
+        article_rule.price_step = max(Decimal("0.01"), decimal_number(item.get("price_step"), article_rule.price_step))
+        article_rule.max_change_percent = max(
+            Decimal("0.01"),
+            min(Decimal("80"), decimal_number(item.get("max_change_percent"), article_rule.max_change_percent)),
+        )
+        article_rule.keep_discount = boolean_value(item.get("keep_discount"), article_rule.keep_discount)
+        article_rule.save(
+            update_fields=[
+                "is_enabled",
+                "strategy",
+                "min_price",
+                "max_price",
+                "target_margin",
+                "price_step",
+                "max_change_percent",
+                "keep_discount",
+                "updated_at",
+            ]
+        )
     return rule
 
 
@@ -417,19 +485,6 @@ def cost_map_for_articles(user, article_ids):
     for cost in costs:
         result[str(cost.article_number)] = cost.cost_price + cost.packaging_cost + cost.other_cost
     return result
-
-
-def apply_rounding(value, mode):
-    if mode == "none":
-        return value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-    rounded = value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-    if mode == "9":
-        return max(Decimal("9"), (rounded // Decimal("10")) * Decimal("10") + Decimal("9"))
-    if mode == "90":
-        return max(Decimal("90"), (rounded // Decimal("100")) * Decimal("100") + Decimal("90"))
-    if mode == "99":
-        return max(Decimal("99"), (rounded // Decimal("100")) * Decimal("100") + Decimal("99"))
-    return rounded
 
 
 def clamp_price(value, rule):
@@ -496,10 +551,9 @@ def decide_reprice(row, rule, costs):
 
     target_price = clamp_price(target_price, rule)
     target_price = limit_price_change(old_price, target_price, rule.max_change_percent)
-    target_price = apply_rounding(target_price, rule.rounding)
     target_price = clamp_price(target_price, rule)
 
-    if abs(target_price - old_price) < Decimal("1"):
+    if abs(target_price - old_price) < Decimal("0.01"):
         target_price = old_price
         decision = "hold: inside limits"
 
@@ -509,7 +563,8 @@ def decide_reprice(row, rule, costs):
         new_base_price = target_price
         discount = Decimal("0")
 
-    new_base_price = new_base_price.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    target_price = target_price.quantize(Decimal("0.01"))
+    new_base_price = new_base_price.quantize(Decimal("0.01"))
     return {
         "article_id": article,
         "old_price": old_price.quantize(Decimal("0.01")),
@@ -553,10 +608,14 @@ def upload_reprice_task(rule, decisions):
 
 
 def run_repricer_rule(rule, *, dry_run=True):
-    article_ids = rule.article_ids or known_articles(rule.user, rule.token, {})
-    article_ids = split_articles(article_ids)
-    if not article_ids:
-        return {"decisions": [], "status": "skipped", "external_error": "No articles configured"}
+    article_rules = [item for item in sync_repricer_article_rules(rule) if item.is_enabled]
+    article_ids = [item.article_id for item in article_rules]
+    if not article_rules:
+        return {
+            "decisions": [],
+            "status": "skipped",
+            "external_error": "В токене нет включённых артикулов для репрайсера",
+        }
 
     rows, price_source, price_source_error = fetch_price_rows(
         rule.user,
@@ -566,9 +625,10 @@ def run_repricer_rule(rule, *, dry_run=True):
     row_map = {str(row.get("article")): row for row in rows}
     costs = cost_map_for_articles(rule.user, article_ids)
     decisions = []
-    for article in article_ids:
-        row = row_map.get(str(article)) or {"article": str(article), "status": "not_found"}
-        decisions.append(decide_reprice(row, rule, costs))
+    for article_rule in article_rules:
+        article = article_rule.article_id
+        row = row_map.get(article) or {"article": article, "status": "not_found"}
+        decisions.append(decide_reprice(row, article_rule, costs))
 
     status = "preview" if dry_run else "sent"
     external_error = ""

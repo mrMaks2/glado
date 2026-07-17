@@ -1,9 +1,22 @@
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import SimpleTestCase
+from django.contrib.auth.models import User
+from django.test import SimpleTestCase, TestCase
 
-from .services import fetch_price_rows, fetch_wb_prices_api_rows
+from api_tokens.models import UserWBToken
+
+from .models import RepricerArticleRule
+from .services import (
+    decide_reprice,
+    fetch_price_rows,
+    fetch_wb_prices_api_rows,
+    get_or_create_repricer_rule,
+    known_articles,
+    serialize_repricer_rule,
+    update_repricer_rule,
+)
 
 
 class RepricerPriceSourceTests(SimpleTestCase):
@@ -64,3 +77,96 @@ class RepricerPriceSourceTests(SimpleTestCase):
         dom_mock.assert_called_once()
         self.assertEqual(dom_mock.call_args.args[2], {"article_ids": ["101", "102"]})
         self.assertEqual(api_mock.call_args.args[1], ["102"])
+
+    def test_only_articles_saved_on_token_are_known_to_repricer(self):
+        token = SimpleNamespace(articul_numbers=[101, "102", 101])
+
+        articles = known_articles(SimpleNamespace(), token, {"article_ids": ["999"]})
+
+        self.assertEqual(articles, ["101", "102"])
+
+    def test_reprice_does_not_apply_marketing_rounding(self):
+        article_rule = SimpleNamespace(
+            strategy="raise_to_max",
+            min_price=Decimal("0"),
+            max_price=Decimal("200"),
+            target_margin=Decimal("20"),
+            price_step=Decimal("23.45"),
+            max_change_percent=Decimal("80"),
+            keep_discount=False,
+        )
+
+        result = decide_reprice(
+            {
+                "article": "101",
+                "price": "100.00",
+                "discounted_price": "100.00",
+                "discount": 0,
+            },
+            article_rule,
+            {},
+        )
+
+        self.assertEqual(result["new_price"], Decimal("123.45"))
+        self.assertEqual(result["new_base_price"], Decimal("123.45"))
+
+
+class RepricerArticleRuleTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="repricer-user")
+        self.token = UserWBToken.objects.create(
+            user=self.user,
+            token_name="Основной",
+            wb_api_token="repricer-test-token",
+            articul_numbers=[101, 102],
+        )
+
+    def test_article_rules_are_built_from_token_database_list(self):
+        rule = get_or_create_repricer_rule(self.user, self.token)
+
+        serialized = serialize_repricer_rule(rule)
+
+        self.assertEqual([item["article_id"] for item in serialized["articles"]], ["101", "102"])
+        self.assertNotIn("rounding", serialized)
+        self.assertEqual(RepricerArticleRule.objects.filter(rule=rule).count(), 2)
+
+        self.token.articul_numbers = [102, 103]
+        self.token.save(update_fields=["articul_numbers", "updated_at"])
+        serialized = serialize_repricer_rule(rule)
+
+        self.assertEqual([item["article_id"] for item in serialized["articles"]], ["102", "103"])
+
+    def test_each_article_has_independent_price_settings(self):
+        rule = get_or_create_repricer_rule(self.user, self.token)
+
+        update_repricer_rule(
+            rule,
+            {
+                "articles": [
+                    {
+                        "article_id": "101",
+                        "strategy": "corridor",
+                        "min_price": "111.11",
+                        "max_price": "222.22",
+                        "price_step": "1.23",
+                    },
+                    {
+                        "article_id": "102",
+                        "strategy": "raise_to_max",
+                        "min_price": "333.33",
+                        "max_price": "444.44",
+                        "price_step": "4.56",
+                    },
+                ]
+            },
+        )
+
+        first = RepricerArticleRule.objects.get(rule=rule, article_id="101")
+        second = RepricerArticleRule.objects.get(rule=rule, article_id="102")
+        self.assertEqual(first.min_price, Decimal("111.11"))
+        self.assertEqual(first.max_price, Decimal("222.22"))
+        self.assertEqual(first.price_step, Decimal("1.23"))
+        self.assertEqual(second.strategy, "raise_to_max")
+        self.assertEqual(second.min_price, Decimal("333.33"))
+        self.assertEqual(second.max_price, Decimal("444.44"))
+        self.assertEqual(second.price_step, Decimal("4.56"))
