@@ -18,7 +18,7 @@ from docx import Document
 from docx.enum.section import WD_SECTION
 from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Inches, Pt, RGBColor
@@ -1403,7 +1403,7 @@ def add_traffic_payments(doc: Document) -> None:
         doc,
         "14",
         "Трафик",
-        "Административный раздел показывает источники визитов и конверсии регистрации/входа по UTM и referer.",
+        "Административный раздел показывает уникальных браузерных посетителей и конверсии регистрации/входа по UTM и referer.",
         "WB-токен не требуется; доступ staff",
         "src/pages/TrafficDashboard.jsx",
         "middleware/traffic_tracking.py, trafic_statistic, accounts/utils/traffic_analysis.py",
@@ -1411,9 +1411,11 @@ def add_traffic_payments(doc: Document) -> None:
     add_bullets(
         doc,
         [
-            "middleware фиксирует source, medium, campaign, term, content;",
-            "сохраняются referer, landing page, IP, user-agent, visitor/session и временные метки;",
-            "первый и последний контакт позволяют отличать источник привлечения от последнего визита;",
+            "React-клиент передаёт стабильный UUID посетителя и фактический landing page, поэтому UTM не теряются за API URL;",
+            "middleware фиксирует source, medium, campaign, term, content, referer, IP, user-agent и временные метки;",
+            "в отчёт попадают только запросы SPA с валидным UUID и обычным браузерным user-agent; известные боты, headless-клиенты и сервисные запросы исключаются;",
+            "один visitor UUID или авторизованный пользователь считается одним человеком, а не числом API-запросов или сессий;",
+            "источник первого входа сохраняется как источник привлечения, last_activity отражает последнюю активность;",
             "регистрация/авторизация может помечать визит как конверсионный;",
             "раздел нужен для оценки каналов, а не для управления кабинетом WB.",
         ]

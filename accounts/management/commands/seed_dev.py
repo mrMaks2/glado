@@ -226,7 +226,12 @@ class Command(BaseCommand):
                 utm_campaign=campaign,
                 landing_page="http://localhost:5173/",
                 ip_address="127.0.0.1",
-                user_agent="GlaDO local seed",
+                user_agent=(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/126.0.0.0 Safari/537.36"
+                ),
+                is_human=True,
                 converted=index % 2 == 0,
                 converted_at=visit_time + timedelta(minutes=18) if index % 2 == 0 else None,
             )

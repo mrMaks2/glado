@@ -24,8 +24,13 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.forms import UserLoginForm, UserRegistrationForm
-from accounts.models import Subscription, TrafficSource
-from accounts.utils.traffic_analysis import get_traffic_stats
+from accounts.models import Subscription
+from accounts.utils.traffic_analysis import (
+    get_traffic_stats,
+    human_traffic_sources,
+    mark_visitor_converted,
+    normalize_period_days,
+)
 from api_tokens.forms import UserWbAPITokenForm
 from api_tokens.models import UserWBToken
 from api_tokens.services import schedule_token_initial_sync
@@ -544,13 +549,7 @@ def login_api(request):
 
     login(request, user)
     try:
-        traffic_sources = TrafficSource.objects.select_related("user").filter(
-            session_key=request.session.session_key,
-            user=user,
-        )
-        for traffic_source in traffic_sources:
-            if not traffic_source.converted:
-                traffic_source.mark_converted()
+        mark_visitor_converted(request, user)
     except Exception as exc:
         logger.info("Traffic conversion mark failed on login: %s", exc)
 
@@ -574,13 +573,7 @@ def register_api(request):
 
     new_user = form.save()
     try:
-        traffic_sources = TrafficSource.objects.select_related("user").filter(
-            session_key=request.session.session_key
-        )
-        for traffic_source in traffic_sources:
-            if not traffic_source.converted:
-                traffic_source.user = new_user
-                traffic_source.mark_converted()
+        mark_visitor_converted(request, new_user)
     except Exception as exc:
         logger.info("Traffic conversion mark failed on registration: %s", exc)
 
@@ -1284,10 +1277,7 @@ def create_payment_api(request):
 @permission_classes([IsStaffUser])
 def traffic_stats_frontend_api(request):
     period = request.GET.get("period", "30")
-    try:
-        days = int(period)
-    except ValueError:
-        days = 30
+    days = normalize_period_days(period)
 
     sources = list(get_traffic_stats(days=days))
     data = {
@@ -1296,6 +1286,7 @@ def traffic_stats_frontend_api(request):
         "sources": sources,
         "daily_data": get_daily_traffic_stats(days),
         "summary": {
+            "total_visitors": sum(source["visitors"] for source in sources),
             "total_visits": sum(source["total_visits"] for source in sources),
             "total_conversions": sum(source["conversions"] for source in sources),
         },
@@ -1307,13 +1298,13 @@ def traffic_stats_frontend_api(request):
 @permission_classes([IsStaffUser])
 def realtime_traffic_frontend_api(request):
     recent_conversions = list(
-        TrafficSource.objects.filter(
+        human_traffic_sources().filter(
             converted=True,
             converted_at__gte=timezone.now() - timedelta(hours=24),
         )
         .select_related("user")
-        .order_by("-converted_at")[:10]
-        .values("user__username", "utm_source", "utm_medium", "converted_at")
+        .order_by("-converted_at")
+        .values("user__username", "utm_source", "utm_medium", "converted_at")[:10]
     )
 
     data = {

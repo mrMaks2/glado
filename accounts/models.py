@@ -126,10 +126,11 @@ class TrafficSource(models.Model):
     utm_content = models.CharField(max_length=100, blank=True, null=True, verbose_name='Контент')
     
     # Дополнительные данные
-    referer = models.URLField(blank=True, null=True, verbose_name='URL предыдущей страницы')
-    landing_page = models.URLField(verbose_name='Целевая страница входа')
+    referer = models.URLField(max_length=2048, blank=True, null=True, verbose_name='URL предыдущей страницы')
+    landing_page = models.URLField(max_length=2048, verbose_name='Целевая страница входа')
     ip_address = models.GenericIPAddressField(blank=True, null=True, verbose_name='IP адрес')
     user_agent = models.TextField(blank=True, null=True, verbose_name='User Agent')
+    is_human = models.BooleanField(default=False, verbose_name='Реальный посетитель')
     
     # Временные метки
     first_visit = models.DateTimeField(auto_now_add=True, verbose_name='Первый визит')
@@ -146,6 +147,19 @@ class TrafficSource(models.Model):
             models.Index(fields=['utm_source', 'utm_medium']),
             models.Index(fields=['first_visit']),
             models.Index(fields=['converted']),
+            models.Index(fields=['is_human', 'first_visit']),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['visitor_id'],
+                condition=models.Q(visitor_id__isnull=False),
+                name='unique_traffic_visitor_id',
+            ),
+            models.UniqueConstraint(
+                fields=['user'],
+                condition=models.Q(user__isnull=False),
+                name='unique_traffic_user',
+            ),
         ]
     
     def __str__(self):

@@ -32,9 +32,9 @@ class UserProfileAdmin(admin.ModelAdmin):
 
 @admin.register(TrafficSource)
 class TrafficSourceAdmin(admin.ModelAdmin):
-    list_display = ['user', 'utm_source', 'utm_medium', 'converted', 'first_visit']
-    list_filter = ['utm_source', 'utm_medium', 'converted', 'first_visit']
-    search_fields = ['user__username', 'utm_source', 'utm_campaign']
+    list_display = ['user', 'utm_source', 'utm_medium', 'is_human', 'converted', 'first_visit']
+    list_filter = ['is_human', 'utm_source', 'utm_medium', 'converted', 'first_visit']
+    search_fields = ['user__username', 'visitor_id', 'utm_source', 'utm_campaign']
     readonly_fields = ['first_visit', 'last_activity']
     
     def get_queryset(self, request):

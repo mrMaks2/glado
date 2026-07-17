@@ -5,10 +5,16 @@ from django.views.decorators.http import require_GET
 from django.utils import timezone
 from datetime import timedelta
 from django.db.models import Count, Q
+from django.db.models.functions import TruncDate
 import json
 
-from accounts.models import TrafficSource, User
-from accounts.utils.traffic_analysis import get_traffic_stats, get_top_converting_sources
+from accounts.models import User
+from accounts.utils.traffic_analysis import (
+    get_top_converting_sources,
+    get_traffic_stats,
+    human_traffic_sources,
+    normalize_period_days,
+)
 
 def is_staff_user(user):
     return user.is_staff or user.is_superuser
@@ -19,10 +25,7 @@ def traffic_dashboard(request):
     """Главный дашборд статистики трафика"""
     period = request.GET.get('period', '30')
     
-    try:
-        days = int(period)
-    except ValueError:
-        days = 30
+    days = normalize_period_days(period)
     
     # Основная статистика
     stats = get_traffic_stats(days=days)
@@ -66,10 +69,7 @@ def user_acquisition_dashboard(request):
     """Дашборд привлечения пользователей"""
     period = request.GET.get('period', '30')
     
-    try:
-        days = int(period)
-    except ValueError:
-        days = 30
+    days = normalize_period_days(period)
     
     # Статистика по пользователям
     user_stats = get_user_acquisition_stats(days)
@@ -88,7 +88,7 @@ def user_acquisition_dashboard(request):
 def realtime_traffic(request):
     """Дашборд реального времени"""
     # Последние визиты (последние 24 часа)
-    recent_visits = TrafficSource.objects.filter(
+    recent_visits = human_traffic_sources().filter(
         first_visit__gte=timezone.now() - timedelta(hours=24)
     ).select_related('user').order_by('-first_visit')[:50]
     
@@ -109,17 +109,16 @@ def realtime_traffic(request):
 # Вспомогательные функции для данных
 def get_daily_traffic_stats(days=30):
     """Статистика по дням для графиков"""
+    days = normalize_period_days(days)
     start_date = timezone.now() - timedelta(days=days)
     
-    daily_data = TrafficSource.objects.filter(
+    daily_data = human_traffic_sources().filter(
         first_visit__gte=start_date
-    ).extra(
-        {'date': "DATE(first_visit)"}
+    ).annotate(
+        date=TruncDate('first_visit')
     ).values('date').annotate(
-        visits=Count('id'),
+        visitors=Count('id'),
         conversions=Count('id', filter=Q(converted=True)),
-        # считаем уникальных посетителей по session_key (включая анонимов)
-        unique_users=Count('session_key', distinct=True)
     ).order_by('date')
     
     # Форматируем для Chart.js
@@ -130,13 +129,15 @@ def get_daily_traffic_stats(days=30):
     
     for day in daily_data:
         dates.append(day['date'].strftime('%Y-%m-%d'))
-        visits.append(day['visits'])
+        visits.append(day['visitors'])
         conversions.append(day['conversions'])
-        rate = round((day['conversions'] / day['visits'] * 100), 2) if day['visits'] > 0 else 0
+        rate = round((day['conversions'] / day['visitors'] * 100), 2) if day['visitors'] > 0 else 0
         conversion_rates.append(rate)
     
     return {
         'dates': dates,
+        'visitors': visits,
+        # Backward-compatible alias for removed Django templates.
         'visits': visits,
         'conversions': conversions,
         'conversion_rates': conversion_rates
@@ -144,33 +145,35 @@ def get_daily_traffic_stats(days=30):
 
 def get_campaign_stats(days=30):
     """Статистика по кампаниям"""
+    days = normalize_period_days(days)
     start_date = timezone.now() - timedelta(days=days)
     
-    campaigns = TrafficSource.objects.filter(
+    campaigns = human_traffic_sources().filter(
         first_visit__gte=start_date
     ).exclude(utm_campaign__isnull=True).exclude(utm_campaign='').values(
         'utm_campaign', 'utm_source', 'utm_medium'
     ).annotate(
-        visits=Count('id'),
+        visitors=Count('id'),
         conversions=Count('id', filter=Q(converted=True)),
-        unique_users=Count('user', distinct=True)
-    ).order_by('-visits')
+    ).order_by('-visitors')
     
     # Вычисляем conversion_rate в Python
     for campaign in campaigns:
         campaign['conversion_rate'] = round(
-            (campaign['conversions'] / campaign['visits'] * 100) if campaign['visits'] > 0 else 0, 
+            (campaign['conversions'] / campaign['visitors'] * 100) if campaign['visitors'] > 0 else 0,
             2
         )
+        campaign['visits'] = campaign['visitors']
     
     return list(campaigns)
 
 def get_user_acquisition_stats(days=30):
     """Статистика привлечения пользователей"""
+    days = normalize_period_days(days)
     start_date = timezone.now() - timedelta(days=days)
     
     # Новые пользователи по источникам (только конвертированные)
-    new_users_stats = TrafficSource.objects.filter(
+    new_users_stats = human_traffic_sources().filter(
         first_visit__gte=start_date,
         converted=True
     ).values(
@@ -191,21 +194,23 @@ def get_user_acquisition_stats(days=30):
 
 def get_source_effectiveness_stats(days=30):
     """Эффективность источников по конверсии"""
+    days = normalize_period_days(days)
     start_date = timezone.now() - timedelta(days=days)
     
-    effectiveness = TrafficSource.objects.filter(
+    effectiveness = human_traffic_sources().filter(
         first_visit__gte=start_date
     ).values('utm_source').annotate(
-        total_visits=Count('id'),
+        visitors=Count('id'),
         conversions=Count('id', filter=Q(converted=True))
     ).order_by('-conversions')
     
     # Вычисляем conversion_rate в Python
     for source in effectiveness:
         source['conversion_rate'] = round(
-            (source['conversions'] / source['total_visits'] * 100) if source['total_visits'] > 0 else 0, 
+            (source['conversions'] / source['visitors'] * 100) if source['visitors'] > 0 else 0,
             2
         )
+        source['total_visits'] = source['visitors']
     
     # Сортируем по conversion_rate
     return sorted(effectiveness, key=lambda x: x['conversion_rate'], reverse=True)
@@ -214,13 +219,14 @@ def get_today_traffic_stats():
     """Статистика за сегодня"""
     today = timezone.now().date()
     
-    today_data = TrafficSource.objects.filter(
+    today_data = human_traffic_sources().filter(
         first_visit__date=today
     ).aggregate(
-        total_visits=Count('id'),
+        total_visitors=Count('id'),
         conversions=Count('id', filter=Q(converted=True)),
-        unique_visitors=Count('session_key', distinct=True)
     )
+    today_data['total_visits'] = today_data['total_visitors']
+    today_data['unique_visitors'] = today_data['total_visitors']
     
     return today_data
 
@@ -228,12 +234,15 @@ def get_active_sources_today():
     """Активные источники сегодня"""
     today = timezone.now().date()
     
-    return TrafficSource.objects.filter(
+    sources = list(human_traffic_sources().filter(
         first_visit__date=today
     ).values('utm_source', 'utm_medium').annotate(
-        visits=Count('id'),
+        visitors=Count('id'),
         conversions=Count('id', filter=Q(converted=True))
-    ).order_by('-visits')[:10]
+    ).order_by('-visitors')[:10])
+    for source in sources:
+        source['visits'] = source['visitors']
+    return sources
 
 # API endpoints
 @require_GET
@@ -243,10 +252,7 @@ def traffic_stats_api(request):
     """API для получения статистики трафика"""
     period = request.GET.get('period', '30')
     
-    try:
-        days = int(period)
-    except ValueError:
-        days = 30
+    days = normalize_period_days(period)
     
     stats = get_traffic_stats(days=days)
     daily_stats = get_daily_traffic_stats(days)
@@ -256,6 +262,7 @@ def traffic_stats_api(request):
         'sources': list(stats),
         'daily_data': daily_stats,
         'summary': {
+            'total_visitors': sum(stat['visitors'] for stat in stats),
             'total_visits': sum(stat['total_visits'] for stat in stats),
             'total_conversions': sum(stat['conversions'] for stat in stats),
         }
@@ -273,12 +280,12 @@ def realtime_traffic_api(request):
     
     # Последние 10 конверсий
     recent_conversions = list(
-        TrafficSource.objects.filter(
+        human_traffic_sources().filter(
             converted=True,
             converted_at__gte=timezone.now() - timedelta(hours=24)
-        ).select_related('user').order_by('-converted_at')[:10].values(
+        ).select_related('user').order_by('-converted_at').values(
             'user__username', 'utm_source', 'utm_medium', 'converted_at'
-        )
+        )[:10]
     )
     
     data = {
@@ -292,23 +299,25 @@ def realtime_traffic_api(request):
 
 def get_anonymous_traffic_stats(days=30):
     """Статистика по анонимному трафику"""
+    days = normalize_period_days(days)
     start_date = timezone.now() - timedelta(days=days)
     
-    stats = TrafficSource.objects.filter(
+    stats = human_traffic_sources().filter(
         first_visit__gte=start_date,
         user__isnull=True  # Только анонимный трафик
     ).values(
         'utm_source', 'utm_medium'
     ).annotate(
-        total_visits=Count('id'),
+        visitors=Count('id'),
         conversions=Count('id', filter=Q(converted=True)),
-    ).order_by('-total_visits')
+    ).order_by('-visitors')
     
     # Вычисляем conversion_rate для анонимного трафика
     for stat in stats:
         stat['conversion_rate'] = round(
-            (stat['conversions'] / stat['total_visits'] * 100) if stat['total_visits'] > 0 else 0, 
+            (stat['conversions'] / stat['visitors'] * 100) if stat['visitors'] > 0 else 0,
             2
         )
+        stat['total_visits'] = stat['visitors']
     
     return list(stats)
