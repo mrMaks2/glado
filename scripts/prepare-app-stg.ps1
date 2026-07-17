@@ -134,6 +134,20 @@ $sections = @(
         DOMAIN_NAME = $stageBaseUrl
     },
     [ordered]@{
+        EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+        EMAIL_HOST = Get-ValueOrPlaceholder $sourceValues "EMAIL_HOST" "REPLACE_WITH_SMTP_HOST"
+        EMAIL_PORT = if ($sourceValues.ContainsKey("EMAIL_PORT")) { [string]$sourceValues["EMAIL_PORT"] } else { "587" }
+        EMAIL_HOST_USER = Get-ValueOrPlaceholder $sourceValues "EMAIL_HOST_USER" "REPLACE_WITH_SMTP_USER"
+        EMAIL_HOST_PASSWORD = Get-ValueOrPlaceholder $sourceValues "EMAIL_HOST_PASSWORD" "REPLACE_WITH_SMTP_PASSWORD"
+        EMAIL_USE_TLS = if ($sourceValues.ContainsKey("EMAIL_USE_TLS")) { [string]$sourceValues["EMAIL_USE_TLS"] } else { "True" }
+        EMAIL_USE_SSL = if ($sourceValues.ContainsKey("EMAIL_USE_SSL")) { [string]$sourceValues["EMAIL_USE_SSL"] } else { "False" }
+        EMAIL_TIMEOUT = if ($sourceValues.ContainsKey("EMAIL_TIMEOUT")) { [string]$sourceValues["EMAIL_TIMEOUT"] } else { "20" }
+        DEFAULT_FROM_EMAIL = Get-ValueOrPlaceholder $sourceValues "DEFAULT_FROM_EMAIL" "REPLACE_WITH_FROM_EMAIL"
+        PASSWORD_RESET_TIMEOUT = if ($sourceValues.ContainsKey("PASSWORD_RESET_TIMEOUT")) { [string]$sourceValues["PASSWORD_RESET_TIMEOUT"] } else { "86400" }
+        AUTH_EMAIL_RATE_LIMIT_SECONDS = if ($sourceValues.ContainsKey("AUTH_EMAIL_RATE_LIMIT_SECONDS")) { [string]$sourceValues["AUTH_EMAIL_RATE_LIMIT_SECONDS"] } else { "60" }
+        AUTH_EMAIL_IP_LIMIT = if ($sourceValues.ContainsKey("AUTH_EMAIL_IP_LIMIT")) { [string]$sourceValues["AUTH_EMAIL_IP_LIMIT"] } else { "10" }
+    },
+    [ordered]@{
         DB_NAME = Get-RequiredValue $sourceValues "DB_NAME"
         DB_USER = Get-RequiredValue $sourceValues "DB_USER"
         DB_PASSWORD = Get-RequiredValue $sourceValues "DB_PASSWORD"

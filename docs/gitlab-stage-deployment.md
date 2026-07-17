@@ -94,6 +94,10 @@ TBANK_TERMINAL_KEY='REPLACE_WITH_TBANK_TERMINAL_KEY'
 TBANK_PASSWORD='REPLACE_WITH_TBANK_PASSWORD'
 S3_ACCESS_KEY_ID='REPLACE_WITH_YANDEX_S3_ACCESS_KEY_ID'
 S3_SECRET_ACCESS_KEY='REPLACE_WITH_YANDEX_S3_SECRET_ACCESS_KEY'
+EMAIL_HOST='REPLACE_WITH_SMTP_HOST'
+EMAIL_HOST_USER='REPLACE_WITH_SMTP_USER'
+EMAIL_HOST_PASSWORD='REPLACE_WITH_SMTP_PASSWORD'
+DEFAULT_FROM_EMAIL='REPLACE_WITH_FROM_EMAIL'
 ```
 
 Для S3 используйте статический ключ сервисного аккаунта, которому на бакет
@@ -115,7 +119,7 @@ Get-Content .\APP_STG.env -Raw -Encoding UTF8 | Set-Clipboard
 
 ### Что содержит `APP_STG`
 
-В локальном файле подготовлены все 38 runtime-переменных приложения:
+В локальном файле подготовлены 50 runtime-переменных приложения:
 
 ```text
 SECRET_KEY
@@ -125,6 +129,19 @@ ALLOWED_HOSTS
 CSRF_TRUSTED_ORIGINS
 FRONTEND_URL
 DOMAIN_NAME
+
+EMAIL_BACKEND
+EMAIL_HOST
+EMAIL_PORT
+EMAIL_HOST_USER
+EMAIL_HOST_PASSWORD
+EMAIL_USE_TLS
+EMAIL_USE_SSL
+EMAIL_TIMEOUT
+DEFAULT_FROM_EMAIL
+PASSWORD_RESET_TIMEOUT
+AUTH_EMAIL_RATE_LIMIT_SECONDS
+AUTH_EMAIL_IP_LIMIT
 
 DB_NAME
 DB_USER
@@ -637,6 +654,13 @@ deploy-job.
 - аккаунту не назначена `storage.editor` на `glado-stage-media`;
 - в `APP_STG` вставлена старая пара access/secret key;
 - имя бакета указано неверно.
+
+### Письма подтверждения или восстановления не приходят
+
+- проверьте `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_TLS` и `EMAIL_USE_SSL`;
+- убедитесь, что `EMAIL_HOST_USER` и `EMAIL_HOST_PASSWORD` относятся к одному SMTP-аккаунту;
+- адрес или домен из `DEFAULT_FROM_EMAIL` должен быть разрешён SMTP-провайдером;
+- проверьте папку «Спам» и логи контейнера `web` на ошибки SMTP.
 
 ### Docker build-job не подключается к daemon
 

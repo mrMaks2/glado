@@ -1,0 +1,251 @@
+import re
+from urllib.parse import parse_qs, urlparse
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.core import mail
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from accounts.models import UserProfile
+
+
+User = get_user_model()
+STRONG_PASSWORD = "Strong-pass-739!"
+NEW_PASSWORD = "Another-pass-852!"
+AUTH_TEST_SETTINGS = {
+    "EMAIL_BACKEND": "django.core.mail.backends.locmem.EmailBackend",
+    "DEFAULT_FROM_EMAIL": "GlaDO <noreply@example.test>",
+    "FRONTEND_URL": "https://frontend.example.test",
+    "PASSWORD_RESET_TIMEOUT": 3600,
+    "AUTH_EMAIL_RATE_LIMIT_SECONDS": 60,
+    "CACHES": {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+}
+
+
+@override_settings(**AUTH_TEST_SETTINGS)
+class EmailAuthFlowTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        cache.clear()
+        mail.outbox.clear()
+
+    def registration_payload(self, **changes):
+        payload = {
+            "username": "new-user",
+            "email": "New.User@Example.Test",
+            "first_name": "Новый",
+            "last_name": "Пользователь",
+            "password": STRONG_PASSWORD,
+            "password2": STRONG_PASSWORD,
+            "user_agreement": True,
+        }
+        payload.update(changes)
+        return payload
+
+    def link_data(self, message):
+        link = re.search(r"https://[^\s]+", message.body).group(0)
+        query = parse_qs(urlparse(link).query)
+        return {"uid": query["uid"][0], "token": query["token"][0]}
+
+    def register_user(self):
+        response = self.client.post(
+            "/api/frontend/auth/register/",
+            self.registration_payload(),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        return User.objects.get(username="new-user"), response
+
+    def test_registration_requires_email(self):
+        response = self.client.post(
+            "/api/frontend/auth/register/",
+            self.registration_payload(email=""),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(User.objects.filter(username="new-user").exists())
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_registration_creates_inactive_user_and_sends_verification(self):
+        user, response = self.register_user()
+
+        self.assertFalse(user.is_active)
+        self.assertEqual(user.email, "new.user@example.test")
+        self.assertTrue(UserProfile.objects.get(user=user).email_verification_pending)
+        self.assertTrue(response.json()["requires_email_verification"])
+        self.assertNotIn("auth", response.json())
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("/verify-email?", mail.outbox[0].body)
+
+    def test_email_verification_activates_user_and_allows_login(self):
+        user, _response = self.register_user()
+        verification = self.link_data(mail.outbox[0])
+
+        response = self.client.post("/api/frontend/auth/email/verify/", verification, format="json")
+
+        self.assertEqual(response.status_code, 200)
+        user.refresh_from_db()
+        self.assertTrue(user.is_active)
+        profile = UserProfile.objects.get(user=user)
+        self.assertIsNotNone(profile.email_verified_at)
+        self.assertFalse(profile.email_verification_pending)
+
+        login_response = self.client.post(
+            "/api/frontend/auth/login/",
+            {"username": user.username, "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.assertEqual(login_response.status_code, 200)
+        self.assertIn("access", login_response.json()["auth"])
+
+    def test_invalid_verification_token_does_not_activate_user(self):
+        user, _response = self.register_user()
+        verification = self.link_data(mail.outbox[0])
+        verification["token"] = "invalid-token"
+
+        response = self.client.post("/api/frontend/auth/email/verify/", verification, format="json")
+
+        self.assertEqual(response.status_code, 400)
+        user.refresh_from_db()
+        self.assertFalse(user.is_active)
+
+    def test_unverified_user_cannot_log_in(self):
+        user, _response = self.register_user()
+
+        response = self.client.post(
+            "/api/frontend/auth/login/",
+            {"username": user.username, "password": STRONG_PASSWORD},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("Email не подтверждён", response.json()["error"])
+        self.assertNotIn("auth", response.json())
+
+    def test_case_insensitive_duplicate_email_is_rejected(self):
+        self.register_user()
+
+        response = self.client.post(
+            "/api/frontend/auth/register/",
+            self.registration_payload(username="another-user", email="NEW.USER@example.test"),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(User.objects.filter(username="another-user").exists())
+
+    @patch("glado_project.frontend_api.send_email_verification", side_effect=RuntimeError("smtp unavailable"))
+    def test_registration_rolls_back_if_verification_email_cannot_be_sent(self, _send_mock):
+        response = self.client.post(
+            "/api/frontend/auth/register/",
+            self.registration_payload(),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(User.objects.filter(username="new-user").exists())
+
+    def test_verification_email_can_be_requested_again(self):
+        user, _response = self.register_user()
+        mail.outbox.clear()
+        cache.clear()
+
+        response = self.client.post(
+            "/api/frontend/auth/email/resend/",
+            {"email": user.email},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_verification_cannot_reactivate_an_administratively_disabled_account(self):
+        user = User.objects.create_user(
+            username="disabled-user",
+            email="disabled@example.test",
+            password=STRONG_PASSWORD,
+            is_active=False,
+        )
+        UserProfile.objects.create(user=user, email_verified_at=timezone.now(), email_verification_pending=False)
+        mail.outbox.clear()
+
+        response = self.client.post(
+            "/api/frontend/auth/email/resend/",
+            {"email": user.email},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(mail.outbox), 0)
+        user.refresh_from_db()
+        self.assertFalse(user.is_active)
+
+    def test_password_reset_response_does_not_reveal_unknown_email(self):
+        unknown_response = self.client.post(
+            "/api/frontend/auth/password-reset/request/",
+            {"email": "unknown@example.test"},
+            format="json",
+        )
+        unknown_message = unknown_response.json()["message"]
+        self.assertEqual(len(mail.outbox), 0)
+        cache.clear()
+
+        user = User.objects.create_user(
+            username="active-user",
+            email="active@example.test",
+            password=STRONG_PASSWORD,
+            is_active=True,
+        )
+        UserProfile.objects.create(user=user, email_verified_at=timezone.now())
+        known_response = self.client.post(
+            "/api/frontend/auth/password-reset/request/",
+            {"email": user.email},
+            format="json",
+        )
+
+        self.assertEqual(known_response.status_code, 200)
+        self.assertEqual(known_response.json()["message"], unknown_message)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_password_reset_changes_password_and_revokes_refresh_tokens(self):
+        user = User.objects.create_user(
+            username="reset-user",
+            email="reset@example.test",
+            password=STRONG_PASSWORD,
+            is_active=True,
+        )
+        UserProfile.objects.create(user=user, email_verified_at=timezone.now())
+        RefreshToken.for_user(user)
+
+        request_response = self.client.post(
+            "/api/frontend/auth/password-reset/request/",
+            {"email": user.email},
+            format="json",
+        )
+        self.assertEqual(request_response.status_code, 200)
+        reset_data = self.link_data(mail.outbox[0])
+
+        response = self.client.post(
+            "/api/frontend/auth/password-reset/confirm/",
+            {**reset_data, "password": NEW_PASSWORD, "password2": NEW_PASSWORD},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        user.refresh_from_db()
+        self.assertFalse(user.check_password(STRONG_PASSWORD))
+        self.assertTrue(user.check_password(NEW_PASSWORD))
+        self.assertTrue(BlacklistedToken.objects.filter(token__user=user).exists())
+
+        reused_response = self.client.post(
+            "/api/frontend/auth/password-reset/confirm/",
+            {**reset_data, "password": STRONG_PASSWORD, "password2": STRONG_PASSWORD},
+            format="json",
+        )
+        self.assertEqual(reused_response.status_code, 400)

@@ -10,9 +10,12 @@ import redis
 import requests
 from celery.result import AsyncResult
 from django.conf import settings
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.contrib.auth.forms import SetPasswordForm
+from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
@@ -24,7 +27,18 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.forms import UserLoginForm, UserRegistrationForm
-from accounts.models import Subscription
+from accounts.models import Subscription, UserProfile
+from accounts.services import (
+    EMAIL_VERIFICATION_RESEND_RESPONSE,
+    PASSWORD_RESET_RESPONSE,
+    email_action_allowed,
+    get_user_from_uid,
+    normalize_email,
+    revoke_user_refresh_tokens,
+    send_email_verification,
+    send_password_reset,
+)
+from accounts.tokens import email_verification_token_generator
 from accounts.utils.traffic_analysis import (
     get_traffic_stats,
     human_traffic_sources,
@@ -68,6 +82,7 @@ from trafic_statistic.views import (
 )
 
 logger = logging.getLogger("frontend_api")
+AuthUser = get_user_model()
 
 WB_PRODUCT_CARDS_LIST_URL = "https://content-api.wildberries.ru/content/v2/get/cards/list"
 
@@ -128,6 +143,16 @@ def json_error(message, status=400, errors=None):
 
 def form_errors(form):
     return json_safe(json.loads(form.errors.as_json()))
+
+
+def first_form_error(form, default):
+    for field_name, errors in form.errors.items():
+        if not errors:
+            continue
+        message = str(errors[0])
+        field = form.fields.get(field_name)
+        return f"{field.label}: {message}" if field and field.label else message
+    return default
 
 
 def is_premium_user(user):
@@ -256,6 +281,9 @@ def serialize_user(user):
                 "subscription_end": profile.subscription_end if profile else None,
                 "user_agreement": profile.user_agreement if profile else False,
                 "is_active": profile.is_active if profile else user.is_active,
+                "email_verified": bool(profile.email_verified_at) if profile else bool(user.is_active),
+                "email_verified_at": profile.email_verified_at if profile else None,
+                "email_verification_pending": profile.email_verification_pending if profile else False,
             },
             "subscription": serialize_subscription(user),
         }
@@ -538,7 +566,11 @@ def login_api(request):
     data = parse_payload(request)
     form = UserLoginForm(data)
     if not form.is_valid():
-        return json_error("Проверьте логин и пароль", errors=form_errors(form))
+        non_field_errors = form.errors.as_data().get("__all__", [])
+        error_code = non_field_errors[0].code if non_field_errors else ""
+        message = str(non_field_errors[0].message) if non_field_errors else "Проверьте логин и пароль"
+        status = 403 if error_code in ("email_unverified", "account_disabled") else 401 if error_code == "invalid_login" else 400
+        return json_error(message, status=status, errors=form_errors(form))
 
     user = authenticate(
         username=form.cleaned_data.get("username"),
@@ -569,30 +601,159 @@ def register_api(request):
     data = parse_payload(request)
     form = UserRegistrationForm(data)
     if not form.is_valid():
-        return json_error("Не удалось зарегистрировать пользователя", errors=form_errors(form))
+        return json_error(
+            first_form_error(form, "Не удалось зарегистрировать пользователя"),
+            errors=form_errors(form),
+        )
 
-    new_user = form.save()
+    try:
+        with transaction.atomic():
+            new_user = form.save()
+            send_email_verification(new_user)
+    except Exception:
+        logger.exception("Registration email delivery failed")
+        return json_error(
+            "Не удалось отправить письмо подтверждения. Повторите попытку позже или свяжитесь с поддержкой.",
+            status=503,
+        )
+
     try:
         mark_visitor_converted(request, new_user)
     except Exception as exc:
         logger.info("Traffic conversion mark failed on registration: %s", exc)
 
-    user = authenticate(
-        username=form.cleaned_data["username"],
-        password=form.cleaned_data["password"],
-    )
-    if user:
-        login(request, user)
-
     return JsonResponse(
         {
             "success": True,
-            "auth": build_jwt_payload(user or new_user),
+            "requires_email_verification": True,
+            "email": new_user.email,
+            "message": "Регистрация завершена. Мы отправили ссылку подтверждения на указанный email.",
             "trial_days": 14,
             "subscription_plan": "Базовый",
-            "user": serialize_user(user or new_user),
-        }
+        },
+        status=201,
     )
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def verify_email_api(request):
+    data = parse_payload(request)
+    uid = data.get("uid")
+    token = data.get("token")
+    user = get_user_from_uid(uid)
+    if not user or not token:
+        return json_error("Ссылка подтверждения недействительна или устарела.", status=400)
+
+    try:
+        profile = user.profile
+    except Exception:
+        profile = None
+    if user.is_active and profile and profile.email_verified_at:
+        return JsonResponse({"success": True, "already_verified": True, "message": "Email уже подтверждён."})
+    if not profile or not profile.email_verification_pending or not email_verification_token_generator.check_token(user, token):
+        return json_error("Ссылка подтверждения недействительна или устарела.", status=400)
+
+    with transaction.atomic():
+        user = AuthUser.objects.select_for_update().get(pk=user.pk)
+        profile = UserProfile.objects.select_for_update().filter(user=user).first()
+        if not profile or not profile.email_verification_pending or not email_verification_token_generator.check_token(user, token):
+            return json_error("Ссылка подтверждения недействительна или устарела.", status=400)
+        user.is_active = True
+        user.save(update_fields=["is_active"])
+        profile.email_verified_at = timezone.now()
+        profile.email_verification_pending = False
+        profile.is_active = True
+        profile.save(update_fields=["email_verified_at", "email_verification_pending", "is_active"])
+
+    return JsonResponse({"success": True, "message": "Email подтверждён. Теперь можно войти в аккаунт."})
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def resend_email_verification_api(request):
+    data = parse_payload(request)
+    email = normalize_email(data.get("email"))
+    try:
+        validate_email(email)
+    except ValidationError:
+        return json_error("Введите корректный email.", status=400)
+
+    if email_action_allowed("verify", email, request):
+        users = AuthUser.objects.filter(
+            email__iexact=email,
+            is_active=False,
+            profile__email_verification_pending=True,
+        ).order_by("id")
+        for user in users:
+            try:
+                send_email_verification(user)
+            except Exception:
+                logger.exception("Verification email resend failed for user %s", user.pk)
+
+    return JsonResponse({"success": True, "message": EMAIL_VERIFICATION_RESEND_RESPONSE})
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def password_reset_request_api(request):
+    data = parse_payload(request)
+    email = normalize_email(data.get("email"))
+    try:
+        validate_email(email)
+    except ValidationError:
+        return json_error("Введите корректный email.", status=400)
+
+    if email_action_allowed("password-reset", email, request):
+        users = AuthUser.objects.filter(email__iexact=email, is_active=True).order_by("id")
+        for user in users:
+            if not user.has_usable_password():
+                continue
+            try:
+                send_password_reset(user)
+            except Exception:
+                logger.exception("Password reset email delivery failed for user %s", user.pk)
+
+    return JsonResponse({"success": True, "message": PASSWORD_RESET_RESPONSE})
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def password_reset_confirm_api(request):
+    data = parse_payload(request)
+    user = get_user_from_uid(data.get("uid"))
+    token = data.get("token")
+    if not user or not token or not user.is_active or not default_token_generator.check_token(user, token):
+        return json_error("Ссылка восстановления недействительна или устарела.", status=400)
+
+    form = SetPasswordForm(
+        user,
+        data={
+            "new_password1": data.get("password"),
+            "new_password2": data.get("password2"),
+        },
+    )
+    if not form.is_valid():
+        return json_error(first_form_error(form, "Проверьте новый пароль."), errors=form_errors(form))
+
+    with transaction.atomic():
+        user = AuthUser.objects.select_for_update().get(pk=user.pk)
+        if not default_token_generator.check_token(user, token):
+            return json_error("Ссылка восстановления недействительна или устарела.", status=400)
+        form = SetPasswordForm(
+            user,
+            data={
+                "new_password1": data.get("password"),
+                "new_password2": data.get("password2"),
+            },
+        )
+        if not form.is_valid():
+            return json_error(first_form_error(form, "Проверьте новый пароль."), errors=form_errors(form))
+        form.save()
+        revoke_user_refresh_tokens(user)
+
+    logout(request)
+    return JsonResponse({"success": True, "message": "Пароль изменён. Войдите с новым паролем."})
 
 
 @api_view(["POST"])

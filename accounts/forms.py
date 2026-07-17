@@ -1,7 +1,8 @@
 from django import forms
-from django.contrib.auth import get_user_model, authenticate
-from django.contrib.auth.hashers import check_password
+from django.contrib.auth import authenticate, get_user_model, password_validation
 from django.db import transaction
+
+from accounts.services import normalize_email
 
 User = get_user_model()
 
@@ -21,20 +22,28 @@ class UserLoginForm(forms.Form):
         username = self.cleaned_data.get('username')
         password = self.cleaned_data.get('password')
         if username and password:
-            qs = User.objects.filter(username=username)
-            if not qs.exists():
-                raise forms.ValidationError('Такого пользователя не существует')
-            
-            user = qs.first()
+            user = User.objects.filter(username=username).first()
+            if not user or not user.check_password(password):
+                raise forms.ValidationError('Неверный логин или пароль', code='invalid_login')
+
             if not user.is_active:
-                raise forms.ValidationError('Ваш аккаунт не активирован. Обратитесь к администратору.')
-            
-            if not check_password(password, user.password):
-                raise forms.ValidationError('Неверный пароль')
-                
-            user = authenticate(username=username, password=password)
-            if not user:
-                raise forms.ValidationError('Данный пользователь не активен')
+                try:
+                    email_verification_pending = bool(user.profile.email_verification_pending)
+                except Exception:
+                    email_verification_pending = False
+                if email_verification_pending:
+                    self.inactive_user = user
+                    raise forms.ValidationError(
+                        'Email не подтверждён. Проверьте почту или запросите письмо повторно.',
+                        code='email_unverified',
+                    )
+                raise forms.ValidationError(
+                    'Аккаунт отключён. Свяжитесь с поддержкой.',
+                    code='account_disabled',
+                )
+
+            if not authenticate(username=username, password=password):
+                raise forms.ValidationError('Неверный логин или пароль', code='invalid_login')
         return super().clean(*args, **kwargs)
 
 class UserRegistrationForm(forms.ModelForm):
@@ -89,8 +98,8 @@ class UserRegistrationForm(forms.ModelForm):
         fields = ('username', 'email', 'first_name', 'last_name')
 
     def clean_email(self):
-        email = self.cleaned_data.get('email')
-        if User.objects.filter(email=email).exists():
+        email = normalize_email(self.cleaned_data.get('email'))
+        if User.objects.filter(email__iexact=email).exists():
             raise forms.ValidationError('Пользователь с таким email уже существует')
         return email
 
@@ -102,9 +111,18 @@ class UserRegistrationForm(forms.ModelForm):
 
     def clean_password2(self):
         data = self.cleaned_data
-        if data['password'] != data['password2']:
+        password = data.get('password')
+        password2 = data.get('password2')
+        if password != password2:
             raise forms.ValidationError('Пароли не совпадают')
-        return data['password2']
+        candidate = User(
+            username=data.get('username', ''),
+            email=data.get('email', ''),
+            first_name=data.get('first_name', ''),
+            last_name=data.get('last_name', ''),
+        )
+        password_validation.validate_password(password, candidate)
+        return password2
     
     def save(self, commit=True):
         # Используем транзакцию для атомарности операций
@@ -113,6 +131,7 @@ class UserRegistrationForm(forms.ModelForm):
             user.email = self.cleaned_data['email']
             user.first_name = self.cleaned_data['first_name']
             user.last_name = self.cleaned_data['last_name']
+            user.is_active = False
             user.set_password(self.cleaned_data["password"])
             
             if commit:
@@ -124,13 +143,15 @@ class UserRegistrationForm(forms.ModelForm):
                     defaults={
                         'user_agreement': self.cleaned_data["user_agreement"],
                         'subscription_plan': 'beginner',
-                        'is_active': True
+                        'is_active': True,
+                        'email_verification_pending': True,
                     }
                 )
                 # Если профиль уже существовал, обновляем соглашение
                 if not created:
                     profile.user_agreement = self.cleaned_data["user_agreement"]
                     profile.subscription_plan = 'beginner'
+                    profile.email_verification_pending = True
                     profile.save()
 
                 # АКТИВАЦИЯ ПОДПИСКИ НА 14 ДНЕЙ

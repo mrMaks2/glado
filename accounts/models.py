@@ -15,6 +15,8 @@ class UserProfile(models.Model):
     user_agreement = models.BooleanField(default=False, verbose_name='Пользовательское соглашение')
     is_active = models.BooleanField(default=True, verbose_name='Активность пользователя')
     subscription_end = models.DateTimeField(null=True, blank=True, verbose_name='Окончание подписки')
+    email_verified_at = models.DateTimeField(null=True, blank=True, verbose_name='Email подтверждён')
+    email_verification_pending = models.BooleanField(default=False, verbose_name='Ожидает подтверждения email')
 
     class Meta:
         verbose_name = "Профиль пользователя"

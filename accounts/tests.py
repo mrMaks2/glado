@@ -3,6 +3,41 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
 
 
+class EmailVerificationMigrationTests(TransactionTestCase):
+    migrate_from = ("accounts", "0009_trafficsource_human_classification")
+    migrate_to = ("accounts", "0010_userprofile_email_verified_at")
+
+    def setUp(self):
+        executor = MigrationExecutor(connection)
+        self.latest_targets = executor.loader.graph.leaf_nodes()
+        executor.migrate([self.migrate_from])
+        self.old_apps = executor.loader.project_state([self.migrate_from]).apps
+        self.addCleanup(self._restore_latest_migrations)
+
+    def _restore_latest_migrations(self):
+        MigrationExecutor(connection).migrate(self.latest_targets)
+
+    def test_existing_active_accounts_remain_trusted(self):
+        User = self.old_apps.get_model("auth", "User")
+        UserProfile = self.old_apps.get_model("accounts", "UserProfile")
+        active_user = User.objects.create(username="existing-active", email="active@example.test", is_active=True)
+        inactive_user = User.objects.create(username="existing-disabled", email="disabled@example.test", is_active=False)
+        UserProfile.objects.create(user=active_user)
+        UserProfile.objects.create(user=inactive_user)
+
+        executor = MigrationExecutor(connection)
+        executor.migrate([self.migrate_to])
+        new_apps = executor.loader.project_state([self.migrate_to]).apps
+        UserProfile = new_apps.get_model("accounts", "UserProfile")
+
+        active_profile = UserProfile.objects.get(user_id=active_user.pk)
+        inactive_profile = UserProfile.objects.get(user_id=inactive_user.pk)
+        self.assertIsNotNone(active_profile.email_verified_at)
+        self.assertFalse(active_profile.email_verification_pending)
+        self.assertIsNone(inactive_profile.email_verified_at)
+        self.assertFalse(inactive_profile.email_verification_pending)
+
+
 class TrafficSourceMigrationTests(TransactionTestCase):
     migrate_from = ("accounts", "0008_alter_user_options_and_more")
     migrate_to = ("accounts", "0009_trafficsource_human_classification")
