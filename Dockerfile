@@ -1,16 +1,26 @@
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y \
-    chromium \
-    fonts-liberation \
-    libpq-dev \
-    gcc \
-    gettext \
-    netcat-openbsd \
-    && rm -rf /var/lib/apt/lists/* \
-    && apt-get clean
+RUN set -eux; \
+    sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+    installed=0; \
+    for attempt in 1 2 3; do \
+        if apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=30 update \
+            && apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=30 install -y --no-install-recommends --fix-missing \
+                chromium \
+                fonts-liberation \
+                gettext \
+                netcat-openbsd; then \
+            installed=1; \
+            break; \
+        fi; \
+        rm -rf /var/lib/apt/lists/*; \
+        sleep "$((attempt * 5))"; \
+    done; \
+    test "$installed" = 1; \
+    rm -rf /var/lib/apt/lists/*; \
+    apt-get clean
 
 ENV CHROME_PATH=/usr/bin/chromium
 ENV WB_PRICE_SOURCE=dom

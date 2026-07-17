@@ -1,0 +1,122 @@
+#!/bin/sh
+
+set -eu
+
+COMPOSE_FILE="docker-compose.yml"
+COMPOSE_ENV=".deploy.env"
+APP_ENV=".env"
+POSTGRES_ENV=".postgres.env"
+VERIFY_TIMEOUT="${VERIFY_TIMEOUT:-300}"
+rollback_available=0
+
+log() {
+    printf '%s\n' "$*"
+}
+
+compose() {
+    docker compose -f "$COMPOSE_FILE" --env-file "$COMPOSE_ENV" "$@"
+}
+
+cleanup_next_files() {
+    rm -f "$COMPOSE_FILE.next" "$COMPOSE_ENV.next" "$APP_ENV.next" "$POSTGRES_ENV.next"
+}
+
+backup_previous_release() {
+    if [ ! -f "$COMPOSE_FILE" ] || [ ! -f "$COMPOSE_ENV" ] || [ ! -f "$APP_ENV" ]; then
+        return
+    fi
+
+    cp -f "$COMPOSE_FILE" "$COMPOSE_FILE.previous"
+    cp -f "$COMPOSE_ENV" "$COMPOSE_ENV.previous"
+    cp -f "$APP_ENV" "$APP_ENV.previous"
+    rm -f "$POSTGRES_ENV.previous"
+    [ ! -f "$POSTGRES_ENV" ] || cp -f "$POSTGRES_ENV" "$POSTGRES_ENV.previous"
+    rollback_available=1
+}
+
+show_diagnostics() {
+    log "Deployment diagnostics:"
+    compose ps --all || true
+    compose logs --no-color --tail=200 db redis web worker beat || true
+    df -h || true
+    df -i || true
+    docker system df || true
+}
+
+rollback() {
+    if [ "$rollback_available" -ne 1 ]; then
+        log "Rollback is unavailable because no complete previous deployment was found."
+        return 1
+    fi
+
+    log "Deployment failed; restoring the previous backend release."
+    cp -f "$COMPOSE_FILE.previous" "$COMPOSE_FILE"
+    cp -f "$COMPOSE_ENV.previous" "$COMPOSE_ENV"
+    cp -f "$APP_ENV.previous" "$APP_ENV"
+
+    if [ -f "$POSTGRES_ENV.previous" ]; then
+        cp -f "$POSTGRES_ENV.previous" "$POSTGRES_ENV"
+    else
+        rm -f "$POSTGRES_ENV"
+    fi
+
+    chmod 600 "$COMPOSE_ENV" "$APP_ENV"
+    [ ! -f "$POSTGRES_ENV" ] || chmod 600 "$POSTGRES_ENV"
+
+    compose config --quiet
+    compose up -d --remove-orphans --wait --wait-timeout "$VERIFY_TIMEOUT"
+    compose ps
+    log "Previous backend release has been restored."
+}
+
+trap cleanup_next_files EXIT
+
+test -n "${BACKEND_IMAGE:-}" || {
+    log "BACKEND_IMAGE is required"
+    exit 1
+}
+test -f "$COMPOSE_FILE.next" || {
+    log "$COMPOSE_FILE.next is required"
+    exit 1
+}
+test -f "$APP_ENV.next" || {
+    log "$APP_ENV.next is required"
+    exit 1
+}
+
+for key in POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD; do
+    grep -q "^${key}=" "$APP_ENV.next" || {
+        log "$APP_ENV.next does not contain $key"
+        exit 1
+    }
+done
+
+grep -E '^(POSTGRES_DB|POSTGRES_USER|POSTGRES_PASSWORD)=' "$APP_ENV.next" > "$POSTGRES_ENV.next"
+test "$(wc -l < "$POSTGRES_ENV.next")" -eq 3
+printf 'BACKEND_IMAGE=%s\n' "$BACKEND_IMAGE" > "$COMPOSE_ENV.next"
+chmod 600 "$COMPOSE_ENV.next" "$APP_ENV.next" "$POSTGRES_ENV.next"
+
+BACKEND_ENV_PATH="$APP_ENV.next" POSTGRES_ENV_PATH="$POSTGRES_ENV.next" \
+    docker compose -f "$COMPOSE_FILE.next" --env-file "$COMPOSE_ENV.next" config --quiet
+BACKEND_ENV_PATH="$APP_ENV.next" POSTGRES_ENV_PATH="$POSTGRES_ENV.next" \
+    docker compose -f "$COMPOSE_FILE.next" --env-file "$COMPOSE_ENV.next" pull
+
+backup_previous_release
+
+status=0
+if mv -f "$COMPOSE_FILE.next" "$COMPOSE_FILE" && \
+   mv -f "$COMPOSE_ENV.next" "$COMPOSE_ENV" && \
+   mv -f "$APP_ENV.next" "$APP_ENV" && \
+   mv -f "$POSTGRES_ENV.next" "$POSTGRES_ENV" && \
+   chmod 600 "$COMPOSE_ENV" "$APP_ENV" "$POSTGRES_ENV" && \
+   compose up -d --remove-orphans --wait --wait-timeout "$VERIFY_TIMEOUT"; then
+    compose ps
+    docker image prune -af
+    exit 0
+else
+    status=$?
+fi
+
+show_diagnostics
+rollback || true
+exit "$status"
