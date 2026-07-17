@@ -157,6 +157,12 @@ def deduplicate_existing_people(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
+    # PostgreSQL cannot add indexes or constraints while DELETE statements
+    # from the data cleanup still have pending FK trigger events in the same
+    # transaction. Keep each data operation atomic, but commit it before the
+    # following schema operations.
+    atomic = False
+
     dependencies = [
         ("accounts", "0008_alter_user_options_and_more"),
     ]
@@ -182,8 +188,16 @@ class Migration(migrations.Migration):
                 verbose_name="URL предыдущей страницы",
             ),
         ),
-        migrations.RunPython(classify_existing_visitors, migrations.RunPython.noop),
-        migrations.RunPython(deduplicate_existing_people, migrations.RunPython.noop),
+        migrations.RunPython(
+            classify_existing_visitors,
+            migrations.RunPython.noop,
+            atomic=True,
+        ),
+        migrations.RunPython(
+            deduplicate_existing_people,
+            migrations.RunPython.noop,
+            atomic=True,
+        ),
         migrations.AddIndex(
             model_name="trafficsource",
             index=models.Index(

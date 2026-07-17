@@ -123,7 +123,22 @@ backend:deploy-stage:
     - scp -i "$HOME/.ssh/deploy_key" -P "${DEPLOY_PORT:-22}" docker-compose.stage.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/docker-compose.yml"
     - scp -i "$HOME/.ssh/deploy_key" -P "${DEPLOY_PORT:-22}" app-stg.env "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/.env.next"
     - printf '%s' "$CI_REGISTRY_PASSWORD" | ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "docker login '$CI_REGISTRY' --username '$CI_REGISTRY_USER' --password-stdin"
-    - ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_ROOT/backend' && mv .env.next .env && chmod 600 .env && printf 'BACKEND_IMAGE=%s\n' '$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA' > .deploy.env && docker compose --env-file .deploy.env pull && docker compose --env-file .deploy.env up -d --remove-orphans && docker compose --env-file .deploy.env ps && docker image prune -af --filter 'until=168h'"
+    - |
+      ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" \
+        "cd '$DEPLOY_ROOT/backend' && \
+        mv .env.next .env && \
+        chmod 600 .env && \
+        printf 'BACKEND_IMAGE=%s\n' '$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA' > .deploy.env && \
+        docker compose --env-file .deploy.env pull && \
+        if docker compose --env-file .deploy.env up -d --remove-orphans; then \
+          docker compose --env-file .deploy.env ps && \
+          docker image prune -af --filter 'until=168h'; \
+        else \
+          status=\$?; \
+          docker compose --env-file .deploy.env ps --all; \
+          docker compose --env-file .deploy.env logs --no-color --tail=200 web; \
+          exit \$status; \
+        fi"
   after_script:
     - rm -f app-stg.env "$HOME/.ssh/deploy_key"
   rules:
