@@ -13,9 +13,9 @@ class ProductCardSnapshotAdmin(admin.ModelAdmin):
 
 @admin.register(ProductCardMediaVersion)
 class ProductCardMediaVersionAdmin(admin.ModelAdmin):
-    list_display = ("nm_id", "photo_number", "status", "user", "token", "size", "created_at")
-    list_filter = ("status", "created_at")
-    search_fields = ("nm_id", "original_name", "sha256", "user__username", "token__token_name")
+    list_display = ("nm_id", "media_type", "photo_number", "status", "user", "token", "size", "created_at")
+    list_filter = ("media_type", "status", "created_at")
+    search_fields = ("nm_id", "original_name", "source_url", "sha256", "user__username", "token__token_name")
     readonly_fields = (
         "storage_key",
         "file",
@@ -23,6 +23,7 @@ class ProductCardMediaVersionAdmin(admin.ModelAdmin):
         "content_type",
         "size",
         "sha256",
+        "source_url",
         "status",
         "wb_response",
         "error",

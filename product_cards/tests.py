@@ -1,4 +1,5 @@
 import tempfile
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.contrib.auth.models import User
@@ -90,6 +91,77 @@ class ProductCardHistoryTests(TestCase):
             ["https://storage.example.test/signed/photo.webp?signature=fresh"],
         )
 
+    @patch("product_cards.services._archive_remote_product_video")
+    def test_changed_video_urls_create_snapshots_and_history(self, archive_video_mock):
+        archive_video_mock.side_effect = lambda token, nm_id, url: SimpleNamespace(
+            file=SimpleNamespace(name=f"product-cards/video/{url.rsplit('/', 1)[-1]}")
+        )
+        base_card = {
+            "nmID": 123,
+            "vendorCode": "vendor",
+            "video": "https://example.test/old.mp4",
+        }
+        record_product_card_snapshot(self.user, self.token, base_card)
+        record_product_card_snapshot(
+            self.user,
+            self.token,
+            {**base_card, "video": "https://example.test/new.mp4"},
+        )
+
+        history = get_product_card_history(self.user, self.token, 123)
+
+        self.assertEqual(ProductCardSnapshot.objects.filter(user=self.user, nm_id="123").count(), 2)
+        self.assertEqual(
+            [snapshot["video_identity"] for snapshot in history],
+            ["https://example.test/old.mp4", "https://example.test/new.mp4"],
+        )
+        self.assertNotIn("Видео", history[0]["parameters"])
+
+    @patch(
+        "product_cards.services.default_storage.url",
+        return_value="https://storage.example.test/signed/video.mp4?signature=fresh",
+    )
+    def test_history_generates_renderable_url_for_archived_video(self, storage_url_mock):
+        card = {
+            "nmID": 123,
+            "vendorCode": "vendor",
+            "video": "https://wb.example.test/video.mp4",
+            "video_s3_key": "product-cards/user-1/video/archive.mp4",
+        }
+        record_product_card_snapshot(self.user, self.token, card)
+
+        history = get_product_card_history(self.user, self.token, 123)
+
+        storage_url_mock.assert_called_once_with("product-cards/user-1/video/archive.mp4")
+        self.assertEqual(history[0]["video"], "https://storage.example.test/signed/video.mp4?signature=fresh")
+        self.assertEqual(history[0]["video_identity"], "https://wb.example.test/video.mp4")
+
+    @patch("product_cards.services.requests.get")
+    def test_remote_product_video_is_archived_with_snapshot(self, get_mock):
+        response = Mock()
+        response.headers = {"Content-Type": "video/mp4", "Content-Length": "13"}
+        response.iter_content.return_value = [b"video-content"]
+        get_mock.return_value = response
+        card = {
+            "nmID": 123,
+            "vendorCode": "vendor",
+            "video": "https://wb.example.test/video.mp4",
+        }
+
+        with tempfile.TemporaryDirectory() as media_root:
+            with override_settings(
+                MEDIA_ROOT=media_root,
+                STORAGES={"default": {"BACKEND": "django.core.files.storage.FileSystemStorage"}},
+            ):
+                snapshot = record_product_card_snapshot(self.user, self.token, card)
+
+        version = ProductCardMediaVersion.objects.get(media_type="video", source_url=card["video"])
+        self.assertEqual(snapshot.data["video_s3_key"], version.file.name)
+        self.assertEqual(version.size, len(b"video-content"))
+        self.assertEqual(version.status, "stored")
+        get_mock.assert_called_once_with(card["video"], stream=True, timeout=(10, 60))
+        response.close.assert_called_once()
+
     @patch("product_cards.services.requests.post")
     def test_uploaded_media_is_archived_before_wb_request(self, post_mock):
         post_mock.return_value = Mock(
@@ -112,3 +184,43 @@ class ProductCardHistoryTests(TestCase):
         self.assertEqual(version.original_name, "photo.jpg")
         self.assertTrue(version.sha256)
         post_mock.assert_called_once()
+
+    @patch("product_cards.services.requests.post")
+    def test_uploaded_video_uses_video_rules_and_is_archived(self, post_mock):
+        post_mock.return_value = Mock(
+            status_code=200,
+            content=b'{"error": false}',
+            json=lambda: {"error": False},
+        )
+        upload = SimpleUploadedFile("video.mp4", b"video-content", content_type="video/mp4")
+
+        with tempfile.TemporaryDirectory() as media_root:
+            with override_settings(
+                MEDIA_ROOT=media_root,
+                STORAGES={"default": {"BACKEND": "django.core.files.storage.FileSystemStorage"}},
+            ):
+                result = upload_product_media(self.token, upload, 123, 12)
+
+        version = ProductCardMediaVersion.objects.get(id=result["archive"]["id"])
+        self.assertEqual(version.media_type, "video")
+        self.assertEqual(version.photo_number, 1)
+        self.assertEqual(result["archive"]["media_type"], "video")
+        self.assertEqual(post_mock.call_args.kwargs["headers"]["X-Photo-Number"], "1")
+
+    @patch("product_cards.services.requests.post")
+    @patch("product_cards.services.is_demo_token", return_value=True)
+    def test_demo_video_is_archived_without_wb_request(self, is_demo_mock, post_mock):
+        upload = SimpleUploadedFile("demo.mp4", b"demo-video", content_type="video/mp4")
+
+        with tempfile.TemporaryDirectory() as media_root:
+            with override_settings(
+                MEDIA_ROOT=media_root,
+                STORAGES={"default": {"BACKEND": "django.core.files.storage.FileSystemStorage"}},
+            ):
+                result = upload_product_media(self.token, upload, 123, 1)
+
+        version = ProductCardMediaVersion.objects.get(id=result["archive"]["id"])
+        self.assertEqual(version.media_type, "video")
+        self.assertEqual(version.wb_response, {"demo": True, "wb_called": False})
+        is_demo_mock.assert_called_once_with(self.token)
+        post_mock.assert_not_called()

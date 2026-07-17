@@ -6,9 +6,10 @@ from api_tokens.models import UserWBToken
 
 def product_card_media_upload_to(instance, filename):
     extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else "bin"
+    media_type = getattr(instance, "media_type", "photo") or "photo"
     return (
         f"product-cards/user-{instance.user_id}/token-{instance.token_id or 'deleted'}/"
-        f"nm-{instance.nm_id}/{instance.storage_key}.{extension}"
+        f"nm-{instance.nm_id}/{media_type}/{instance.storage_key}.{extension}"
     )
 
 
@@ -50,6 +51,10 @@ class ProductCardSnapshot(models.Model):
 
 
 class ProductCardMediaVersion(models.Model):
+    MEDIA_TYPE_CHOICES = [
+        ("photo", "Фотография"),
+        ("video", "Видео"),
+    ]
     STATUS_CHOICES = [
         ("stored", "Сохранён в хранилище"),
         ("uploaded", "Передан в Wildberries"),
@@ -69,6 +74,12 @@ class ProductCardMediaVersion(models.Model):
         related_name="product_card_media_versions",
     )
     nm_id = models.CharField(max_length=32, db_index=True)
+    media_type = models.CharField(
+        max_length=16,
+        choices=MEDIA_TYPE_CHOICES,
+        default="photo",
+        db_index=True,
+    )
     photo_number = models.PositiveIntegerField(default=1)
     storage_key = models.CharField(max_length=32, editable=False)
     file = models.FileField(upload_to=product_card_media_upload_to, max_length=500)
@@ -76,6 +87,7 @@ class ProductCardMediaVersion(models.Model):
     content_type = models.CharField(max_length=120, blank=True, default="")
     size = models.PositiveBigIntegerField(default=0)
     sha256 = models.CharField(max_length=64, db_index=True)
+    source_url = models.CharField(max_length=2048, blank=True, default="")
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="stored", db_index=True)
     wb_response = models.JSONField(default=dict, blank=True)
     error = models.TextField(blank=True, default="")
@@ -89,4 +101,4 @@ class ProductCardMediaVersion(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.nm_id} media #{self.photo_number} @ {self.created_at:%Y-%m-%d %H:%M}"
+        return f"{self.nm_id} {self.media_type} #{self.photo_number} @ {self.created_at:%Y-%m-%d %H:%M}"
