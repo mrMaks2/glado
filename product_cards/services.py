@@ -5,6 +5,7 @@ import uuid
 from datetime import timedelta
 
 import requests
+from django.core.files.storage import default_storage
 from django.db import IntegrityError
 from django.utils import timezone
 
@@ -94,6 +95,42 @@ def _first_url(photo):
     )
 
 
+def _product_card_media_urls(card):
+    """Return one current, renderable URL for every ordered product photo."""
+    urls = []
+    for photo in (card or {}).get("photos") or []:
+        if not isinstance(photo, dict):
+            continue
+
+        candidates = []
+        storage_key = str(photo.get("s3_key") or "").strip()
+        if storage_key:
+            try:
+                candidates.append(default_storage.url(storage_key))
+            except Exception:
+                logger.exception("Could not create storage URL for product photo %s", storage_key)
+
+        candidates.extend(
+            (
+                photo.get("big"),
+                photo.get("c516x688"),
+                photo.get("square"),
+                _first_url(photo),
+            )
+        )
+        url = next(
+            (
+                candidate
+                for candidate in candidates
+                if isinstance(candidate, str) and candidate.startswith(("http://", "https://"))
+            ),
+            "",
+        )
+        if url:
+            urls.append(url)
+    return urls
+
+
 def _compact_string(value):
     if value in (None, ""):
         return ""
@@ -112,7 +149,6 @@ def _compact_string(value):
 
 def build_product_card_parameters(card):
     dimensions = card.get("dimensions") or {}
-    photos = card.get("photos") or []
     sizes = card.get("sizes") or []
     characteristics = card.get("characteristics") or []
 
@@ -128,7 +164,6 @@ def build_product_card_parameters(card):
         "Высота, см": _compact_string(dimensions.get("height")),
         "Вес брутто, кг": _compact_string(dimensions.get("weightBrutto")),
         "Статус КИЗ": _compact_string(card.get("needKiz")),
-        "Фото, шт": _compact_string(len(photos)),
         "Видео": _compact_string("Есть" if card.get("video") else "Нет"),
     }
 
@@ -260,6 +295,7 @@ def get_product_card_history(user, token, nm_id, limit=PRODUCT_CARD_HISTORY_MAX_
                 "date_key": captured_at.strftime("%Y-%m-%d"),
                 "date_label": captured_at.strftime("%d.%m.%Y"),
                 "parameters": snapshot.parameters or {},
+                "media": _product_card_media_urls(snapshot.data or {}),
             }
         )
     return history
