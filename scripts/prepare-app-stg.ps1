@@ -120,6 +120,21 @@ if ([string]::IsNullOrWhiteSpace($s3SecretKey)) {
 
 $secureValue = if ($stageUri.Scheme -eq "https") { "True" } else { "False" }
 $stageBaseUrl = $StageUrl.TrimEnd("/")
+$metricsToken = if (
+    $sourceValues.ContainsKey("METRICS_TOKEN") -and
+    -not [string]::IsNullOrWhiteSpace($sourceValues["METRICS_TOKEN"])
+) {
+    [string]$sourceValues["METRICS_TOKEN"]
+} else {
+    $randomBytes = New-Object byte[] 32
+    $random = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $random.GetBytes($randomBytes)
+    } finally {
+        $random.Dispose()
+    }
+    -join ($randomBytes | ForEach-Object { $_.ToString("x2") })
+}
 
 $sections = @(
     [ordered]@{
@@ -187,6 +202,8 @@ $sections = @(
         CSRF_COOKIE_SECURE = $secureValue
         JWT_ACCESS_MINUTES = if ($sourceValues.ContainsKey("JWT_ACCESS_MINUTES")) { [string]$sourceValues["JWT_ACCESS_MINUTES"] } else { "30" }
         JWT_REFRESH_DAYS = if ($sourceValues.ContainsKey("JWT_REFRESH_DAYS")) { [string]$sourceValues["JWT_REFRESH_DAYS"] } else { "7" }
+        METRICS_TOKEN = $metricsToken
+        SENTRY_DSN = if ($sourceValues.ContainsKey("SENTRY_DSN")) { [string]$sourceValues["SENTRY_DSN"] } else { "" }
     }
 )
 

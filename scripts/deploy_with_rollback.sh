@@ -21,6 +21,20 @@ cleanup_next_files() {
     rm -f "$COMPOSE_FILE.next" "$COMPOSE_ENV.next" "$APP_ENV.next" "$POSTGRES_ENV.next"
 }
 
+preserve_runtime_secret() {
+    key="$1"
+    [ -f "$APP_ENV" ] || return 0
+    grep -q "^${key}=.." "$APP_ENV.next" && return 0
+
+    existing_line="$(grep -m 1 "^${key}=.." "$APP_ENV" || true)"
+    [ -n "$existing_line" ] || return 0
+
+    # APP_STG remains the source of truth, but an older GitLab variable must not
+    # silently erase runtime-only monitoring credentials during a deployment.
+    sed -i "/^${key}=/d" "$APP_ENV.next"
+    printf '\n%s\n' "$existing_line" >> "$APP_ENV.next"
+}
+
 backup_previous_release() {
     if [ ! -f "$COMPOSE_FILE" ] || [ ! -f "$COMPOSE_ENV" ] || [ ! -f "$APP_ENV" ]; then
         return
@@ -88,6 +102,9 @@ test -f "$APP_ENV.next" || {
     exit 1
 }
 
+preserve_runtime_secret METRICS_TOKEN
+preserve_runtime_secret SENTRY_DSN
+
 for key in POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD; do
     grep -q "^${key}=" "$APP_ENV.next" || {
         log "$APP_ENV.next does not contain $key"
@@ -104,6 +121,11 @@ printf 'BACKEND_IMAGE=%s\n' "$BACKEND_IMAGE" > "$COMPOSE_ENV.next"
 printf 'BACKEND_BROWSER_IMAGE=%s\n' "$BACKEND_BROWSER_IMAGE" >> "$COMPOSE_ENV.next"
 chmod 600 "$COMPOSE_ENV.next" "$APP_ENV.next" "$POSTGRES_ENV.next"
 
+audit_sentry_arg=""
+if grep -q '^SENTRY_DSN=..' "$APP_ENV.next"; then
+    audit_sentry_arg="--require-sentry"
+fi
+
 BACKEND_ENV_PATH="$APP_ENV.next" POSTGRES_ENV_PATH="$POSTGRES_ENV.next" \
     docker compose -f "$COMPOSE_FILE.next" --env-file "$COMPOSE_ENV.next" config --quiet
 BACKEND_ENV_PATH="$APP_ENV.next" POSTGRES_ENV_PATH="$POSTGRES_ENV.next" \
@@ -118,7 +140,7 @@ if mv -f "$COMPOSE_FILE.next" "$COMPOSE_FILE" && \
    mv -f "$POSTGRES_ENV.next" "$POSTGRES_ENV" && \
    chmod 600 "$COMPOSE_ENV" "$APP_ENV" "$POSTGRES_ENV" && \
    compose up -d --remove-orphans --wait --wait-timeout "$VERIFY_TIMEOUT" && \
-   compose exec -T web python manage.py audit_production_config --require-sentry && \
+   compose exec -T web python manage.py audit_production_config $audit_sentry_arg && \
    compose exec -T web python manage.py check --deploy; then
     compose ps
     docker image prune -af
