@@ -99,6 +99,17 @@ backend:test:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH'
 
+secrets:scan:
+  stage: test
+  image:
+    name: zricethezav/gitleaks:v8.24.2
+    entrypoint: [""]
+  script:
+    - gitleaks git --redact --no-banner --verbose .
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+
 backend:image:
   stage: build
   image: docker:27-cli
@@ -111,9 +122,12 @@ backend:image:
   before_script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
   script:
-    - docker build --pull --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" --tag "$CI_REGISTRY_IMAGE:develop" .
+    - docker build --pull --target runtime --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" --tag "$CI_REGISTRY_IMAGE:develop" .
+    - docker build --target browser --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA-browser" --tag "$CI_REGISTRY_IMAGE:develop-browser" .
     - docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
     - docker push "$CI_REGISTRY_IMAGE:develop"
+    - docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA-browser"
+    - docker push "$CI_REGISTRY_IMAGE:develop-browser"
   rules:
     - if: '$CI_COMMIT_BRANCH == "develop"'
 
@@ -141,9 +155,11 @@ backend:deploy-stage:
     - ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_ROOT/backend' && (docker network inspect glado-stage-network >/dev/null 2>&1 || docker network create glado-stage-network)"
     - scp -i "$HOME/.ssh/deploy_key" -P "${DEPLOY_PORT:-22}" docker-compose.stage.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/docker-compose.yml.next"
     - scp -i "$HOME/.ssh/deploy_key" -P "${DEPLOY_PORT:-22}" scripts/deploy_with_rollback.sh "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/.deploy-backend.sh"
+    - ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_ROOT/backend/scripts'"
+    - scp -i "$HOME/.ssh/deploy_key" -P "${DEPLOY_PORT:-22}" scripts/backup_postgres.sh scripts/verify_postgres_restore.sh scripts/run_backup_loop.sh scripts/run_restore_check_loop.sh scripts/run_offsite_backup_loop.sh "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/scripts/"
     - scp -i "$HOME/.ssh/deploy_key" -P "${DEPLOY_PORT:-22}" app-stg.env "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/.env.next"
     - printf '%s' "$CI_REGISTRY_PASSWORD" | ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "docker login '$CI_REGISTRY' --username '$CI_REGISTRY_USER' --password-stdin"
-    - ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_ROOT/backend' && BACKEND_IMAGE='$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA' sh .deploy-backend.sh"
+    - ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_ROOT/backend' && BACKEND_IMAGE='$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA' BACKEND_BROWSER_IMAGE='$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA-browser' sh .deploy-backend.sh"
   after_script:
     - rm -f app-stg.env "$HOME/.ssh/deploy_key"
   rules:

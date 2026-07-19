@@ -37,7 +37,7 @@ backup_previous_release() {
 show_diagnostics() {
     log "Deployment diagnostics:"
     compose ps --all || true
-    compose logs --no-color --tail=200 db redis web worker beat || true
+    compose logs --no-color --tail=200 db redis web worker-api worker-stats worker-automation worker-browser worker-long beat postgres-backup postgres-restore-check postgres-backup-offsite || true
     df -h || true
     df -i || true
     docker system df || true
@@ -75,6 +75,10 @@ test -n "${BACKEND_IMAGE:-}" || {
     log "BACKEND_IMAGE is required"
     exit 1
 }
+test -n "${BACKEND_BROWSER_IMAGE:-}" || {
+    log "BACKEND_BROWSER_IMAGE is required"
+    exit 1
+}
 test -f "$COMPOSE_FILE.next" || {
     log "$COMPOSE_FILE.next is required"
     exit 1
@@ -92,8 +96,12 @@ for key in POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD; do
 done
 
 grep -E '^(POSTGRES_DB|POSTGRES_USER|POSTGRES_PASSWORD)=' "$APP_ENV.next" > "$POSTGRES_ENV.next"
-test "$(wc -l < "$POSTGRES_ENV.next")" -eq 3
+grep -E '^(BACKUP_RETENTION_DAYS|BACKUP_INTERVAL_SECONDS|BACKUP_MAX_AGE_SECONDS|RESTORE_CHECK_INTERVAL_SECONDS|RESTORE_CHECK_MAX_AGE_SECONDS)=' "$APP_ENV.next" >> "$POSTGRES_ENV.next" || true
+for key in POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD; do
+    grep -q "^${key}=" "$POSTGRES_ENV.next"
+done
 printf 'BACKEND_IMAGE=%s\n' "$BACKEND_IMAGE" > "$COMPOSE_ENV.next"
+printf 'BACKEND_BROWSER_IMAGE=%s\n' "$BACKEND_BROWSER_IMAGE" >> "$COMPOSE_ENV.next"
 chmod 600 "$COMPOSE_ENV.next" "$APP_ENV.next" "$POSTGRES_ENV.next"
 
 BACKEND_ENV_PATH="$APP_ENV.next" POSTGRES_ENV_PATH="$POSTGRES_ENV.next" \
@@ -109,7 +117,9 @@ if mv -f "$COMPOSE_FILE.next" "$COMPOSE_FILE" && \
    mv -f "$APP_ENV.next" "$APP_ENV" && \
    mv -f "$POSTGRES_ENV.next" "$POSTGRES_ENV" && \
    chmod 600 "$COMPOSE_ENV" "$APP_ENV" "$POSTGRES_ENV" && \
-   compose up -d --remove-orphans --wait --wait-timeout "$VERIFY_TIMEOUT"; then
+   compose up -d --remove-orphans --wait --wait-timeout "$VERIFY_TIMEOUT" && \
+   compose exec -T web python manage.py audit_production_config --require-sentry && \
+   compose exec -T web python manage.py check --deploy; then
     compose ps
     docker image prune -af
     exit 0

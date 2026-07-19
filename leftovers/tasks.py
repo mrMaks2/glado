@@ -3,6 +3,7 @@ from celery import shared_task
 import logging
 from statistics_app.tasks import make_async_request
 from api_tokens.models import UserWBToken
+from catalog.services import normalized_article_ids
 import aiohttp
 import asyncio
 from asgiref.sync import sync_to_async
@@ -132,7 +133,7 @@ def get_jwt_token_by_cab_num_async(cab_num):
 def get_leftovers_token_context_async(cab_num):
     try:
         token_obj = UserWBToken.objects.select_related('user').get(id=cab_num, is_active=True)
-        return token_obj.wb_api_token, token_obj.articul_numbers or []
+        return token_obj.wb_api_token, normalized_article_ids(token_obj)
     except UserWBToken.DoesNotExist:
         logger.error(f"Token with ID {cab_num} not found or inactive")
         return None, []

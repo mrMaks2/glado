@@ -1,5 +1,6 @@
 from django.shortcuts import redirect
 from django.contrib import messages
+from accounts.entitlements import has_entitlement
 
 class SubscriptionMiddleware:
     def __init__(self, get_response):
@@ -23,10 +24,7 @@ class SubscriptionMiddleware:
                 request.path.startswith(url) for url in self.subscription_required_urls
             )
             
-            if requires_subscription and not (
-                request.user.has_active_subscription() or 
-                request.user.subscription_plan not in ['free', 'expired']
-            ):
+            if requires_subscription and not has_entitlement(request.user):
                 messages.error(request, 'Для доступа к этому разделу требуется активная подписка.')
                 return redirect('payments:subscription_plans')
         

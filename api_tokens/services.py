@@ -1,6 +1,9 @@
 import logging
 
+from django.core.exceptions import ObjectDoesNotExist
+from django.db import DatabaseError
 from django.utils import timezone
+from kombu.exceptions import OperationalError
 
 from statistics_app.tasks import process_single_user_token
 
@@ -24,6 +27,12 @@ def prepare_token_initial_sync(token):
             "updated_at",
         ]
     )
+    try:
+        from catalog.services import sync_token_catalog
+
+        sync_token_catalog(token)
+    except (DatabaseError, ObjectDoesNotExist):
+        logger.exception("Could not sync normalized catalog for WB token %s", token.id)
 
 
 def schedule_token_initial_sync(token):
@@ -31,7 +40,7 @@ def schedule_token_initial_sync(token):
     interval = 30 if token.has_jem else 7
     try:
         task = process_single_user_token.apply_async(args=[token.id, interval])
-    except Exception as exc:
+    except OperationalError as exc:
         token.initial_sync_status = "failed"
         token.initial_sync_error = f"Не удалось поставить первичную синхронизацию в очередь: {exc}"
         token.initial_sync_completed_at = timezone.now()

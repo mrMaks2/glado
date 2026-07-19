@@ -3,12 +3,15 @@ import os
 import uuid
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError
 from django.core.cache import cache
 from django.db.models import Sum
 from django.utils import timezone
 
-from common.wb_api import WBAPIError, is_demo_token, number, resolve_wb_seller_id, wb_request
+from common.wb_api import WBAPIError, get_accessible_wb_tokens, is_demo_token, number, resolve_wb_seller_id, wb_request
 from common.wb_dom_parser import WBDOMParserError, parse_wb_dom_prices
+from accounts.entitlements import plan_limit
+from catalog.services import normalized_article_ids
 from statistics_app.models import Statics
 from unit_economics.models import ProductCost
 
@@ -95,7 +98,7 @@ def split_articles(value):
 
 def known_articles(user, token, payload=None, *, max_articles=None):
     # The token database list is authoritative for repricer configuration and parsing.
-    articles = split_articles(token.articul_numbers or [])
+    articles = normalized_article_ids(token)
 
     if max_articles:
         return articles[: int(max_articles)]
@@ -104,7 +107,7 @@ def known_articles(user, token, payload=None, *, max_articles=None):
 
 def product_names(user, token):
     rows = (
-        Statics.objects.filter(user=user, token=token)
+        Statics.objects.filter(token=token)
         .exclude(product_name="")
         .order_by("-date")
         .values("article_number_WB", "product_name")
@@ -406,7 +409,7 @@ def serialize_repricer_log(log):
 
 
 def get_or_create_repricer_rule(user, token):
-    rule, _ = RepricerRule.objects.get_or_create(user=user, token=token, name="Репрайсер WB")
+    rule, _ = RepricerRule.objects.get_or_create(user=token.user, token=token, name="Репрайсер WB")
     sync_repricer_article_rules(rule)
     return rule
 
@@ -428,6 +431,15 @@ def update_repricer_rule(rule, data):
     requested_articles = data.get("articles") or []
     if not isinstance(requested_articles, list):
         requested_articles = []
+
+    enabled_ids = {
+        str(item.get("article_id") or "").strip()
+        for item in requested_articles
+        if isinstance(item, dict) and boolean_value(item.get("is_enabled"), False)
+    }
+    enabled_limit = plan_limit(rule.user, "repricer_skus", default=0)
+    if enabled_limit is not None and len(enabled_ids) > enabled_limit:
+        raise ValidationError(f"Тариф разрешает включить репрайсер максимум для {enabled_limit} товаров")
 
     valid_strategies = {choice[0] for choice in RepricerArticleRule.STRATEGY_CHOICES}
     for item in requested_articles:
@@ -475,7 +487,7 @@ def update_repricer_rule(rule, data):
 def latest_repricer_logs(user, limit=30):
     return [
         serialize_repricer_log(log)
-        for log in RepricerLog.objects.filter(user=user).select_related("token", "rule").order_by("-created_at")[:limit]
+        for log in RepricerLog.objects.filter(token__in=get_accessible_wb_tokens(user)).select_related("token", "rule").order_by("-created_at")[:limit]
     ]
 
 
@@ -607,7 +619,7 @@ def upload_reprice_task(rule, decisions):
     return wb_request("POST", UPLOAD_PRICES_URL, rule.token.wb_api_token, json=payload, timeout=40, expected=(200,))
 
 
-def run_repricer_rule(rule, *, dry_run=True):
+def run_repricer_rule(rule, *, dry_run=True, prepared=None):
     article_rules = [item for item in sync_repricer_article_rules(rule) if item.is_enabled]
     article_ids = [item.article_id for item in article_rules]
     if not article_rules:
@@ -617,18 +629,23 @@ def run_repricer_rule(rule, *, dry_run=True):
             "external_error": "В токене нет включённых артикулов для репрайсера",
         }
 
-    rows, price_source, price_source_error = fetch_price_rows(
-        rule.user,
-        rule.token,
-        {"article_ids": article_ids},
-    )
-    row_map = {str(row.get("article")): row for row in rows}
-    costs = cost_map_for_articles(rule.user, article_ids)
-    decisions = []
-    for article_rule in article_rules:
-        article = article_rule.article_id
-        row = row_map.get(article) or {"article": article, "status": "not_found"}
-        decisions.append(decide_reprice(row, article_rule, costs))
+    if prepared is not None:
+        decisions = list(prepared.get("decisions") or [])
+        price_source = prepared.get("price_source") or "wb_dom"
+        price_source_error = prepared.get("price_source_error") or ""
+    else:
+        rows, price_source, price_source_error = fetch_price_rows(
+            rule.user,
+            rule.token,
+            {"article_ids": article_ids},
+        )
+        row_map = {str(row.get("article")): row for row in rows}
+        costs = cost_map_for_articles(rule.user, article_ids)
+        decisions = []
+        for article_rule in article_rules:
+            article = article_rule.article_id
+            row = row_map.get(article) or {"article": article, "status": "not_found"}
+            decisions.append(decide_reprice(row, article_rule, costs))
 
     status = "preview" if dry_run else "sent"
     external_error = ""
@@ -682,6 +699,8 @@ def run_repricer_rule(rule, *, dry_run=True):
 
 
 def process_enabled_repricer_rules():
+    from workspaces.automation import AutomationBlocked, ensure_automation_allowed, policy_for_token, record_automation_run
+
     results = []
     rules = RepricerRule.objects.select_related("user", "token").filter(
         is_enabled=True,
@@ -690,8 +709,39 @@ def process_enabled_repricer_rules():
     )
     for rule in rules:
         try:
-            result = run_repricer_rule(rule, dry_run=False)
+            policy = policy_for_token(rule.token, "repricer")
+            preview = run_repricer_rule(rule, dry_run=True)
+            entity_changes = [
+                {
+                    "entity_id": item.get("article_id"),
+                    "percent": abs(item["new_price"] - item["old_price"]) / item["old_price"] * 100,
+                }
+                for item in preview.get("decisions", [])
+                if item.get("old_price")
+            ]
+            ensure_automation_allowed(
+                policy,
+                dry_run=False,
+                change_percent=max((item["percent"] for item in entity_changes), default=0),
+                entity_changes=entity_changes,
+                target_values=[item.get("new_price") for item in preview.get("decisions", [])],
+            )
+            result = run_repricer_rule(rule, dry_run=False, prepared=preview)
+            applied = result.get("status") == "sent"
+            for item in result.get("decisions", []):
+                record_automation_run(
+                    policy,
+                    actor=rule.user,
+                    entity_id=item.get("article_id"),
+                    before={"price": item.get("old_price"), "base_price": item.get("old_base_price"), "discount": item.get("discount")},
+                    after={"price": item.get("new_price"), "base_price": item.get("new_base_price"), "discount": item.get("discount")},
+                    reason=item.get("decision", "scheduled repricer"),
+                    status="applied" if applied else "error",
+                    can_rollback=applied,
+                )
             results.append({"rule_id": rule.id, "status": result.get("status"), "decisions": len(result.get("decisions", []))})
+        except AutomationBlocked as exc:
+            results.append({"rule_id": rule.id, "blocked": str(exc), "code": exc.code})
         except Exception as exc:
             logger.exception("Repricer rule %s failed", rule.id)
             results.append({"rule_id": rule.id, "error": str(exc)})

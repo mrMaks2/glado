@@ -1,5 +1,6 @@
 from django.db import models
 from accounts.models import UserProfile
+from accounts.plans import PLAN_DEFINITIONS
 from django.contrib.auth.models import User as AuthUser
 
 class Payment(models.Model):
@@ -29,17 +30,16 @@ class Payment(models.Model):
     ]
     
     SUBSCRIPTION_PLANS = {
-        'beginner': {
-            'amount': 990.00,
-            'duration_days': 30,
-            'name': 'Базовый'
-        },
-        'advanced': {
-            'amount': 1490.00,
-            'duration_days': 30,
-            'name': 'Премиум'
-        }
+        key: value
+        for key, value in PLAN_DEFINITIONS.items()
+        if value["amount"] > 0
     }
+
+    ACTION_CHOICES = [
+        ('purchase', 'Покупка'),
+        ('renew', 'Продление'),
+        ('upgrade', 'Повышение тарифа'),
+    ]
     
     user = models.ForeignKey(AuthUser, on_delete=models.CASCADE, related_name='payments')
     amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='Сумма')
@@ -48,6 +48,12 @@ class Payment(models.Model):
     tbank_payment_id = models.CharField(max_length=100, blank=True, verbose_name='ID платежа Т-Банк')
     tbank_order_id = models.CharField(max_length=100, blank=True, verbose_name='ID заказа Т-Банк')
     payment_url = models.URLField(blank=True, verbose_name='Ссылка для оплаты')
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES, default='purchase', verbose_name='Действие')
+    previous_plan = models.CharField(max_length=20, blank=True, default='', verbose_name='Предыдущий тариф')
+    period_start = models.DateTimeField(null=True, blank=True, verbose_name='Начало оплаченного периода')
+    period_end = models.DateTimeField(null=True, blank=True, verbose_name='Конец оплаченного периода')
+    refunded_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0, verbose_name='Сумма возврата')
+    refunded_at = models.DateTimeField(null=True, blank=True, verbose_name='Дата возврата')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='Создан')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='Обновлен')
     
@@ -62,3 +68,28 @@ class Payment(models.Model):
     
     def __str__(self):
         return f"Платеж {self.id} - {self.user.username} - {self.amount} руб."
+
+
+class SubscriptionChange(models.Model):
+    CHANGE_CHOICES = [
+        ('started', 'Подписка оформлена'),
+        ('renewed', 'Подписка продлена'),
+        ('upgraded', 'Тариф повышен'),
+        ('downgrade_scheduled', 'Понижение запланировано'),
+        ('canceled', 'Подписка отключена'),
+        ('expired', 'Подписка истекла'),
+        ('refunded', 'Возврат'),
+    ]
+
+    user = models.ForeignKey(AuthUser, on_delete=models.CASCADE, related_name='subscription_changes')
+    payment = models.ForeignKey(Payment, on_delete=models.SET_NULL, null=True, blank=True, related_name='subscription_changes')
+    change_type = models.CharField(max_length=32, choices=CHANGE_CHOICES)
+    from_plan = models.CharField(max_length=20, blank=True, default='')
+    to_plan = models.CharField(max_length=20, blank=True, default='')
+    effective_at = models.DateTimeField()
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['user', 'created_at'])]

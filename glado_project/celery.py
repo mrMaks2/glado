@@ -46,6 +46,27 @@ app.conf.update(
     task_time_limit=1800,  # 30 minutes
     broker_pool_limit=10,
     broker_heartbeat=0,
+    task_default_queue='api',
+    task_routes={
+        'api_tokens.tasks.*': {'queue': 'api'},
+        'payments.tasks.*': {'queue': 'api'},
+        'statistics_app.tasks.*': {'queue': 'stats'},
+        'leftovers.tasks.*': {'queue': 'long'},
+        'price_tools.tasks.*': {'queue': 'browser'},
+        'promotion_tools.tasks.*': {'queue': 'automation'},
+        'feedback_tools.tasks.*': {'queue': 'automation'},
+        'ab_tests.tasks.*': {'queue': 'browser'},
+        'search_tools.tasks.*': {'queue': 'browser'},
+    },
+    task_annotations={
+        'statistics_app.tasks.*': {'soft_time_limit': 1700, 'time_limit': 1800},
+        'leftovers.tasks.*': {'soft_time_limit': 3500, 'time_limit': 3600},
+        'price_tools.tasks.*': {'soft_time_limit': 240, 'time_limit': 300},
+        'promotion_tools.tasks.*': {'soft_time_limit': 240, 'time_limit': 300},
+        'feedback_tools.tasks.*': {'soft_time_limit': 240, 'time_limit': 300},
+        'ab_tests.tasks.*': {'soft_time_limit': 850, 'time_limit': 900},
+        'search_tools.tasks.*': {'soft_time_limit': 850, 'time_limit': 900},
+    },
 )
 
 app.autodiscover_tasks()

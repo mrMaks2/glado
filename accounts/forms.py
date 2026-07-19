@@ -1,6 +1,7 @@
 from django import forms
 from django.contrib.auth import authenticate, get_user_model, password_validation
 from django.db import transaction
+from django.db.models import Q
 
 from accounts.services import normalize_email
 
@@ -22,9 +23,11 @@ class UserLoginForm(forms.Form):
         username = self.cleaned_data.get('username')
         password = self.cleaned_data.get('password')
         if username and password:
-            user = User.objects.filter(username=username).first()
+            user = User.objects.filter(Q(username__iexact=username) | Q(email__iexact=username)).order_by('id').first()
             if not user or not user.check_password(password):
                 raise forms.ValidationError('Неверный логин или пароль', code='invalid_login')
+
+            self.cleaned_data['username'] = user.username
 
             if not user.is_active:
                 try:
@@ -42,7 +45,7 @@ class UserLoginForm(forms.Form):
                     code='account_disabled',
                 )
 
-            if not authenticate(username=username, password=password):
+            if not authenticate(username=user.username, password=password):
                 raise forms.ValidationError('Неверный логин или пароль', code='invalid_login')
         return super().clean(*args, **kwargs)
 
@@ -53,18 +56,8 @@ class UserRegistrationForm(forms.ModelForm):
                                  'class': 'form-control',
                                  'placeholder': 'Введите email'
     }))
-    username = forms.CharField(label='Логин',
-                               required=True,
-                               widget=forms.TextInput(attrs={
-                                   'class': 'form-control',
-                                   'placeholder': 'Введите логин'
-    }))
-    first_name = forms.CharField(label='Имя',
-                                 required=True,
-                                 widget=forms.TextInput(attrs={
-                                     'class': 'form-control',
-                                     'placeholder': 'Введите имя'
-    }))
+    username = forms.CharField(label='Логин', required=False)
+    first_name = forms.CharField(label='Имя', required=False)
     last_name = forms.CharField(label='Фамилия',
                                 required=False,
                                 widget=forms.TextInput(attrs={
@@ -104,8 +97,8 @@ class UserRegistrationForm(forms.ModelForm):
         return email
 
     def clean_username(self):
-        username = self.cleaned_data.get('username')
-        if User.objects.filter(username=username).exists():
+        username = (self.cleaned_data.get('username') or self.cleaned_data.get('email') or '').strip().lower()
+        if User.objects.filter(username__iexact=username).exists():
             raise forms.ValidationError('Пользователь с таким логином уже существует')
         return username
 
@@ -142,7 +135,7 @@ class UserRegistrationForm(forms.ModelForm):
                     user=user,
                     defaults={
                         'user_agreement': self.cleaned_data["user_agreement"],
-                        'subscription_plan': 'beginner',
+                        'subscription_plan': 'trial',
                         'is_active': True,
                         'email_verification_pending': True,
                     }
@@ -150,7 +143,7 @@ class UserRegistrationForm(forms.ModelForm):
                 # Если профиль уже существовал, обновляем соглашение
                 if not created:
                     profile.user_agreement = self.cleaned_data["user_agreement"]
-                    profile.subscription_plan = 'beginner'
+                    profile.subscription_plan = 'trial'
                     profile.email_verification_pending = True
                     profile.save()
 
@@ -172,7 +165,7 @@ class UserRegistrationForm(forms.ModelForm):
         subscription, created = Subscription.objects.get_or_create(
             user=user,
             defaults={
-                'plan': 'beginner',
+                'plan': 'trial',
                 'end_date': end_date,
                 'is_active': True
             }
@@ -180,7 +173,7 @@ class UserRegistrationForm(forms.ModelForm):
         
         # Обновляем профиль пользователя
         profile = user.profile
-        profile.subscription_plan = 'beginner'
+        profile.subscription_plan = 'trial'
         profile.subscription_end = end_date
         profile.save()
         

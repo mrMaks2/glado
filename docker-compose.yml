@@ -42,7 +42,9 @@ services:
 
   worker:
     container_name: worker
-    build: .
+    build:
+      context: .
+      target: runtime
     env_file:
       - dev.env
     depends_on:
@@ -52,7 +54,7 @@ services:
         condition: service_healthy
     links:
       - redis:redis
-    command: celery -A glado_project.celery worker -l info # --concurrency=12 --max-tasks-per-child=50
+    command: celery -A glado_project.celery worker -l info -Q api,stats,automation,long --concurrency=2
     volumes:
       - .:/app
       - media:/app/media
@@ -65,6 +67,27 @@ services:
     #       cpus: '4.0'
     #       memory: 6G
 
+  browser-worker:
+    container_name: browser-worker
+    build:
+      context: .
+      target: browser
+    env_file:
+      - dev.env
+    depends_on:
+      redis:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    command: celery -A glado_project.celery worker -l info -Q browser --concurrency=1 --max-tasks-per-child=10
+    volumes:
+      - .:/app
+      - media:/app/media
+    shm_size: 512m
+    networks:
+      - app-network
+    restart: unless-stopped
+
   beat:
     container_name: beat
     build: .
@@ -74,6 +97,8 @@ services:
       redis:
         condition: service_healthy
       worker:
+        condition: service_started
+      browser-worker:
         condition: service_started
     links:
       - redis:redis

@@ -48,7 +48,7 @@ def upsert_seo_rule(user, token, data):
 
     name = data.get("name") or "SEO-трекинг WB"
     rule, _ = SeoTrackingRule.objects.get_or_create(
-        user=user,
+        user=token.user,
         token=token,
         article_id=article_id,
         name=name,
@@ -127,7 +127,9 @@ def serialize_seo_snapshot(snapshot):
 
 
 def latest_seo_snapshots(user, limit=50):
+    from common.wb_api import get_accessible_wb_tokens
+
     return [
         serialize_seo_snapshot(snapshot)
-        for snapshot in SeoTrackingSnapshot.objects.filter(user=user).select_related("token", "rule").order_by("-created_at")[:limit]
+        for snapshot in SeoTrackingSnapshot.objects.filter(token__in=get_accessible_wb_tokens(user)).select_related("token", "rule").order_by("-created_at")[:limit]
     ]

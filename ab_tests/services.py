@@ -7,12 +7,12 @@ import mimetypes
 import socket
 import time as time_module
 from datetime import datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import requests
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -21,6 +21,7 @@ from django.db.models import Max, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from accounts.entitlements import plan_limit
 from common.wb_api import get_user_wb_token, is_demo_token, number
 
 from .models import ABStatSnapshot, ABTest, ABTestInterval, ABTestLog, ABTestVariant
@@ -103,7 +104,7 @@ def percentage(numerator, denominator):
 def decimal_value(value):
     try:
         return Decimal(str(value or 0)).quantize(Decimal("0.01"))
-    except Exception:
+    except (InvalidOperation, TypeError, ValueError):
         return Decimal("0.00")
 
 
@@ -397,7 +398,7 @@ def inspect_image(url, *, enforce_requirements=True):
     try:
         image = Image.open(io.BytesIO(content))
         image.load()
-    except Exception as exc:
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise ABTestError("Ссылка не ведёт на поддерживаемый файл изображения") from exc
 
     image_format = (image.format or "").upper()
@@ -443,7 +444,7 @@ def inspect_uploaded_image(uploaded_file, *, enforce_requirements=True):
     try:
         image = Image.open(io.BytesIO(content))
         image.load()
-    except Exception as exc:
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise ABTestError("Файл не является поддерживаемым изображением") from exc
 
     image_format = (image.format or "").upper()
@@ -736,6 +737,14 @@ def validate_test_configuration(test):
 
 
 def create_test(user, data, *, variant_files=None):
+    token = get_token_for_user(user, data.get("token_id"), "WB API Token")
+    tests_limit = plan_limit(user, "ab_tests", default=0)
+    active_count = ABTest.objects.filter(token=token, archived_at__isnull=True).exclude(
+        status__in=(ABTest.STATUS_COMPLETED, ABTest.STATUS_CANCELLED, ABTest.STATUS_FAILED)
+    ).count()
+    if tests_limit is not None and active_count >= tests_limit:
+        raise ABTestError(f"На текущем тарифе можно одновременно вести не более {tests_limit} A/B-тестов")
+
     name = str(data.get("name") or "").strip()
     nm_id = str(data.get("nm_id") or data.get("nmId") or "").strip()
     if not name:
@@ -757,7 +766,6 @@ def create_test(user, data, *, variant_files=None):
         raise ABTestError("Wildberries принимает не более 50 campaignId за запрос")
 
     variants = normalize_variants(data.get("variants"), variant_files)
-    token = get_token_for_user(user, data.get("token_id"), "WB API Token")
     scheduled_at = parse_scheduled_at(data.get("scheduled_at"))
     settings = {
         "minimum_views": max(1, int(number(data.get("minimum_views"), 1000))),

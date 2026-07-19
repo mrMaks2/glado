@@ -27,3 +27,10 @@ htmlcov/
 media/
 staticfiles/
 redis-data/
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+backups/
+exports/

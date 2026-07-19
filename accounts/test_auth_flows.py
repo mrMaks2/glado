@@ -103,6 +103,58 @@ class EmailAuthFlowTests(TestCase):
         )
         self.assertEqual(login_response.status_code, 200)
         self.assertIn("access", login_response.json()["auth"])
+        self.assertNotIn("refresh", login_response.json()["auth"])
+        refresh_cookie = login_response.cookies["glado_refresh"]
+        self.assertTrue(refresh_cookie["httponly"])
+        self.assertEqual(refresh_cookie["samesite"], "Strict")
+
+    def test_verified_user_can_log_in_with_email(self):
+        user = User.objects.create_user(
+            username="email-login-user",
+            email="email-login@example.test",
+            password=STRONG_PASSWORD,
+            is_active=True,
+        )
+        UserProfile.objects.create(user=user, email_verified_at=timezone.now())
+
+        response = self.client.post(
+            "/api/frontend/auth/login/",
+            {"username": "EMAIL-LOGIN@example.test", "password": STRONG_PASSWORD},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("access", response.json()["auth"])
+
+    def test_refresh_rotates_http_only_cookie_and_rejects_body_token(self):
+        user = User.objects.create_user(
+            username="refresh-user",
+            email="refresh@example.test",
+            password=STRONG_PASSWORD,
+            is_active=True,
+        )
+        UserProfile.objects.create(user=user, email_verified_at=timezone.now())
+        login = self.client.post(
+            "/api/frontend/auth/login/",
+            {"username": user.username, "password": STRONG_PASSWORD},
+            format="json",
+        )
+        old_refresh = login.cookies["glado_refresh"].value
+
+        response = self.client.post("/api/frontend/auth/token/refresh/", {}, format="json")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("access", response.json())
+        self.assertNotIn("refresh", response.json())
+        self.assertNotEqual(response.cookies["glado_refresh"].value, old_refresh)
+
+        body_only_client = APIClient()
+        rejected = body_only_client.post(
+            "/api/frontend/auth/token/refresh/",
+            {"refresh": old_refresh},
+            format="json",
+        )
+        self.assertEqual(rejected.status_code, 401)
 
     def test_invalid_verification_token_does_not_activate_user(self):
         user, _response = self.register_user()

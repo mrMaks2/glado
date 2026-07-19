@@ -1,7 +1,6 @@
 import hashlib
 import json
 import logging
-from datetime import timedelta
 from urllib.parse import urlencode
 
 import requests
@@ -9,15 +8,13 @@ from django.conf import settings
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
-from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
-from accounts.models import Subscription
-
 from .models import Payment as PaymentModel
+from .services import activate_subscription, apply_refund
 
 logger = logging.getLogger(__name__)
 
@@ -142,37 +139,6 @@ class TBankPayment:
             return None
 
 
-def activate_subscription(payment):
-    """Идемпотентно активирует подписку для подтвержденного платежа."""
-    if payment.status == "succeeded":
-        return
-
-    plan = PaymentModel.SUBSCRIPTION_PLANS[payment.subscription_plan]
-    end_date = timezone.now() + timedelta(days=plan["duration_days"])
-
-    payment.status = "succeeded"
-    payment.save(update_fields=["status", "updated_at"])
-
-    subscription, created = Subscription.objects.get_or_create(
-        user=payment.user,
-        defaults={
-            "plan": payment.subscription_plan,
-            "end_date": end_date,
-            "is_active": True,
-        },
-    )
-    if not created:
-        subscription.plan = payment.subscription_plan
-        subscription.end_date = end_date
-        subscription.is_active = True
-        subscription.save(update_fields=["plan", "end_date", "is_active"])
-
-    profile = payment.user.profile
-    profile.subscription_plan = payment.subscription_plan
-    profile.subscription_end = end_date
-    profile.save(update_fields=["subscription_plan", "subscription_end"])
-
-
 class PaymentReturnView(View):
     """Проверяет платеж и возвращает браузер на отдельный frontend."""
 
@@ -232,6 +198,8 @@ class TBankWebhookView(View):
 
             if event["Success"] and event["Status"] in {"CONFIRMED", "AUTHORIZED"}:
                 self._handle_success(event)
+            elif event["Success"] and event["Status"] in {"PARTIAL_REFUNDED", "REFUNDED", "REVERSED"}:
+                self._handle_refund(event)
             return HttpResponse("OK", content_type="text/plain")
         except (ValueError, TypeError, KeyError) as exc:
             logger.warning("Invalid T-Bank webhook: %s", exc)
@@ -255,3 +223,17 @@ class TBankWebhookView(View):
                 activate_subscription(payment)
         except PaymentModel.DoesNotExist:
             logger.error("Payment %s was not found", event["PaymentId"])
+
+    @staticmethod
+    def _handle_refund(event):
+        try:
+            with transaction.atomic():
+                payment = PaymentModel.objects.select_for_update().get(
+                    tbank_payment_id=event["PaymentId"],
+                    tbank_order_id=event["OrderId"],
+                )
+                # T-Bank sends monetary values in kopecks.
+                amount = int(event.get("Amount") or int(payment.amount * 100)) / 100
+                apply_refund(payment, amount)
+        except PaymentModel.DoesNotExist:
+            logger.error("Refunded payment %s was not found", event["PaymentId"])

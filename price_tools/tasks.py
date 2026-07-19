@@ -1,10 +1,25 @@
 from celery import shared_task
+from django.contrib.auth import get_user_model
+from django.db import transaction
 
+from common.frontend_api import json_safe
+from common.wb_api import is_demo_token
+from workspaces.automation import AutomationBlocked, ensure_automation_allowed, policy_for_token, record_automation_run
+from workspaces.models import AutomationRun, Membership
+from workspaces.services import ensure_token_role
+
+from .models import RepricerLog, RepricerRule
 from .services import (
     acquire_hourly_repricer_lock,
     hourly_reprice_active_tokens,
     process_enabled_repricer_rules,
     release_hourly_repricer_lock,
+    latest_repricer_logs,
+    decimal_number,
+    fetch_price_rows,
+    run_repricer_rule,
+    serialize_repricer_rule,
+    upload_reprice_task,
 )
 
 
@@ -20,3 +35,155 @@ def run_hourly_repricer():
         return {"price_refresh": price_refresh, "repricer_rules": rules}
     finally:
         release_hourly_repricer_lock(lock_id)
+
+
+@shared_task
+def execute_repricer_run(rule_id, actor_id, *, dry_run=True, confirmed=False, request_id=""):
+    actor = get_user_model().objects.get(pk=actor_id)
+    rule = RepricerRule.objects.select_related("user", "token").get(pk=rule_id)
+    ensure_token_role(actor, rule.token, "repricer")
+    policy = policy_for_token(rule.token, "repricer", actor=actor)
+    try:
+        preview = run_repricer_rule(rule, dry_run=True)
+        entity_changes = [
+            {
+                "entity_id": item.get("article_id"),
+                "percent": abs(item["new_price"] - item["old_price"]) / item["old_price"] * 100,
+            }
+            for item in preview.get("decisions", [])
+            if item.get("old_price")
+        ]
+        ensure_automation_allowed(
+            policy,
+            dry_run=dry_run,
+            confirmed=confirmed,
+            change_percent=max((item["percent"] for item in entity_changes), default=0),
+            entity_changes=entity_changes,
+            target_values=[item.get("new_price") for item in preview.get("decisions", [])],
+        )
+        result = preview if dry_run else run_repricer_rule(rule, dry_run=False, prepared=preview)
+        applied = not dry_run and result.get("status") == "sent"
+        for item in result.get("decisions", []):
+            record_automation_run(
+                policy,
+                actor=actor,
+                entity_id=item.get("article_id"),
+                before={
+                    "price": item.get("old_price"),
+                    "base_price": item.get("old_base_price"),
+                    "discount": item.get("discount"),
+                },
+                after={
+                    "price": item.get("new_price"),
+                    "base_price": item.get("new_base_price"),
+                    "discount": item.get("discount"),
+                },
+                reason=item.get("decision", ""),
+                status="preview" if dry_run else "applied" if applied else "error",
+                request_id=request_id,
+                can_rollback=applied,
+            )
+        return json_safe(
+            {
+                "success": True,
+                **result,
+                "rule": serialize_repricer_rule(rule),
+                "logs": latest_repricer_logs(actor),
+            }
+        )
+    except AutomationBlocked as exc:
+        record_automation_run(
+            policy,
+            actor=actor,
+            reason=str(exc),
+            status="confirmation_required" if exc.code == "confirmation_required" else "blocked",
+            request_id=request_id,
+        )
+        return {"success": False, "error": str(exc), "code": exc.code}
+
+
+@shared_task
+def execute_repricer_rollback(run_id, actor_id, *, request_id=""):
+    actor = get_user_model().objects.get(pk=actor_id)
+    with transaction.atomic():
+        run = (
+            AutomationRun.objects.select_for_update()
+            .select_related("policy__cabinet__token")
+            .get(pk=run_id, policy__automation_type="repricer")
+        )
+        if not Membership.objects.filter(
+            workspace=run.policy.workspace,
+            user=actor,
+            is_active=True,
+            role__in=("owner", "admin", "ads_manager"),
+        ).exists():
+            return {"success": False, "error": "Недостаточно прав для отката", "code": "forbidden"}
+        if not run.can_rollback or run.status != "applied":
+            return {"success": False, "error": "Это изменение уже нельзя откатить", "code": "not_rollbackable"}
+
+        token = run.policy.cabinet.token
+        rule = RepricerRule.objects.filter(user=token.user, token=token).order_by("id").first()
+        if not rule:
+            return {"success": False, "error": "Правило репрайсера не найдено", "code": "not_found"}
+
+        expected_price = decimal_number(run.after.get("price"))
+        source = "demo"
+        if is_demo_token(token):
+            current_price = expected_price
+        else:
+            rows, source, _ = fetch_price_rows(token.user, token, {"article_ids": [run.entity_id]})
+            current = next((item for item in rows if str(item.get("article")) == run.entity_id), None)
+            if not current:
+                return {"success": False, "error": "Текущая цена не найдена в DOM WB", "code": "current_state_missing"}
+            current_price = decimal_number(current.get("discounted_price") or current.get("price"))
+
+        if abs(current_price - expected_price) > decimal_number("0.01"):
+            return {
+                "success": False,
+                "error": "Цена уже изменилась после этого запуска; автоматический откат отменён",
+                "code": "state_changed",
+            }
+
+        decision = {
+            "article_id": run.entity_id,
+            "old_price": current_price,
+            "new_price": decimal_number(run.before.get("price")),
+            "old_base_price": decimal_number(run.after.get("base_price")),
+            "new_base_price": decimal_number(run.before.get("base_price")),
+            "discount": decimal_number(run.before.get("discount")),
+            "decision": f"rollback automation run {run.id}",
+            "metrics": {"source": source},
+            "status": "sent",
+        }
+        if not is_demo_token(token):
+            upload_reprice_task(rule, [decision])
+
+        RepricerLog.objects.create(
+            user=token.user,
+            token=token,
+            rule=rule,
+            article_id=run.entity_id,
+            old_price=decision["old_price"],
+            new_price=decision["new_price"],
+            old_base_price=decision["old_base_price"],
+            new_base_price=decision["new_base_price"],
+            discount=decision["discount"],
+            decision=decision["decision"],
+            metrics=decision["metrics"],
+            status="sent",
+        )
+        run.can_rollback = False
+        run.save(update_fields=["can_rollback"])
+        rollback = record_automation_run(
+            run.policy,
+            actor=actor,
+            entity_id=run.entity_id,
+            before=run.after,
+            after=run.before,
+            reason=f"Явный откат запуска {run.id}",
+            status="rolled_back",
+            request_id=request_id,
+            can_rollback=False,
+            rollback_of=run,
+        )
+        return json_safe({"success": True, "rollback_run_id": rollback.id, "source": source})

@@ -1,21 +1,26 @@
 from django.http import JsonResponse
+from django.core.cache import cache
+from django.core.exceptions import ValidationError
+from celery.result import AsyncResult
+from kombu.exceptions import OperationalError
 from rest_framework.decorators import api_view, permission_classes
 
-from common.frontend_api import HasPremiumAccess, json_safe, parse_payload
-from common.wb_api import get_user_wb_token
-
+from common.frontend_api import HasRepricerAccess, json_safe, parse_payload
+from common.wb_api import get_accessible_wb_tokens, get_user_wb_token
+from workspaces.models import AutomationRun
+from workspaces.services import ensure_token_role
 from .models import RepricerRule
 from .services import (
     get_or_create_repricer_rule,
     latest_repricer_logs,
-    run_repricer_rule,
     serialize_repricer_rule,
     update_repricer_rule,
 )
+from .tasks import execute_repricer_rollback, execute_repricer_run
 
 
 @api_view(["GET", "POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasRepricerAccess])
 def repricer_rules_api(request):
     if request.method == "GET":
         token_id = request.GET.get("token_id")
@@ -24,33 +29,89 @@ def repricer_rules_api(request):
                 token = get_user_wb_token(request.user, token_id)
                 rule = get_or_create_repricer_rule(request.user, token)
                 rules = [serialize_repricer_rule(rule)]
-            except Exception as exc:
+            except (ValidationError, ValueError) as exc:
                 return JsonResponse({"success": False, "error": str(exc)}, status=400)
         else:
             rules = [
                 serialize_repricer_rule(rule)
-                for rule in RepricerRule.objects.select_related("token").filter(user=request.user).order_by("token__token_name", "name")
+                for rule in RepricerRule.objects.select_related("token").filter(token__in=get_accessible_wb_tokens(request.user)).order_by("token__token_name", "name")
             ]
         return JsonResponse(json_safe({"success": True, "rules": rules, "logs": latest_repricer_logs(request.user)}))
 
     data = parse_payload(request)
     try:
         token = get_user_wb_token(request.user, data.get("token_id"))
+        ensure_token_role(request.user, token, "repricer")
         rule = get_or_create_repricer_rule(request.user, token)
         rule = update_repricer_rule(rule, data)
-    except Exception as exc:
+    except (ValidationError, ValueError) as exc:
         return JsonResponse({"success": False, "error": str(exc)}, status=400)
     return JsonResponse(json_safe({"success": True, "rule": serialize_repricer_rule(rule)}))
 
 
 @api_view(["POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasRepricerAccess])
 def repricer_run_api(request):
     data = parse_payload(request)
     try:
         token = get_user_wb_token(request.user, data.get("token_id"))
+        ensure_token_role(request.user, token, "repricer")
         rule = get_or_create_repricer_rule(request.user, token)
-        result = run_repricer_rule(rule, dry_run=bool(data.get("dry_run", True)))
-    except Exception as exc:
+        task = execute_repricer_run.apply_async(
+            args=[rule.id, request.user.id],
+            kwargs={
+                "dry_run": bool(data.get("dry_run", True)),
+                "confirmed": data.get("confirmed") is True,
+                "request_id": getattr(request, "request_id", ""),
+            },
+            queue="browser",
+        )
+        cache.set(f"repricer-task-owner:{task.id}", request.user.id, timeout=3600)
+    except OperationalError:
+        return JsonResponse({"success": False, "error": "Очередь DOM-парсера временно недоступна", "code": "queue_unavailable"}, status=503)
+    except (ValidationError, ValueError) as exc:
         return JsonResponse({"success": False, "error": str(exc)}, status=400)
-    return JsonResponse(json_safe({"success": True, **result, "rule": serialize_repricer_rule(rule), "logs": latest_repricer_logs(request.user)}))
+    return JsonResponse({"success": True, "task_id": task.id, "status": "pending", "source_priority": ["wb_dom", "wb_prices_api"]}, status=202)
+
+
+@api_view(["GET"])
+@permission_classes([HasRepricerAccess])
+def repricer_task_api(request, task_id):
+    if cache.get(f"repricer-task-owner:{task_id}") != request.user.id:
+        return JsonResponse({"success": False, "error": "Задача не найдена", "code": "not_found"}, status=404)
+    task = AsyncResult(task_id)
+    if task.state == "SUCCESS":
+        return JsonResponse(json_safe({"task_status": "success", **(task.result or {})}))
+    if task.state == "FAILURE":
+        return JsonResponse({"success": False, "task_status": "failure", "error": "DOM-парсер завершился с ошибкой", "code": "parser_failed"}, status=502)
+    return JsonResponse({"success": True, "task_status": "pending", "progress": "Открываем страницы WB и читаем DOM"})
+
+
+@api_view(["POST"])
+@permission_classes([HasRepricerAccess])
+def repricer_rollback_api(request, run_id):
+    data = parse_payload(request)
+    if data.get("confirmed") is not True:
+        return JsonResponse(
+            {"success": False, "error": "Подтвердите откат цены", "code": "confirmation_required"},
+            status=409,
+        )
+    run_exists = AutomationRun.objects.filter(
+        pk=run_id,
+        policy__automation_type="repricer",
+        policy__workspace__memberships__user=request.user,
+        policy__workspace__memberships__is_active=True,
+        policy__workspace__memberships__role__in=("owner", "admin", "ads_manager"),
+    ).exists()
+    if not run_exists:
+        return JsonResponse({"success": False, "error": "Запуск не найден", "code": "not_found"}, status=404)
+    try:
+        task = execute_repricer_rollback.apply_async(
+            args=[run_id, request.user.id],
+            kwargs={"request_id": getattr(request, "request_id", "")},
+            queue="browser",
+        )
+        cache.set(f"repricer-task-owner:{task.id}", request.user.id, timeout=3600)
+    except OperationalError:
+        return JsonResponse({"success": False, "error": "Очередь отката временно недоступна", "code": "queue_unavailable"}, status=503)
+    return JsonResponse({"success": True, "task_id": task.id, "status": "pending"}, status=202)

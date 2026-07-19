@@ -2,10 +2,9 @@ import json
 from datetime import date, datetime
 from decimal import Decimal
 
-from django.utils import timezone
 from rest_framework.permissions import BasePermission
 
-from accounts.models import Subscription
+from accounts.entitlements import has_entitlement
 
 
 def json_safe(value):
@@ -37,25 +36,7 @@ def parse_payload(request):
 
 
 def is_premium_user(user):
-    if not user or not user.is_authenticated:
-        return False
-    if user.is_staff or user.is_superuser:
-        return True
-
-    try:
-        subscription = getattr(user, "subscription", None)
-        if subscription and subscription.is_active and subscription.end_date > timezone.now():
-            return True
-    except Subscription.DoesNotExist:
-        pass
-
-    try:
-        profile = user.profile
-        if profile.subscription_end and profile.subscription_end > timezone.now():
-            return profile.subscription_plan not in ["free", "expired", None, ""]
-        return profile.subscription_plan not in ["free", "expired", None, ""]
-    except Exception:
-        return False
+    return has_entitlement(user)
 
 
 class HasPremiumAccess(BasePermission):
@@ -63,4 +44,42 @@ class HasPremiumAccess(BasePermission):
 
     def has_permission(self, request, view):
         return is_premium_user(request.user)
+
+
+class HasFeatureAccess(BasePermission):
+    """DRF permission backed by the canonical subscription feature catalogue."""
+
+    feature = None
+
+    def has_permission(self, request, view):
+        return has_entitlement(request.user, self.feature)
+
+
+def feature_permission(feature):
+    """Build a named permission class suitable for ``permission_classes``."""
+
+    class_name = "Has" + "".join(part.title() for part in feature.split("_")) + "Access"
+    return type(
+        class_name,
+        (HasFeatureAccess,),
+        {
+            "feature": feature,
+            "message": f"Функция «{feature}» недоступна на текущем тарифе",
+            "__module__": __name__,
+        },
+    )
+
+
+HasDashboardAccess = feature_permission("dashboard")
+HasSalesFunnelAccess = feature_permission("sales_funnel")
+HasDailyAnalyticsAccess = feature_permission("daily_analytics")
+HasLeftoversAccess = feature_permission("leftovers")
+HasUnitEconomicsAccess = feature_permission("unit_economics")
+HasSearchSeoAccess = feature_permission("search_seo")
+HasProductCardsAccess = feature_permission("product_cards")
+HasAutoRepliesAccess = feature_permission("auto_replies")
+HasRepricerAccess = feature_permission("repricer")
+HasAutobidderAccess = feature_permission("autobidder")
+HasAbTestsAccess = feature_permission("ab_tests")
+HasTeamRolesAccess = feature_permission("team_roles")
 

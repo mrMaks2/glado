@@ -10,7 +10,6 @@ from common.decorators import subscription_required
 from django.core.cache import cache
 import hashlib
 import json
-from django_redis import get_redis_connection
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.views')
@@ -692,15 +691,13 @@ def get_russian_day_name(date_obj):
 
 def invalidate_user_stats_cache(user_id):
     """Удаляет все кеши статистики для пользователя"""
-    try:
-        conn = get_redis_connection("default")
-        pattern = f"*stats_u{user_id}_*"
-        keys = conn.keys(pattern)
-        if keys:
-            conn.delete(*keys)
-            logger.info(f"Deleted {len(keys)} cache keys for user {user_id}")
-    except Exception as e:
-        logger.error(f"Error invalidating cache for user {user_id}: {e}")
+    delete_pattern = getattr(cache, "delete_pattern", None)
+    if not callable(delete_pattern):
+        # LocMemCache is used in tests/local demos and has no safe key scan.
+        return 0
+    deleted = delete_pattern(f"*stats_u{user_id}_*")
+    logger.info("Deleted %s cache keys for user %s", deleted, user_id)
+    return deleted
 
 def restore_defaultdicts_from_cache(cached_data):
     """Восстанавливает defaultdict структуры из кешированных данных"""

@@ -3,6 +3,8 @@ from datetime import timedelta
 
 from django.utils import timezone
 
+from accounts.entitlements import plan_limit
+from catalog.services import normalized_article_ids
 from common.wb_api import WBAPIError, is_demo_token, wb_request
 
 from .models import AutoReplyRule, FeedbackReplyLog
@@ -44,7 +46,7 @@ def serialize_rule(rule):
 
 
 def build_demo_feedbacks(rule):
-    articles = list((rule.article_pools or {}).keys()) or [str(item) for item in rule.token.articul_numbers or []] or ["1001001"]
+    articles = list((rule.article_pools or {}).keys()) or normalized_article_ids(rule.token) or ["1001001"]
     feedbacks = []
     for index, article in enumerate(articles[:4], start=1):
         feedbacks.append(
@@ -67,14 +69,42 @@ def choose_response(rule, nm_id):
     return random.choice(pool)
 
 
-def process_rule(rule, *, dry_run=False, limit=None):
+def process_rule(rule, *, dry_run=False, limit=None, prepared=None):
     today = timezone.now() - timedelta(hours=24)
     sent_today = FeedbackReplyLog.objects.filter(rule=rule, status="sent", created_at__gte=today).count()
-    allowed = max(0, min(limit or rule.daily_limit, rule.daily_limit) - sent_today)
+    monthly_limit = plan_limit(rule.user, "auto_replies_month", default=0)
+    month_start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    sent_this_month = FeedbackReplyLog.objects.filter(
+        user=rule.user,
+        status="sent",
+        created_at__gte=month_start,
+    ).count()
+    monthly_remaining = None if monthly_limit is None else max(0, int(monthly_limit) - sent_this_month)
+    daily_remaining = max(0, min(limit or rule.daily_limit, rule.daily_limit) - sent_today)
+    allowed = daily_remaining if monthly_remaining is None else min(daily_remaining, monthly_remaining)
     if allowed <= 0:
-        return {"processed": 0, "sent_today": sent_today, "items": [], "message": "Дневной лимит уже исчерпан"}
+        message = "Месячный лимит тарифа исчерпан" if monthly_remaining == 0 else "Дневной лимит уже исчерпан"
+        return {
+            "processed": 0,
+            "sent_today": sent_today,
+            "sent_this_month": sent_this_month,
+            "monthly_limit": monthly_limit,
+            "items": [],
+            "message": message,
+        }
 
-    if is_demo_token(rule.token):
+    if prepared is not None:
+        feedbacks = [
+            {
+                "id": item.get("feedback_id"),
+                "productValuation": item.get("rating"),
+                "productDetails": {"nmId": item.get("nm_id")},
+                "preparedResponse": item.get("response_text"),
+            }
+            for item in prepared.get("items", [])
+            if item.get("feedback_id") and item.get("response_text")
+        ]
+    elif is_demo_token(rule.token):
         feedbacks = build_demo_feedbacks(rule)
     else:
         params = {"take": min(5000, max(allowed * 5, 100)), "skip": 0}
@@ -102,7 +132,7 @@ def process_rule(rule, *, dry_run=False, limit=None):
         if FeedbackReplyLog.objects.filter(user=rule.user, token=rule.token, feedback_id=feedback_id, status="sent").exists():
             continue
 
-        response_text = choose_response(rule, nm_id)
+        response_text = feedback.get("preparedResponse") or choose_response(rule, nm_id)
         if not response_text:
             items.append({"feedback_id": feedback_id, "nm_id": nm_id, "rating": rating, "status": "skipped", "error": "Нет подходящего пула ответов"})
             continue

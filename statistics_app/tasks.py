@@ -1,6 +1,7 @@
 from celery import shared_task
 from .models import Statics
 from api_tokens.models import UserWBToken
+from catalog.services import normalized_article_ids
 import datetime
 import logging
 import uuid
@@ -524,7 +525,7 @@ def process_single_user_token(self, token_id, interval):
             logger.warning(f"У пользователя {user.username} нет имени токена")
             return f"No token name for user {user.username}"
         
-        user_articles = token.articul_numbers
+        user_articles = normalized_article_ids(token)
         if not user_articles:
             logger.warning(f"У пользователя {user.username} нет артикулов для токена {token.token_name}")
             mark_initial_sync_completed(token)

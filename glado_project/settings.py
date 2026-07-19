@@ -50,7 +50,7 @@ DEBUG = env_bool('DEBUG')
 
 ALLOWED_HOSTS = env_list(
     'ALLOWED_HOSTS',
-    'localhost,127.0.0.1,0.0.0.0',
+    'localhost,127.0.0.1,0.0.0.0,host.docker.internal',
 )
 
 # Application definition
@@ -66,6 +66,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'rest_framework_simplejwt',
     'rest_framework_simplejwt.token_blacklist',
+    'common',
     'accounts',
     'api_tokens',
     'statistics_app',
@@ -80,10 +81,13 @@ INSTALLED_APPS = [
     'price_tools',
     'feedback_tools',
     'ab_tests',
+    'workspaces',
+    'catalog',
 ]
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'middleware.request_context.RequestContextMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -273,6 +277,14 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'ab_tests.tasks.process_due_ab_tests',
         'schedule': crontab(),
     },
+    'send-notification-deliveries-every-minute': {
+        'task': 'workspaces.tasks.send_pending_notification_deliveries',
+        'schedule': crontab(),
+    },
+    'scan-operational-alerts-every-10-minutes': {
+        'task': 'workspaces.tasks.scan_operational_alerts',
+        'schedule': crontab(minute='*/10'),
+    },
 }
 
 REDIS_HOST = os.getenv('REDIS_HOST', 'redis')
@@ -323,7 +335,10 @@ REDIS_CONNECTION_CONFIG = {
     'retry_on_timeout': True,
 }
 
-FIELD_ENCRYPTION_KEY = os.getenv('FIELD_ENCRYPTION_KEY')
+FIELD_ENCRYPTION_KEYS = env_list('FIELD_ENCRYPTION_KEYS')
+FIELD_ENCRYPTION_KEY = FIELD_ENCRYPTION_KEYS or os.getenv('FIELD_ENCRYPTION_KEY')
+if isinstance(FIELD_ENCRYPTION_KEY, list) and len(FIELD_ENCRYPTION_KEY) != len(set(FIELD_ENCRYPTION_KEY)):
+    raise ImproperlyConfigured('FIELD_ENCRYPTION_KEYS contains duplicate keys')
 
 TBANK_TERMINAL_KEY = os.getenv('TBANK_TERMINAL_KEY')
 TBANK_PASSWORD = os.getenv('TBANK_PASSWORD') 
@@ -336,9 +351,18 @@ SUBSCRIPTION_PRICES = {
 
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 USE_X_FORWARDED_HOST = True
-SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT')
-SESSION_COOKIE_SECURE = env_bool('SESSION_COOKIE_SECURE')
-CSRF_COOKIE_SECURE = env_bool('CSRF_COOKIE_SECURE')
+SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT', not DEBUG)
+SESSION_COOKIE_SECURE = env_bool('SESSION_COOKIE_SECURE', not DEBUG)
+CSRF_COOKIE_SECURE = env_bool('CSRF_COOKIE_SECURE', not DEBUG)
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = os.getenv('SESSION_COOKIE_SAMESITE', 'Lax')
+CSRF_COOKIE_SAMESITE = os.getenv('CSRF_COOKIE_SAMESITE', 'Lax')
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = os.getenv('SECURE_REFERRER_POLICY', 'strict-origin-when-cross-origin')
+SECURE_HSTS_SECONDS = int(os.getenv('SECURE_HSTS_SECONDS', 0 if DEBUG else 31536000))
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool('SECURE_HSTS_INCLUDE_SUBDOMAINS', not DEBUG)
+SECURE_HSTS_PRELOAD = env_bool('SECURE_HSTS_PRELOAD', not DEBUG)
+X_FRAME_OPTIONS = 'DENY'
 CSRF_TRUSTED_ORIGINS = env_list('CSRF_TRUSTED_ORIGINS')
 
 DOMAIN_NAME = os.getenv('DOMAIN_NAME')
@@ -361,6 +385,8 @@ EMAIL_USE_SSL = env_bool('EMAIL_USE_SSL', False)
 EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', 20))
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'GlaDO System <noreply@glado.systems>')
 SERVER_EMAIL = DEFAULT_FROM_EMAIL
+TELEGRAM_BOT_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN', '')
+METRICS_TOKEN = os.getenv('METRICS_TOKEN', '')
 PASSWORD_RESET_TIMEOUT = int(os.getenv('PASSWORD_RESET_TIMEOUT', 86400))
 AUTH_EMAIL_RATE_LIMIT_SECONDS = int(os.getenv('AUTH_EMAIL_RATE_LIMIT_SECONDS', 60))
 AUTH_EMAIL_IP_LIMIT = int(os.getenv('AUTH_EMAIL_IP_LIMIT', 10))
@@ -377,6 +403,7 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
     ),
+    'EXCEPTION_HANDLER': 'common.exceptions.api_exception_handler',
 }
 
 SIMPLE_JWT = {
@@ -386,4 +413,44 @@ SIMPLE_JWT = {
     'BLACKLIST_AFTER_ROTATION': True,
     'UPDATE_LAST_LOGIN': True,
     'AUTH_HEADER_TYPES': ('Bearer',),
+}
+
+JWT_REFRESH_COOKIE_NAME = os.getenv('JWT_REFRESH_COOKIE_NAME', 'glado_refresh')
+JWT_REFRESH_COOKIE_SECURE = env_bool('JWT_REFRESH_COOKIE_SECURE', not DEBUG)
+JWT_REFRESH_COOKIE_SAMESITE = os.getenv('JWT_REFRESH_COOKIE_SAMESITE', 'Strict')
+JWT_REFRESH_COOKIE_PATH = '/api/frontend/auth/'
+LEGAL_DOCUMENTS_VERSION = os.getenv('LEGAL_DOCUMENTS_VERSION', '2026-07-18')
+
+SENTRY_DSN = os.getenv('SENTRY_DSN', '')
+if SENTRY_DSN:
+    import sentry_sdk
+    from sentry_sdk.integrations.celery import CeleryIntegration
+    from sentry_sdk.integrations.django import DjangoIntegration
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        integrations=[DjangoIntegration(), CeleryIntegration()],
+        environment=os.getenv('SENTRY_ENVIRONMENT', 'development'),
+        release=os.getenv('APP_RELEASE', ''),
+        traces_sample_rate=float(os.getenv('SENTRY_TRACES_SAMPLE_RATE', '0.05')),
+        send_default_pii=False,
+    )
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'filters': {'request_id': {'()': 'middleware.request_context.RequestIdLogFilter'}},
+    'formatters': {
+        'standard': {
+            'format': '%(asctime)s %(levelname)s [%(request_id)s] %(name)s: %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'filters': ['request_id'],
+            'formatter': 'standard',
+        },
+    },
+    'root': {'handlers': ['console'], 'level': os.getenv('LOG_LEVEL', 'INFO')},
 }

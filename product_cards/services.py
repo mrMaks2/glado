@@ -336,7 +336,7 @@ def get_product_card_history(user, token, nm_id, limit=PRODUCT_CARD_HISTORY_MAX_
             nm_id=str(nm_id),
             captured_at__gte=cutoff,
         )
-        .order_by("-captured_at")[:limit]
+        .order_by("-captured_at", "-id")[:limit]
     )
     snapshots.reverse()
 

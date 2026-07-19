@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 import requests
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 
 from api_tokens.models import UserWBToken
 
@@ -133,8 +134,26 @@ def set_wb_cached_response(method, url, token_value, value, *, params=None, json
     return True
 
 
+def get_accessible_wb_tokens(user):
+    """Tokens owned by the account or shared through an active workspace membership."""
+
+    if not user or not getattr(user, "is_authenticated", False):
+        return UserWBToken.objects.none()
+    return (
+        UserWBToken.objects.get_active_tokens()
+        .filter(
+            Q(user=user)
+            | Q(
+                cabinet__workspace__memberships__user=user,
+                cabinet__workspace__memberships__is_active=True,
+            )
+        )
+        .distinct()
+    )
+
+
 def get_user_wb_token(user, token_id=None):
-    queryset = UserWBToken.objects.get_active_tokens(user=user)
+    queryset = get_accessible_wb_tokens(user)
     if token_id:
         try:
             return queryset.get(id=token_id)
@@ -184,9 +203,11 @@ def inspect_wb_token_permissions(token_value):
     except (TypeError, ValueError):
         expires_at = 0
 
+    token_type = {1: "basic", 2: "test", 3: "personal", 4: "service"}.get(payload.get("acc"), "unknown")
     return {
         "payload": payload,
-        "is_personal": payload.get("acc") == 3 and payload.get("for") == "self" and payload.get("t") is False,
+        "token_type": token_type,
+        "is_personal": token_type == "personal" and payload.get("for") == "self" and payload.get("t") is False,
         "read_only": bool(scope & (1 << 30)),
         "categories": categories,
         "missing_categories": [name for name in GLADO_REQUIRED_TOKEN_CATEGORIES if name not in categories],
@@ -296,7 +317,10 @@ def wb_request(method, url, token_value, *, params=None, json=None, timeout=40, 
     if cached is not None:
         return cached
 
-    headers = {"Authorization": token_value}
+    authorization = str(token_value or "")
+    if not authorization.lower().startswith("bearer "):
+        authorization = f"Bearer {authorization}"
+    headers = {"Authorization": authorization}
     try:
         response = requests.request(
             method,

@@ -5,8 +5,9 @@ from django.db.models import Sum
 from django.http import JsonResponse
 from rest_framework.decorators import api_view, permission_classes
 
-from common.frontend_api import HasPremiumAccess, json_safe, parse_payload
-from common.wb_api import get_user_wb_token, parse_date_pair
+from common.frontend_api import HasUnitEconomicsAccess, json_safe, parse_payload
+from common.wb_api import get_accessible_wb_tokens, get_user_wb_token, parse_date_pair
+from catalog.services import normalized_article_ids
 from statistics_app.models import Statics
 
 from .models import ProductCost
@@ -23,7 +24,7 @@ def _serialize_cost(cost):
 
 
 @api_view(["GET", "POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasUnitEconomicsAccess])
 def product_costs_api(request):
     if request.method == "GET":
         costs = ProductCost.objects.filter(user=request.user).order_by("article_number")
@@ -53,7 +54,7 @@ def product_costs_api(request):
 
 
 @api_view(["POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasUnitEconomicsAccess])
 def unit_economics_summary_api(request):
     data = parse_payload(request)
     date_from, date_to = parse_date_pair(data, default_days=14)
@@ -68,7 +69,7 @@ def unit_economics_summary_api(request):
         except ValidationError as exc:
             return JsonResponse({"success": False, "error": str(exc)}, status=400)
 
-        token_articles = [str(item).strip() for item in token.articul_numbers or [] if str(item).strip()]
+        token_articles = normalized_article_ids(token)
         if articles:
             invalid_articles = [article for article in articles if article not in token_articles]
             if invalid_articles:
@@ -82,7 +83,11 @@ def unit_economics_summary_api(request):
         else:
             articles = token_articles
 
-    queryset = Statics.objects.filter(user=request.user, date__range=(date_from, date_to))
+    queryset = Statics.objects.filter(date__range=(date_from, date_to))
+    if token_id:
+        queryset = queryset.filter(token=token)
+    else:
+        queryset = queryset.filter(token__in=get_accessible_wb_tokens(request.user))
     if articles:
         queryset = queryset.filter(article_number_WB__in=articles)
     elif token_articles == []:
@@ -101,52 +106,63 @@ def unit_economics_summary_api(request):
     )
     costs = {item.article_number: item for item in ProductCost.objects.filter(user=request.user)}
     rows = []
-    totals = {
-        "revenue": 0,
-        "buyouts_sum": 0,
-        "cogs": 0,
-        "tax": 0,
-        "ad_cost": 0,
-        "profit": 0,
-    }
+    total_fields = ("revenue", "buyouts_sum", "cogs", "tax", "ad_cost", "profit")
+    totals = {field: Decimal("0") for field in total_fields}
+    complete = {field: True for field in total_fields}
     for row in stats:
         article = row["article_number_WB"]
         cost = costs.get(article)
-        unit_cost = float((cost.cost_price + cost.packaging_cost + cost.other_cost) if cost else Decimal("0"))
-        tax_rate = float(cost.tax_rate if cost else Decimal("6"))
-        buyouts_num = float(row.get("buyouts_num") or 0)
-        buyouts_sum = float(row.get("buyouts_sum") or 0)
-        revenue = float(row.get("revenue") or 0)
-        ad_cost = float(row.get("ad_cost") or 0)
-        cogs = buyouts_num * unit_cost
-        tax = buyouts_sum * tax_rate / 100
-        gross_profit = buyouts_sum - cogs - tax
-        profit = gross_profit - ad_cost
-        margin = profit / buyouts_sum * 100 if buyouts_sum else 0
-        break_even_drr = gross_profit / buyouts_sum * 100 if buyouts_sum else 0
+        unit_cost = cost.cost_price + cost.packaging_cost + cost.other_cost if cost else None
+        tax_rate = cost.tax_rate if cost else None
+        buyouts_num = row.get("buyouts_num")
+        buyouts_sum = row.get("buyouts_sum")
+        revenue = row.get("revenue")
+        ad_cost = row.get("ad_cost")
+        cogs = buyouts_num * unit_cost if buyouts_num is not None and unit_cost is not None else None
+        tax = buyouts_sum * tax_rate / 100 if buyouts_sum is not None and tax_rate is not None else None
+        gross_profit = buyouts_sum - cogs - tax if None not in (buyouts_sum, cogs, tax) else None
+        profit = gross_profit - ad_cost if gross_profit is not None and ad_cost is not None else None
+        margin = profit / buyouts_sum * 100 if profit is not None and buyouts_sum not in (None, 0) else None
+        break_even_drr = gross_profit / buyouts_sum * 100 if gross_profit is not None and buyouts_sum not in (None, 0) else None
         rows.append(
             {
                 "article": article,
                 "product_name": row["product_name"],
-                "orders": row.get("orders") or 0,
+                "orders": row.get("orders"),
                 "buyouts_num": buyouts_num,
                 "revenue": revenue,
                 "buyouts_sum": buyouts_sum,
                 "unit_cost": unit_cost,
-                "cogs": round(cogs, 2),
-                "tax": round(tax, 2),
+                "cogs": round(cogs, 2) if cogs is not None else None,
+                "tax": round(tax, 2) if tax is not None else None,
                 "ad_cost": ad_cost,
-                "profit": round(profit, 2),
-                "margin": round(margin, 2),
-                "break_even_drr": round(break_even_drr, 2),
+                "profit": round(profit, 2) if profit is not None else None,
+                "margin": round(margin, 2) if margin is not None else None,
+                "break_even_drr": round(break_even_drr, 2) if break_even_drr is not None else None,
+                "data_quality": "estimated" if profit is not None else "missing",
             }
         )
-        totals["revenue"] += revenue
-        totals["buyouts_sum"] += buyouts_sum
-        totals["cogs"] += cogs
-        totals["tax"] += tax
-        totals["ad_cost"] += ad_cost
-        totals["profit"] += profit
+        values = {
+            "revenue": revenue,
+            "buyouts_sum": buyouts_sum,
+            "cogs": cogs,
+            "tax": tax,
+            "ad_cost": ad_cost,
+            "profit": profit,
+        }
+        for field, value in values.items():
+            if value is None:
+                complete[field] = False
+            else:
+                totals[field] += value
 
-    totals["margin"] = round(totals["profit"] / totals["buyouts_sum"] * 100, 2) if totals["buyouts_sum"] else 0
+    for field in total_fields:
+        if not rows or not complete[field]:
+            totals[field] = None
+    totals["margin"] = (
+        round(totals["profit"] / totals["buyouts_sum"] * 100, 2)
+        if totals["profit"] is not None and totals["buyouts_sum"] not in (None, 0)
+        else None
+    )
+    totals["data_quality"] = "estimated" if totals["profit"] is not None else "missing"
     return JsonResponse(json_safe({"success": True, "date_from": date_from, "date_to": date_to, "summary": totals, "rows": rows}))

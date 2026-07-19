@@ -15,7 +15,7 @@ from common.wb_api import (
     resolve_wb_seller_id_from_token_value,
     validate_glado_wb_token,
 )
-from glado_project.frontend_api import build_article_suggestions, get_all_wb_articles
+from glado_project.frontend_api import build_article_suggestions, get_all_wb_articles, get_base_options
 
 from .models import UserWBToken
 from .services import schedule_token_initial_sync
@@ -76,7 +76,7 @@ class WBTokenPermissionTests(TestCase):
 
 
 class InitialTokenDataTests(TestCase):
-    @patch("glado_project.frontend_api.wb_request")
+    @patch("catalog.wb_catalog.wb_request")
     def test_all_articles_are_paginated_deduplicated_and_cleaned(self, request_mock):
         first_cards = [{"nmID": index} for index in range(1, 101)]
         request_mock.side_effect = [
@@ -110,6 +110,11 @@ class InitialTokenDataTests(TestCase):
         self.assertEqual(len(suggestions), 1)
         self.assertEqual(suggestions[0]["article"], "12345678")
         self.assertEqual(suggestions[0]["product_name"], "")
+
+        token_option = get_base_options(user)["tokens"][0]
+        self.assertEqual(token_option["value"], str(token_option["id"]))
+        self.assertEqual(token_option["label"], token_option["name"])
+        self.assertEqual(token_option["articul_numbers"], [12345678])
 
     @patch("api_tokens.services.process_single_user_token.apply_async")
     def test_initial_sync_is_scheduled_for_the_exact_token(self, apply_async_mock):

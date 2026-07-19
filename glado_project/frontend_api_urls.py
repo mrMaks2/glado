@@ -1,5 +1,5 @@
 from django.urls import path
-from rest_framework_simplejwt.views import TokenRefreshView, TokenVerifyView
+from rest_framework_simplejwt.views import TokenVerifyView
 
 from feedback_tools import views as feedback_views
 from price_tools import views as price_views
@@ -7,6 +7,7 @@ from search_tools import views as search_views
 from unit_economics import views as unit_views
 from promotion_tools import views as promotion_views
 from ab_tests import views as ab_test_views
+from workspaces import api as workspace_views
 
 from . import frontend_api
 
@@ -14,6 +15,10 @@ app_name = "frontend_api"
 
 urlpatterns = [
     path("bootstrap/", frontend_api.bootstrap, name="bootstrap"),
+    path("dashboard/", workspace_views.dashboard_api, name="dashboard"),
+    path("products/<str:article_id>/", workspace_views.product_detail_api, name="product_detail"),
+    path("workspace/", workspace_views.workspace_api, name="workspace"),
+    path("automations/policies/", workspace_views.automation_policies_api, name="automation_policies"),
     path("auth/login/", frontend_api.login_api, name="login"),
     path("auth/register/", frontend_api.register_api, name="register"),
     path("auth/email/verify/", frontend_api.verify_email_api, name="verify_email"),
@@ -21,7 +26,7 @@ urlpatterns = [
     path("auth/password-reset/request/", frontend_api.password_reset_request_api, name="password_reset_request"),
     path("auth/password-reset/confirm/", frontend_api.password_reset_confirm_api, name="password_reset_confirm"),
     path("auth/logout/", frontend_api.logout_api, name="logout"),
-    path("auth/token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
+    path("auth/token/refresh/", frontend_api.refresh_token_api, name="token_refresh"),
     path("auth/token/verify/", TokenVerifyView.as_view(), name="token_verify"),
     path("theme/", frontend_api.theme_api, name="theme"),
     path("tokens/", frontend_api.tokens_api, name="tokens"),
@@ -44,8 +49,12 @@ urlpatterns = [
     path("tools/search/seo-tracker/run/", search_views.seo_tracker_run_api, name="seo_tracker_run"),
     path("tools/autobidder/rules/", promotion_views.autobidder_rules_api, name="autobidder_rules"),
     path("tools/autobidder/run/", promotion_views.autobidder_run_api, name="autobidder_run"),
+    path("tools/autobidder/rollback/<int:run_id>/", promotion_views.autobidder_rollback_api, name="autobidder_rollback"),
+    path("tools/autobidder/tasks/<str:task_id>/", promotion_views.autobidder_task_api, name="autobidder_task"),
     path("tools/repricer/rules/", price_views.repricer_rules_api, name="repricer_rules"),
     path("tools/repricer/run/", price_views.repricer_run_api, name="repricer_run"),
+    path("tools/repricer/rollback/<int:run_id>/", price_views.repricer_rollback_api, name="repricer_rollback"),
+    path("tools/repricer/tasks/<str:task_id>/", price_views.repricer_task_api, name="repricer_task"),
     path("tools/feedback/rules/", feedback_views.feedback_rules_api, name="feedback_rules"),
     path("tools/feedback/run/", feedback_views.feedback_run_api, name="feedback_run"),
     path("tools/ab-tests/", ab_test_views.ab_tests_api, name="ab_tests"),
@@ -53,6 +62,7 @@ urlpatterns = [
     path("tools/ab-tests/<int:test_id>/actions/", ab_test_views.ab_test_action_api, name="ab_test_action"),
     path("payments/profile/", frontend_api.payments_profile_api, name="payments_profile"),
     path("payments/create/", frontend_api.create_payment_api, name="create_payment"),
+    path("payments/change-plan/", frontend_api.change_plan_api, name="change_plan"),
     path("payments/<int:payment_id>/", frontend_api.delete_payment_api, name="delete_payment"),
     path("traffic/stats/", frontend_api.traffic_stats_frontend_api, name="traffic_stats"),
     path("traffic/realtime/", frontend_api.realtime_traffic_frontend_api, name="traffic_realtime"),

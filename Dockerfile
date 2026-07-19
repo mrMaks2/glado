@@ -1,4 +1,4 @@
-FROM python:3.11-slim-bookworm
+FROM python:3.11-slim-bookworm AS app-base
 
 WORKDIR /app
 
@@ -8,8 +8,6 @@ RUN set -eux; \
     for attempt in 1 2 3; do \
         if apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=30 update \
             && apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=30 install -y --no-install-recommends --fix-missing \
-                chromium \
-                fonts-liberation \
                 gettext \
                 netcat-openbsd; then \
             installed=1; \
@@ -22,8 +20,6 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*; \
     apt-get clean
 
-ENV CHROME_PATH=/usr/bin/chromium
-ENV WB_PRICE_SOURCE=dom
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
@@ -39,3 +35,18 @@ RUN mkdir -p /app/staticfiles /app/media \
 
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["gunicorn", "glado_project.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "120"]
+
+# Chromium lives only in the image used by DOM/browser queues. Web, beat and
+# regular workers stay smaller and expose a considerably smaller attack surface.
+FROM app-base AS browser
+
+RUN set -eux; \
+    sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+    apt-get -o Acquire::Retries=5 update; \
+    apt-get -o Acquire::Retries=5 install -y --no-install-recommends chromium fonts-liberation; \
+    rm -rf /var/lib/apt/lists/*
+
+ENV CHROME_PATH=/usr/bin/chromium
+ENV WB_PRICE_SOURCE=dom
+
+FROM app-base AS runtime

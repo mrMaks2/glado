@@ -15,6 +15,7 @@ from statistics_app.models import User
 from api_tokens.forms import UserWbAPITokenEditForm
 from common.decorators import subscription_required
 from common.wb_api import WBAPIError, resolve_wb_seller_id_from_token_value, wb_request
+from catalog.services import sync_token_catalog
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('api_tokens.views')
@@ -184,6 +185,8 @@ def api_token_wb_register(request):
                         seller_id=seller_id
                     )
                     logger.info(f"Создан новый токен {token_name}")
+
+                sync_token_catalog(new_token, results)
 
                 time.sleep(2)
                 

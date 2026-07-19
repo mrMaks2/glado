@@ -1,0 +1,92 @@
+from datetime import timedelta
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.utils import timezone
+
+from accounts.entitlements import get_entitlement_context, has_entitlement, plan_limit
+from accounts.models import Subscription, UserProfile
+from workspaces.models import Membership, Organization, Workspace
+
+
+User = get_user_model()
+
+
+class EntitlementTests(TestCase):
+    def make_user(self, **changes):
+        values = {"username": f"user-{User.objects.count()}", "is_active": True}
+        values.update(changes)
+        user = User.objects.create_user(**values)
+        UserProfile.objects.create(user=user, subscription_plan="advanced")
+        return user
+
+    def subscribe(self, user, *, plan="advanced", active=True, end_delta=timedelta(days=1)):
+        return Subscription.objects.create(
+            user=user,
+            plan=plan,
+            is_active=active,
+            end_date=timezone.now() + end_delta,
+        )
+
+    def test_expired_subscription_is_denied_even_if_profile_still_paid(self):
+        user = self.make_user()
+        self.subscribe(user, end_delta=timedelta(seconds=-1))
+
+        context = get_entitlement_context(user)
+
+        self.assertFalse(context.active)
+        self.assertEqual(context.reason, "subscription_expired")
+        self.assertFalse(has_entitlement(user, "dashboard"))
+
+    def test_disabled_subscription_is_denied(self):
+        user = self.make_user()
+        self.subscribe(user, active=False)
+
+        self.assertEqual(get_entitlement_context(user).reason, "subscription_disabled")
+        self.assertFalse(has_entitlement(user))
+
+    def test_active_plan_exposes_only_its_features_and_limits(self):
+        user = self.make_user()
+        self.subscribe(user, plan="trial")
+
+        self.assertTrue(has_entitlement(user, "dashboard"))
+        self.assertFalse(has_entitlement(user, "repricer"))
+        self.assertEqual(plan_limit(user, "products"), 30)
+
+    def test_plan_change_takes_effect_without_profile_cache_update(self):
+        user = self.make_user()
+        subscription = self.subscribe(user, plan="trial")
+        subscription.plan = "advanced"
+        subscription.save(update_fields=["plan"])
+
+        self.assertTrue(has_entitlement(user, "team_roles"))
+        self.assertEqual(get_entitlement_context(user).plan, "advanced")
+
+    def test_disabled_user_is_denied(self):
+        user = self.make_user(is_active=False)
+        self.subscribe(user)
+
+        self.assertEqual(get_entitlement_context(user).reason, "user_disabled")
+
+    def test_staff_and_superuser_have_explicit_bypass(self):
+        for attributes in ({"is_staff": True}, {"is_superuser": True}):
+            user = self.make_user(**attributes)
+            context = get_entitlement_context(user)
+            self.assertTrue(context.active)
+            self.assertTrue(context.privileged)
+            self.assertTrue(has_entitlement(user, "team_roles"))
+
+    def test_team_member_inherits_active_workspace_subscription(self):
+        owner = self.make_user()
+        member = self.make_user()
+        self.subscribe(owner, plan="advanced")
+        organization = Organization.objects.create(owner=owner, name="Seller team")
+        workspace = Workspace.objects.create(organization=organization, name="Main", slug="seller-team")
+        Membership.objects.create(workspace=workspace, user=owner, role="owner")
+        Membership.objects.create(workspace=workspace, user=member, role="analyst")
+
+        context = get_entitlement_context(member)
+
+        self.assertTrue(context.active)
+        self.assertEqual(context.plan, "advanced")
+        self.assertEqual(context.reason, "workspace_subscription")
