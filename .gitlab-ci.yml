@@ -66,7 +66,7 @@ backend:test:
     - name: redis:7.2-alpine
       alias: redis
   variables:
-    SECRET_KEY: ci-only-secret-key
+    SECRET_KEY: ci-only-secret-key-with-at-least-32-bytes
     DEBUG: "False"
     ALLOWED_HOSTS: localhost,127.0.0.1,testserver
     DB_NAME: glado_ci
@@ -84,6 +84,7 @@ backend:test:
     TBANK_TERMINAL_KEY: ci-terminal
     TBANK_PASSWORD: ci-password
     S3_ENABLED: "False"
+    SECURE_SSL_REDIRECT: "False"
     SESSION_COOKIE_SECURE: "False"
     CSRF_COOKIE_SECURE: "False"
     PYTHONDONTWRITEBYTECODE: "1"
