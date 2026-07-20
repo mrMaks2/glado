@@ -93,6 +93,46 @@ class OperationalSafetyTests(TestCase):
         self.assertEqual(second["created"], 0)
         self.assertEqual(Notification.objects.filter(kind=f"cabinet_stale_{self.cabinet.id}").count(), 1)
 
+    def test_existing_two_hour_alert_is_updated_to_current_rule(self):
+        self.cabinet.last_synced_at = timezone.now() - timedelta(hours=49)
+        self.cabinet.save(update_fields=["last_synced_at"])
+        alert = Notification.objects.create(
+            workspace=self.workspace,
+            user=self.user,
+            kind=f"cabinet_stale_{self.cabinet.id}",
+            title="Старое название",
+            message="Успешной синхронизации не было более двух часов.",
+            severity="warning",
+            action_url="/tokens",
+            metadata={"cabinet_id": self.cabinet.id},
+        )
+
+        result = scan_operational_alerts()
+
+        alert.refresh_from_db()
+        self.assertEqual(result["created"], 0)
+        self.assertEqual(alert.title, f"Данные кабинета «{self.cabinet.name}» устарели")
+        self.assertEqual(alert.message, "Успешной синхронизации не было 48 часов или более.")
+        self.assertEqual(alert.metadata["last_synced_at"], str(self.cabinet.last_synced_at))
+
+    def test_existing_two_hour_alert_is_resolved_when_sync_is_newer_than_48_hours(self):
+        self.cabinet.last_synced_at = timezone.now() - timedelta(hours=24)
+        self.cabinet.save(update_fields=["last_synced_at"])
+        alert = Notification.objects.create(
+            workspace=self.workspace,
+            user=self.user,
+            kind=f"cabinet_stale_{self.cabinet.id}",
+            title=f"Данные кабинета «{self.cabinet.name}» устарели",
+            message="Успешной синхронизации не было более двух часов.",
+            severity="warning",
+        )
+
+        scan_operational_alerts()
+
+        alert.refresh_from_db()
+        self.assertEqual(alert.status, "resolved")
+        self.assertIsNotNone(alert.resolved_at)
+
     def test_cabinet_is_not_stale_before_48_hours_and_alert_resolves_after_sync(self):
         self.cabinet.last_synced_at = timezone.now() - timedelta(hours=47, minutes=59)
         self.cabinet.save(update_fields=["last_synced_at"])

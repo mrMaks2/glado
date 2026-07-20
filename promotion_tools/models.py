@@ -12,6 +12,11 @@ class AutoBidderRule(models.Model):
         ("target_cpc", "Target CPC"),
         ("growth", "Growth"),
     ]
+    PLACEMENT_CHOICES = [
+        ("combined", "Поиск и рекомендации"),
+        ("search", "Поиск"),
+        ("recommendations", "Рекомендации"),
+    ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="autobidder_rules")
     token = models.ForeignKey(UserWBToken, on_delete=models.CASCADE, related_name="autobidder_rules")
@@ -22,10 +27,17 @@ class AutoBidderRule(models.Model):
     article_ids = models.JSONField(default=list, blank=True)
     target_cpo = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("350.00"))
     target_cpc = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("35.00"))
-    min_bid = models.PositiveIntegerField(default=150)
-    max_bid = models.PositiveIntegerField(default=1500)
-    bid_step = models.PositiveIntegerField(default=50)
+    placement = models.CharField(max_length=20, choices=PLACEMENT_CHOICES, default="search")
+    min_bid = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("150.00"))
+    max_bid = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("1500.00"))
+    bid_step = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("50.00"))
     daily_budget = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    budget_stop_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("95.00"))
+    auto_resume_after_budget = models.BooleanField(default=True)
+    budget_paused_campaign_ids = models.JSONField(default=list, blank=True)
+    budget_paused_on = models.DateField(null=True, blank=True)
+    last_budget_spend = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    last_budget_checked_at = models.DateTimeField(null=True, blank=True)
     last_run_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -35,6 +47,16 @@ class AutoBidderRule(models.Model):
         indexes = [
             models.Index(fields=["user", "token", "is_enabled"]),
             models.Index(fields=["last_run_at"]),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(min_bid__gte=Decimal("0.01")), name="autobid_min_bid_positive"),
+            models.CheckConstraint(condition=models.Q(max_bid__gte=models.F("min_bid")), name="autobid_max_bid_gte_min"),
+            models.CheckConstraint(condition=models.Q(bid_step__gte=Decimal("0.01")), name="autobid_step_positive"),
+            models.CheckConstraint(condition=models.Q(daily_budget__gte=0), name="autobid_budget_nonnegative"),
+            models.CheckConstraint(
+                condition=models.Q(budget_stop_percent__gte=50, budget_stop_percent__lte=100),
+                name="autobid_stop_percent_range",
+            ),
         ]
 
     def __str__(self):
@@ -46,6 +68,8 @@ class AutoBidderLog(models.Model):
         ("preview", "Preview"),
         ("planned", "Planned"),
         ("sent", "Sent"),
+        ("budget_paused", "Budget paused"),
+        ("blocked", "Blocked"),
         ("skipped", "Skipped"),
         ("error", "Error"),
     ]
@@ -55,8 +79,8 @@ class AutoBidderLog(models.Model):
     rule = models.ForeignKey(AutoBidderRule, on_delete=models.SET_NULL, null=True, blank=True, related_name="logs")
     campaign_id = models.CharField(max_length=80, blank=True)
     article_id = models.CharField(max_length=100, blank=True)
-    old_bid = models.PositiveIntegerField(default=0)
-    new_bid = models.PositiveIntegerField(default=0)
+    old_bid = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    new_bid = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     decision = models.CharField(max_length=255, blank=True)
     metrics = models.JSONField(default=dict, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="planned")

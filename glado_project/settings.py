@@ -265,6 +265,11 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'promotion_tools.tasks.process_enabled_autobidder_rules',
         'schedule': crontab(minute=10),
     },
+    'guard-autobidder-budgets-every-10-minutes': {
+        'task': 'promotion_tools.tasks.guard_autobidder_daily_budgets',
+        # Не совпадает с часовым пересчётом на :10 и не удваивает запросы к WB API.
+        'schedule': crontab(minute='5,15,25,35,45,55'),
+    },
     'process-seo-trackers-every-hour': {
         'task': 'search_tools.tasks.process_enabled_seo_trackers',
         'schedule': crontab(minute=20),

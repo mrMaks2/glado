@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 from django.db.models import Sum
@@ -13,6 +13,38 @@ from statistics_app.models import Statics
 from .models import ProductCost
 
 
+COST_FIELDS = {
+    "cost_price": ("Себестоимость", Decimal("0.00"), Decimal("9999999999.99")),
+    "packaging_cost": ("Упаковка", Decimal("0.00"), Decimal("9999999999.99")),
+    "other_cost": ("Прочие расходы", Decimal("0.00"), Decimal("9999999999.99")),
+    "tax_rate": ("Налог", Decimal("6.00"), Decimal("100.00")),
+    "wb_commission_rate": ("Комиссия WB", Decimal("0.00"), Decimal("100.00")),
+    "logistics_cost": ("Логистика", Decimal("0.00"), Decimal("9999999999.99")),
+    "storage_cost": ("Хранение", Decimal("0.00"), Decimal("9999999999.99")),
+    "penalty_cost": ("Штрафы", Decimal("0.00"), Decimal("9999999999.99")),
+    "paid_acceptance_cost": ("Платная приёмка", Decimal("0.00"), Decimal("9999999999.99")),
+}
+
+
+def _parse_cost_values(item):
+    values = {}
+    for field, (label, default, maximum) in COST_FIELDS.items():
+        raw_value = item.get(field)
+        if raw_value in (None, ""):
+            raw_value = default
+        try:
+            value = Decimal(str(raw_value))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValidationError(f"Поле «{label}» должно содержать число.") from None
+        if not value.is_finite() or value < 0:
+            raise ValidationError(f"Поле «{label}» не может быть отрицательным.")
+        if value > maximum:
+            suffix = "%" if field.endswith("_rate") else "₽"
+            raise ValidationError(f"Поле «{label}» не может превышать {maximum} {suffix}.")
+        values[field] = value
+    return values
+
+
 def _serialize_cost(cost):
     return {
         "article_number": cost.article_number,
@@ -20,6 +52,11 @@ def _serialize_cost(cost):
         "packaging_cost": cost.packaging_cost,
         "other_cost": cost.other_cost,
         "tax_rate": cost.tax_rate,
+        "wb_commission_rate": cost.wb_commission_rate,
+        "logistics_cost": cost.logistics_cost,
+        "storage_cost": cost.storage_cost,
+        "penalty_cost": cost.penalty_cost,
+        "paid_acceptance_cost": cost.paid_acceptance_cost,
     }
 
 
@@ -34,20 +71,27 @@ def product_costs_api(request):
     items = data.get("costs") or []
     if isinstance(items, dict):
         items = [items]
-    saved = []
+    if not isinstance(items, list):
+        return JsonResponse({"success": False, "error": "Поле costs должно быть списком расходов."}, status=400)
+    prepared = []
     for item in items:
+        if not isinstance(item, dict):
+            return JsonResponse({"success": False, "error": "Каждая настройка расходов должна быть объектом."}, status=400)
         article = str(item.get("article_number") or item.get("article") or "").strip()
         if not article:
             continue
+        try:
+            values = _parse_cost_values(item)
+        except ValidationError as exc:
+            return JsonResponse({"success": False, "error": exc.messages[0]}, status=400)
+        prepared.append((article, values))
+
+    saved = []
+    for article, values in prepared:
         cost, _ = ProductCost.objects.update_or_create(
             user=request.user,
             article_number=article,
-            defaults={
-                "cost_price": Decimal(str(item.get("cost_price") or 0)),
-                "packaging_cost": Decimal(str(item.get("packaging_cost") or 0)),
-                "other_cost": Decimal(str(item.get("other_cost") or 0)),
-                "tax_rate": Decimal(str(item.get("tax_rate") or 0)),
-            },
+            defaults=values,
         )
         saved.append(_serialize_cost(cost))
     return JsonResponse({"success": True, "costs": json_safe(saved)})
@@ -106,21 +150,52 @@ def unit_economics_summary_api(request):
     )
     costs = {item.article_number: item for item in ProductCost.objects.filter(user=request.user)}
     rows = []
-    total_fields = ("revenue", "buyouts_sum", "cogs", "tax", "ad_cost", "profit")
+    total_fields = (
+        "revenue",
+        "buyouts_sum",
+        "cogs",
+        "tax",
+        "wb_commission",
+        "logistics",
+        "storage",
+        "penalties",
+        "paid_acceptance",
+        "wb_expenses",
+        "ad_cost",
+        "gross_profit",
+        "profit",
+    )
     totals = {field: Decimal("0") for field in total_fields}
     complete = {field: True for field in total_fields}
     for row in stats:
         article = row["article_number_WB"]
         cost = costs.get(article)
-        unit_cost = cost.cost_price + cost.packaging_cost + cost.other_cost if cost else None
+        unit_cost = cost.direct_unit_cost if cost else None
+        wb_unit_cost = cost.wb_unit_cost if cost else None
         tax_rate = cost.tax_rate if cost else None
+        wb_commission_rate = cost.wb_commission_rate if cost else None
         buyouts_num = row.get("buyouts_num")
         buyouts_sum = row.get("buyouts_sum")
         revenue = row.get("revenue")
         ad_cost = row.get("ad_cost")
         cogs = buyouts_num * unit_cost if buyouts_num is not None and unit_cost is not None else None
         tax = buyouts_sum * tax_rate / 100 if buyouts_sum is not None and tax_rate is not None else None
-        gross_profit = buyouts_sum - cogs - tax if None not in (buyouts_sum, cogs, tax) else None
+        wb_commission = (
+            buyouts_sum * wb_commission_rate / 100
+            if buyouts_sum is not None and wb_commission_rate is not None
+            else None
+        )
+        logistics = buyouts_num * cost.logistics_cost if buyouts_num is not None and cost else None
+        storage = buyouts_num * cost.storage_cost if buyouts_num is not None and cost else None
+        penalties = buyouts_num * cost.penalty_cost if buyouts_num is not None and cost else None
+        paid_acceptance = buyouts_num * cost.paid_acceptance_cost if buyouts_num is not None and cost else None
+        expense_parts = (wb_commission, logistics, storage, penalties, paid_acceptance)
+        wb_expenses = sum(expense_parts, Decimal("0")) if None not in expense_parts else None
+        gross_profit = (
+            buyouts_sum - cogs - tax - wb_expenses
+            if None not in (buyouts_sum, cogs, tax, wb_expenses)
+            else None
+        )
         profit = gross_profit - ad_cost if gross_profit is not None and ad_cost is not None else None
         margin = profit / buyouts_sum * 100 if profit is not None and buyouts_sum not in (None, 0) else None
         break_even_drr = gross_profit / buyouts_sum * 100 if gross_profit is not None and buyouts_sum not in (None, 0) else None
@@ -133,9 +208,18 @@ def unit_economics_summary_api(request):
                 "revenue": revenue,
                 "buyouts_sum": buyouts_sum,
                 "unit_cost": unit_cost,
+                "wb_unit_cost": wb_unit_cost,
+                "full_unit_cost": unit_cost + wb_unit_cost if None not in (unit_cost, wb_unit_cost) else None,
                 "cogs": round(cogs, 2) if cogs is not None else None,
                 "tax": round(tax, 2) if tax is not None else None,
+                "wb_commission": round(wb_commission, 2) if wb_commission is not None else None,
+                "logistics": round(logistics, 2) if logistics is not None else None,
+                "storage": round(storage, 2) if storage is not None else None,
+                "penalties": round(penalties, 2) if penalties is not None else None,
+                "paid_acceptance": round(paid_acceptance, 2) if paid_acceptance is not None else None,
+                "wb_expenses": round(wb_expenses, 2) if wb_expenses is not None else None,
                 "ad_cost": ad_cost,
+                "gross_profit": round(gross_profit, 2) if gross_profit is not None else None,
                 "profit": round(profit, 2) if profit is not None else None,
                 "margin": round(margin, 2) if margin is not None else None,
                 "break_even_drr": round(break_even_drr, 2) if break_even_drr is not None else None,
@@ -147,7 +231,14 @@ def unit_economics_summary_api(request):
             "buyouts_sum": buyouts_sum,
             "cogs": cogs,
             "tax": tax,
+            "wb_commission": wb_commission,
+            "logistics": logistics,
+            "storage": storage,
+            "penalties": penalties,
+            "paid_acceptance": paid_acceptance,
+            "wb_expenses": wb_expenses,
             "ad_cost": ad_cost,
+            "gross_profit": gross_profit,
             "profit": profit,
         }
         for field, value in values.items():
@@ -162,6 +253,11 @@ def unit_economics_summary_api(request):
     totals["margin"] = (
         round(totals["profit"] / totals["buyouts_sum"] * 100, 2)
         if totals["profit"] is not None and totals["buyouts_sum"] not in (None, 0)
+        else None
+    )
+    totals["break_even_drr"] = (
+        round(totals["gross_profit"] / totals["buyouts_sum"] * 100, 2)
+        if totals["gross_profit"] is not None and totals["buyouts_sum"] not in (None, 0)
         else None
     )
     totals["data_quality"] = "estimated" if totals["profit"] is not None else "missing"

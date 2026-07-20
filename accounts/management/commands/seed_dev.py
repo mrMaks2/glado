@@ -204,6 +204,11 @@ class Command(BaseCommand):
                 "packaging_cost": Decimal("45.00"),
                 "other_cost": Decimal("30.00"),
                 "tax_rate": Decimal("6.00"),
+                "wb_commission_rate": Decimal("18.50"),
+                "logistics_cost": Decimal("95.00"),
+                "storage_cost": Decimal("14.00"),
+                "penalty_cost": Decimal("3.00"),
+                "paid_acceptance_cost": Decimal("7.00"),
             },
         )
         ProductCost.objects.update_or_create(
@@ -214,6 +219,11 @@ class Command(BaseCommand):
                 "packaging_cost": Decimal("55.00"),
                 "other_cost": Decimal("40.00"),
                 "tax_rate": Decimal("6.00"),
+                "wb_commission_rate": Decimal("19.00"),
+                "logistics_cost": Decimal("110.00"),
+                "storage_cost": Decimal("16.00"),
+                "penalty_cost": Decimal("4.00"),
+                "paid_acceptance_cost": Decimal("9.00"),
             },
         )
 
@@ -300,12 +310,16 @@ class Command(BaseCommand):
             defaults={
                 "is_enabled": False,
                 "strategy": "target_cpo",
-                "campaign_ids": ["demo-campaign-101", "demo-campaign-102"],
+                "campaign_ids": ["501", "502"],
                 "article_ids": ["1001001", "1001002"],
                 "target_cpo": Decimal("350.00"),
-                "min_bid": 150,
-                "max_bid": 900,
+                "placement": "search",
+                "min_bid": Decimal("150.00"),
+                "max_bid": Decimal("900.00"),
+                "bid_step": Decimal("50.00"),
                 "daily_budget": Decimal("12000.00"),
+                "budget_stop_percent": Decimal("95.00"),
+                "auto_resume_after_budget": True,
                 "last_run_at": now - timedelta(hours=1),
             },
         )

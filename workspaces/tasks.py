@@ -76,7 +76,26 @@ def send_pending_notification_deliveries(batch_size=50):
 
 
 def _create_open_alert(*, workspace, kind, title, message, severity, action_url, metadata):
-    if Notification.objects.filter(workspace=workspace, kind=kind, status__in=("new", "read")).exists():
+    existing = Notification.objects.filter(
+        workspace=workspace,
+        kind=kind,
+        status__in=("new", "read"),
+    ).first()
+    if existing:
+        changed_fields = []
+        current_values = {
+            "title": title,
+            "message": message,
+            "severity": severity,
+            "action_url": action_url,
+            "metadata": metadata,
+        }
+        for field, value in current_values.items():
+            if getattr(existing, field) != value:
+                setattr(existing, field, value)
+                changed_fields.append(field)
+        if changed_fields:
+            existing.save(update_fields=changed_fields)
         return False
     Notification.objects.create(
         workspace=workspace,

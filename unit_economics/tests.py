@@ -85,3 +85,93 @@ class UnitEconomicsDataQualityTests(TestCase):
         self.assertIsNone(rows["1002"]["profit"])
         self.assertEqual(rows["1002"]["data_quality"], "missing")
         self.assertIsNone(response.json()["summary"]["profit"])
+
+    def test_extended_wb_expenses_are_itemized_and_reduce_profit(self):
+        self.stat(
+            "1001",
+            total_num_orders=12,
+            total_sum_orders=1200,
+            buyouts_num=10,
+            buyouts_sum=1000,
+            adv_expenses=50,
+        )
+        ProductCost.objects.create(
+            user=self.user,
+            article_number="1001",
+            cost_price=Decimal("20"),
+            packaging_cost=Decimal("2"),
+            other_cost=Decimal("3"),
+            tax_rate=Decimal("6"),
+            wb_commission_rate=Decimal("15"),
+            logistics_cost=Decimal("5"),
+            storage_cost=Decimal("1"),
+            penalty_cost=Decimal("2"),
+            paid_acceptance_cost=Decimal("3"),
+        )
+
+        response = self.client.post(
+            "/api/frontend/tools/unit-economics/summary/",
+            {
+                "token_id": self.token.id,
+                "articles": "1001",
+                "date_from": timezone.localdate().isoformat(),
+                "date_to": timezone.localdate().isoformat(),
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        row = response.json()["rows"][0]
+        self.assertEqual(row["unit_cost"], 25.0)
+        self.assertEqual(row["wb_unit_cost"], 11.0)
+        self.assertEqual(row["full_unit_cost"], 36.0)
+        self.assertEqual(row["cogs"], 250.0)
+        self.assertEqual(row["tax"], 60.0)
+        self.assertEqual(row["wb_commission"], 150.0)
+        self.assertEqual(row["logistics"], 50.0)
+        self.assertEqual(row["storage"], 10.0)
+        self.assertEqual(row["penalties"], 20.0)
+        self.assertEqual(row["paid_acceptance"], 30.0)
+        self.assertEqual(row["wb_expenses"], 260.0)
+        self.assertEqual(row["gross_profit"], 430.0)
+        self.assertEqual(row["profit"], 380.0)
+        self.assertEqual(row["margin"], 38.0)
+        self.assertEqual(row["break_even_drr"], 43.0)
+        self.assertEqual(response.json()["summary"]["wb_expenses"], 260.0)
+        self.assertEqual(response.json()["summary"]["break_even_drr"], 43.0)
+
+    def test_cost_api_persists_extended_fields_and_rejects_invalid_values(self):
+        response = self.client.post(
+            "/api/frontend/tools/unit-economics/costs/",
+            {
+                "costs": [
+                    {
+                        "article_number": "1001",
+                        "cost_price": "100",
+                        "tax_rate": "6",
+                        "wb_commission_rate": "17.5",
+                        "logistics_cost": "42.5",
+                        "storage_cost": "3",
+                        "penalty_cost": "1.5",
+                        "paid_acceptance_cost": "7",
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        saved = response.json()["costs"][0]
+        self.assertEqual(saved["wb_commission_rate"], 17.5)
+        self.assertEqual(saved["logistics_cost"], 42.5)
+        self.assertEqual(saved["paid_acceptance_cost"], 7.0)
+
+        invalid_response = self.client.post(
+            "/api/frontend/tools/unit-economics/costs/",
+            {"costs": [{"article_number": "1002", "wb_commission_rate": "101"}]},
+            format="json",
+        )
+
+        self.assertEqual(invalid_response.status_code, 400)
+        self.assertIn("не может превышать", invalid_response.json()["error"])
+        self.assertFalse(ProductCost.objects.filter(user=self.user, article_number="1002").exists())

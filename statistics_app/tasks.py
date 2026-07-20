@@ -1,6 +1,7 @@
 from celery import shared_task
 from .models import Statics
 from api_tokens.models import UserWBToken
+from catalog.models import MarketplaceCabinet
 from catalog.services import normalized_article_ids
 import datetime
 import logging
@@ -490,6 +491,26 @@ def mark_initial_sync_completed(token):
     token.initial_sync_status = "completed"
 
 
+def mark_cabinet_sync_completed(token):
+    """Record a successful daily data sync, not only a catalog refresh."""
+    now = timezone.now()
+    cabinet_ids = list(
+        MarketplaceCabinet.objects.filter(token_id=token.id).values_list("id", flat=True)
+    )
+    updated = MarketplaceCabinet.objects.filter(id__in=cabinet_ids).update(
+        last_synced_at=now,
+        status="ready",
+    )
+    if cabinet_ids:
+        from workspaces.models import Notification
+
+        Notification.objects.filter(
+            kind__in=[f"cabinet_stale_{cabinet_id}" for cabinet_id in cabinet_ids],
+            status__in=("new", "read"),
+        ).update(status="resolved", resolved_at=now)
+    return updated
+
+
 def mark_initial_sync_failed(token, error):
     if token.initial_sync_status not in {"pending", "running"}:
         return
@@ -538,6 +559,7 @@ def process_single_user_token(self, token_id, interval):
             if success:
                 logger.info(f"Успешно обработана статистика для пользователя {user.username}")
                 mark_initial_sync_completed(token)
+                mark_cabinet_sync_completed(token)
                 return f"Success for user {user.username}"
             else:
                 logger.error(f"Ошибка при обработке статистики для пользователя {user.username}")
@@ -554,6 +576,7 @@ def process_single_user_token(self, token_id, interval):
                     raise Exception(f"Ошибка обработки данных для пользователя {user.username}")
                 else:
                     mark_initial_sync_completed(token)
+                    mark_cabinet_sync_completed(token)
                     return f"Success for user {user.username} (existing loop)"
             else:
                 # Повторный запуск при других ошибках asyncio

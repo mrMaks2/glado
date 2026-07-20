@@ -6,7 +6,7 @@ from kombu.exceptions import OperationalError
 from rest_framework.decorators import api_view, permission_classes
 
 from common.frontend_api import HasAutobidderAccess, json_safe, parse_payload
-from common.wb_api import get_accessible_wb_tokens, get_user_wb_token
+from common.wb_api import WBAPIError, get_accessible_wb_tokens, get_user_wb_token
 from workspaces.automation import (
     AutomationBlocked,
     ensure_automation_allowed,
@@ -18,8 +18,12 @@ from workspaces.services import ensure_token_role
 
 from .models import AutoBidderRule
 from .services import (
+    AutobidderSafetyError,
+    ensure_rule_budget_available,
     get_or_create_autobidder_rule,
     latest_autobidder_logs,
+    pause_campaigns_for_budget,
+    resume_budget_paused_campaigns,
     run_autobidder_rule,
     serialize_autobidder_rule,
     update_autobidder_rule,
@@ -65,49 +69,82 @@ def autobidder_run_api(request):
         token = get_user_wb_token(request.user, data.get("token_id"))
         ensure_token_role(request.user, token, "autobidder")
         rule = get_or_create_autobidder_rule(request.user, token)
-        dry_run = bool(data.get("dry_run", True))
+        dry_run_value = data.get("dry_run", True)
+        dry_run = dry_run_value if isinstance(dry_run_value, bool) else str(dry_run_value).lower() not in {"0", "false", "no", "off"}
         policy = policy_for_token(token, "autobidder", actor=request.user)
+        if not dry_run:
+            resume_budget_paused_campaigns(rule)
         preview = run_autobidder_rule(rule, dry_run=True)
         entity_changes = [
             {
-                "entity_id": item.get("campaign_id") or item.get("article_id"),
+                "entity_id": item.get("article_id"),
                 "percent": abs(item["new_bid"] - item["old_bid"]) / item["old_bid"] * 100,
             }
             for item in preview.get("decisions", [])
-            if item.get("old_bid")
+            if item.get("old_bid") and item.get("actionable") is not False
         ]
+        if not dry_run:
+            ensure_rule_budget_available(rule, preview)
         ensure_automation_allowed(
             policy,
             dry_run=dry_run,
             confirmed=data.get("confirmed") is True,
             change_percent=max((item["percent"] for item in entity_changes), default=0),
             entity_changes=entity_changes,
-            target_values=[item.get("new_bid") for item in preview.get("decisions", [])],
-            projected_budget=rule.daily_budget,
+            target_values=[
+                item.get("new_bid")
+                for item in preview.get("decisions", [])
+                if item.get("actionable") is not False
+            ],
+            projected_budget=(preview.get("budget") or {}).get("spent"),
         )
         result = preview if dry_run else run_autobidder_rule(rule, dry_run=False, prepared=preview)
         applied = not dry_run and result.get("status") == "sent"
         automation_runs = []
         for item in result.get("decisions", []):
+            item_applied = applied and item.get("actionable") is not False
             automation_run = record_automation_run(
                 policy,
                 actor=request.user,
                 entity_id=item.get("article_id"),
-                before={"bid": item.get("old_bid"), "campaign_id": item.get("campaign_id")},
-                after={"bid": item.get("new_bid"), "campaign_id": item.get("campaign_id")},
+                before={
+                    "bid": item.get("old_bid"),
+                    "campaign_id": item.get("campaign_id"),
+                    "placement": item.get("placement"),
+                },
+                after={
+                    "bid": item.get("new_bid"),
+                    "campaign_id": item.get("campaign_id"),
+                    "placement": item.get("placement"),
+                },
                 reason=item.get("decision", ""),
-                status="preview" if dry_run else "applied" if applied else "error",
+                status="blocked" if item.get("actionable") is False else "preview" if dry_run else "applied" if item_applied else "error",
                 request_id=getattr(request, "request_id", ""),
-                can_rollback=applied,
+                can_rollback=item_applied,
             )
             automation_runs.append(automation_run.id)
     except AutomationBlocked as exc:
+        if exc.code == "daily_budget_exceeded" and "rule" in locals() and not locals().get("dry_run", True):
+            try:
+                pause_campaigns_for_budget(rule, preview.get("active_campaign_ids"))
+            except (AutobidderSafetyError, WBAPIError):
+                pass
         if "policy" in locals():
             record_automation_run(
                 policy,
                 actor=request.user,
                 reason=str(exc),
                 status="confirmation_required" if exc.code == "confirmation_required" else "blocked",
+                request_id=getattr(request, "request_id", ""),
+            )
+        return JsonResponse({"success": False, "error": str(exc), "code": exc.code}, status=409)
+    except AutobidderSafetyError as exc:
+        if "policy" in locals():
+            record_automation_run(
+                policy,
+                actor=request.user,
+                reason=str(exc),
+                status="blocked",
                 request_id=getattr(request, "request_id", ""),
             )
         return JsonResponse({"success": False, "error": str(exc), "code": exc.code}, status=409)
