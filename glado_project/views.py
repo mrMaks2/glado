@@ -5,7 +5,7 @@ import redis
 from django.conf import settings
 from django.core.cache import cache
 from django.db import DatabaseError, connection
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from django.views import View
@@ -59,7 +59,7 @@ class MetricsView(View):
             return HttpResponse(status=404)
 
         now = timezone.now()
-        stale_sync_cutoff = now - timedelta(hours=2)
+        stale_sync_cutoff = now - timedelta(hours=settings.CABINET_STALE_AFTER_HOURS)
         automation_cutoff = now - timedelta(hours=2)
         recent_applied_runs = AutomationRun.objects.filter(
             policy_id=OuterRef("pk"),
@@ -85,9 +85,9 @@ class MetricsView(View):
             "# HELP glado_notification_delivery_errors Failed notification deliveries.",
             "# TYPE glado_notification_delivery_errors gauge",
             f"glado_notification_delivery_errors {NotificationDelivery.objects.filter(status='error').count()}",
-            "# HELP glado_stale_cabinets Active cabinets not synchronized in the last two hours.",
+            "# HELP glado_stale_cabinets Active cabinets not synchronized in the last 48 hours.",
             "# TYPE glado_stale_cabinets gauge",
-            f"glado_stale_cabinets {MarketplaceCabinet.objects.filter(is_active=True).exclude(last_synced_at__gte=stale_sync_cutoff).count()}",
+            f"glado_stale_cabinets {MarketplaceCabinet.objects.filter(is_active=True).filter(Q(last_synced_at__lte=stale_sync_cutoff) | Q(last_synced_at__isnull=True, created_at__lte=stale_sync_cutoff)).count()}",
             "# HELP glado_stale_automations Enabled automation policies without an applied run in the last two hours.",
             "# TYPE glado_stale_automations gauge",
             f"glado_stale_automations {stale_automations}",

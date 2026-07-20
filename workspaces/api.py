@@ -2,9 +2,13 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+from django.db import transaction
 from django.db.models import Max
 from django.http import JsonResponse
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from rest_framework.decorators import api_view, permission_classes
 
 from accounts.entitlements import has_entitlement, plan_limit
@@ -13,7 +17,7 @@ from common.frontend_api import HasDashboardAccess, json_safe, parse_payload
 from statistics_app.models import Statics
 from unit_economics.models import ProductCost
 
-from .models import AuditEvent, AutomationPolicy, AutomationRun, Membership, Notification
+from .models import AuditEvent, AutomationPolicy, AutomationRun, Membership, Notification, WorkspaceTask
 from .services import get_or_create_personal_workspace
 
 
@@ -93,6 +97,140 @@ def _cabinet_queryset(user):
         workspace__memberships__is_active=True,
         is_active=True,
     ).select_related("token", "workspace")
+
+
+def _serialize_task(task):
+    today = timezone.localdate()
+    closed = task.status in {"done", "canceled"}
+    return {
+        "id": task.id,
+        "title": task.title,
+        "description": task.description,
+        "status": task.status,
+        "status_label": task.get_status_display(),
+        "priority": task.priority,
+        "priority_label": task.get_priority_display(),
+        "assignee_id": task.assignee_id,
+        "assignee_name": (
+            task.assignee.get_full_name() or task.assignee.username if task.assignee else ""
+        ),
+        "created_by_id": task.created_by_id,
+        "created_by_name": (
+            task.created_by.get_full_name() or task.created_by.username if task.created_by else "Система"
+        ),
+        "due_date": task.due_date,
+        "is_overdue": bool(task.due_date and task.due_date < today and not closed),
+        "completed_at": task.completed_at,
+        "created_at": task.created_at,
+        "updated_at": task.updated_at,
+    }
+
+
+def _workspace_payload(workspace, membership):
+    members = list(
+        Membership.objects.filter(workspace=workspace, is_active=True)
+        .select_related("user")
+        .order_by("created_at")
+    )
+    tasks = list(
+        WorkspaceTask.objects.filter(workspace=workspace)
+        .select_related("assignee", "created_by")
+        .order_by("status", "due_date", "-updated_at")
+    )
+    serialized_tasks = [_serialize_task(task) for task in tasks]
+    can_manage_team = membership.role in {"owner", "admin"} and has_entitlement(
+        membership.user, "team_roles"
+    )
+    members_limit = plan_limit(membership.user, "team_members", default=1)
+    alerts = list(
+        Notification.objects.filter(workspace=workspace)
+        .exclude(status="resolved")
+        .order_by("-created_at")[:30]
+    )
+    return json_safe(
+        {
+            "success": True,
+            "workspace": {
+                "id": workspace.id,
+                "name": workspace.name,
+                "role": membership.role,
+                "role_label": membership.get_role_display(),
+            },
+            "permissions": {
+                "can_manage_team": can_manage_team,
+                "can_create_tasks": membership.role != "viewer",
+                "team_roles_enabled": has_entitlement(membership.user, "team_roles"),
+                "team_members_count": len(members),
+                "team_members_limit": members_limit,
+            },
+            "role_options": [
+                {"value": value, "label": label}
+                for value, label in Membership.ROLE_CHOICES
+                if value != "owner"
+            ],
+            "members": [
+                {
+                    "id": item.id,
+                    "user_id": item.user_id,
+                    "name": item.user.get_full_name() or item.user.username,
+                    "email": item.user.email,
+                    "role": item.role,
+                    "role_label": item.get_role_display(),
+                    "is_current": item.user_id == membership.user_id,
+                    "can_edit": bool(
+                        can_manage_team
+                        and item.role != "owner"
+                        and item.user_id != membership.user_id
+                        and (membership.role == "owner" or item.role != "admin")
+                    ),
+                }
+                for item in members
+            ],
+            "tasks": serialized_tasks,
+            "task_counts": {
+                "all": len(serialized_tasks),
+                "open": sum(task["status"] not in {"done", "canceled"} for task in serialized_tasks),
+                "in_progress": sum(task["status"] == "in_progress" for task in serialized_tasks),
+                "overdue": sum(task["is_overdue"] for task in serialized_tasks),
+                "done": sum(task["status"] == "done" for task in serialized_tasks),
+            },
+            "alerts": [
+                {
+                    "id": alert.id,
+                    "title": alert.title,
+                    "message": alert.message,
+                    "severity": alert.severity,
+                    "status": alert.status,
+                    "action_url": alert.action_url,
+                    "created_at": alert.created_at,
+                }
+                for alert in alerts
+            ],
+            "audit": [
+                {
+                    "id": event.id,
+                    "action": event.action,
+                    "entity_type": event.entity_type,
+                    "entity_id": event.entity_id,
+                    "reason": event.reason,
+                    "actor": event.actor.get_full_name() or event.actor.username if event.actor else "Система",
+                    "created_at": event.created_at,
+                }
+                for event in AuditEvent.objects.filter(workspace=workspace).select_related("actor")[:50]
+            ],
+        }
+    )
+
+
+def _task_assignee(workspace, value):
+    if value in (None, "", 0, "0"):
+        return None
+    membership = (
+        Membership.objects.filter(workspace=workspace, user_id=value, is_active=True)
+        .select_related("user")
+        .first()
+    )
+    return membership.user if membership else None
 
 
 @api_view(["GET"])
@@ -379,12 +517,21 @@ def workspace_api(request):
         data = parse_payload(request)
         email = str(data.get("email") or "").strip().lower()
         role = str(data.get("role") or "viewer")
+        try:
+            validate_email(email)
+        except ValidationError:
+            return JsonResponse({"success": False, "error": "Введите корректный email", "code": "validation_error"}, status=400)
         valid_roles = {item[0] for item in Membership.ROLE_CHOICES}
-        user = User.objects.filter(email__iexact=email).first()
+        if role == "admin" and membership.role != "owner":
+            return JsonResponse({"success": False, "error": "Администратора может назначить только владелец", "code": "forbidden"}, status=403)
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
         if not user:
-            return JsonResponse({"success": False, "error": "Пользователь должен сначала зарегистрироваться", "code": "not_found"}, status=404)
+            return JsonResponse({"success": False, "error": "Пользователь должен сначала зарегистрироваться и подтвердить email", "code": "not_found"}, status=404)
         if role not in valid_roles or role == "owner":
             return JsonResponse({"success": False, "error": "Недопустимая роль", "code": "validation_error"}, status=400)
+        target_membership = Membership.objects.filter(workspace=workspace, user=user).first()
+        if target_membership and target_membership.role == "owner":
+            return JsonResponse({"success": False, "error": "Роль владельца нельзя изменить", "code": "forbidden"}, status=403)
         members_limit = plan_limit(request.user, "team_members", default=1)
         existing_members = Membership.objects.filter(workspace=workspace, is_active=True).count()
         already_member = Membership.objects.filter(workspace=workspace, user=user, is_active=True).exists()
@@ -410,39 +557,215 @@ def workspace_api(request):
             entity_id=str(user.id),
             reason=f"Назначена роль {role}",
         )
+    return JsonResponse(_workspace_payload(workspace, membership))
 
-    members = Membership.objects.filter(workspace=workspace, is_active=True).select_related("user")
-    return JsonResponse(
-        json_safe(
-            {
-                "success": True,
-                "workspace": {"id": workspace.id, "name": workspace.name, "role": membership.role},
-                "members": [
-                    {
-                        "id": item.id,
-                        "user_id": item.user_id,
-                        "name": item.user.get_full_name() or item.user.username,
-                        "email": item.user.email,
-                        "role": item.role,
-                        "role_label": item.get_role_display(),
-                    }
-                    for item in members
-                ],
-                "audit": [
-                    {
-                        "id": event.id,
-                        "action": event.action,
-                        "entity_type": event.entity_type,
-                        "entity_id": event.entity_id,
-                        "reason": event.reason,
-                        "actor": event.actor.get_full_name() or event.actor.username if event.actor else "Система",
-                        "created_at": event.created_at,
-                    }
-                    for event in AuditEvent.objects.filter(workspace=workspace).select_related("actor")[:50]
-                ],
-            }
-        )
+
+@api_view(["PATCH", "DELETE"])
+@permission_classes([HasDashboardAccess])
+def workspace_member_detail_api(request, membership_id):
+    workspace = get_or_create_personal_workspace(request.user)
+    actor_membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)
+    if actor_membership.role not in {"owner", "admin"}:
+        return JsonResponse({"success": False, "error": "Недостаточно прав", "code": "forbidden"}, status=403)
+    if not has_entitlement(request.user, "team_roles"):
+        return JsonResponse({"success": False, "error": "Командные роли доступны на тарифе Премиум", "code": "plan_limit"}, status=403)
+    target = Membership.objects.filter(pk=membership_id, workspace=workspace, is_active=True).select_related("user").first()
+    if not target:
+        return JsonResponse({"success": False, "error": "Участник не найден", "code": "not_found"}, status=404)
+    if target.role == "owner" or target.user_id == request.user.id:
+        return JsonResponse({"success": False, "error": "Нельзя изменить владельца или собственный доступ", "code": "forbidden"}, status=403)
+    if actor_membership.role != "owner" and target.role == "admin":
+        return JsonResponse({"success": False, "error": "Администратора может изменить только владелец", "code": "forbidden"}, status=403)
+
+    if request.method == "DELETE":
+        target.is_active = False
+        target.save(update_fields=["is_active", "updated_at"])
+        action = "membership_removed"
+        reason = f"Участник {target.user.email or target.user.username} удалён из команды"
+    else:
+        data = parse_payload(request)
+        role = str(data.get("role") or "")
+        valid_roles = {item[0] for item in Membership.ROLE_CHOICES if item[0] != "owner"}
+        if role not in valid_roles:
+            return JsonResponse({"success": False, "error": "Недопустимая роль", "code": "validation_error"}, status=400)
+        if role == "admin" and actor_membership.role != "owner":
+            return JsonResponse({"success": False, "error": "Администратора может назначить только владелец", "code": "forbidden"}, status=403)
+        target.role = role
+        target.save(update_fields=["role", "updated_at"])
+        action = "membership_changed"
+        reason = f"Для {target.user.email or target.user.username} назначена роль {target.get_role_display()}"
+    AuditEvent.objects.create(
+        workspace=workspace,
+        actor=request.user,
+        action=action,
+        entity_type="membership",
+        entity_id=str(target.id),
+        reason=reason,
     )
+    return JsonResponse(_workspace_payload(workspace, actor_membership))
+
+
+@api_view(["POST"])
+@permission_classes([HasDashboardAccess])
+def workspace_tasks_api(request):
+    workspace = get_or_create_personal_workspace(request.user)
+    membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)
+    if membership.role == "viewer":
+        return JsonResponse({"success": False, "error": "Роль «Только просмотр» не может создавать задачи", "code": "forbidden"}, status=403)
+    data = parse_payload(request)
+    title = str(data.get("title") or "").strip()
+    description = str(data.get("description") or "").strip()
+    priority = str(data.get("priority") or "normal")
+    due_date_raw = str(data.get("due_date") or "").strip()
+    assignee_value = data.get("assignee_id")
+    if not title:
+        return JsonResponse({"success": False, "error": "Укажите название задачи", "code": "validation_error"}, status=400)
+    if len(title) > 200 or len(description) > 3000:
+        return JsonResponse({"success": False, "error": "Название или описание слишком длинное", "code": "validation_error"}, status=400)
+    if priority not in {item[0] for item in WorkspaceTask.PRIORITY_CHOICES}:
+        return JsonResponse({"success": False, "error": "Недопустимый приоритет", "code": "validation_error"}, status=400)
+    due_date = parse_date(due_date_raw) if due_date_raw else None
+    if due_date_raw and not due_date:
+        return JsonResponse({"success": False, "error": "Укажите корректный срок", "code": "validation_error"}, status=400)
+    assignee = _task_assignee(workspace, assignee_value)
+    if assignee_value not in (None, "", 0, "0") and not assignee:
+        return JsonResponse({"success": False, "error": "Ответственный не входит в команду", "code": "validation_error"}, status=400)
+
+    task = WorkspaceTask.objects.create(
+        workspace=workspace,
+        title=title,
+        description=description,
+        priority=priority,
+        assignee=assignee,
+        created_by=request.user,
+        due_date=due_date,
+    )
+    AuditEvent.objects.create(
+        workspace=workspace,
+        actor=request.user,
+        action="task_created",
+        entity_type="workspace_task",
+        entity_id=str(task.id),
+        reason=f"Создана задача «{task.title}»",
+        after=json_safe(_serialize_task(task)),
+    )
+    return JsonResponse({"success": True, "task": json_safe(_serialize_task(task))}, status=201)
+
+
+@api_view(["PATCH", "DELETE"])
+@permission_classes([HasDashboardAccess])
+def workspace_task_detail_api(request, task_id):
+    workspace = get_or_create_personal_workspace(request.user)
+    membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)
+    task = WorkspaceTask.objects.filter(pk=task_id, workspace=workspace).select_related("assignee", "created_by").first()
+    if not task:
+        return JsonResponse({"success": False, "error": "Задача не найдена", "code": "not_found"}, status=404)
+    can_edit = membership.role != "viewer" and (
+        membership.role in {"owner", "admin"}
+        or task.assignee_id == request.user.id
+        or task.created_by_id == request.user.id
+    )
+    if not can_edit:
+        return JsonResponse({"success": False, "error": "Недостаточно прав для изменения задачи", "code": "forbidden"}, status=403)
+
+    before = _serialize_task(task)
+    if request.method == "DELETE":
+        if membership.role not in {"owner", "admin"} and task.created_by_id != request.user.id:
+            return JsonResponse({"success": False, "error": "Удалить задачу может автор или администратор", "code": "forbidden"}, status=403)
+        title = task.title
+        task.delete()
+        AuditEvent.objects.create(
+            workspace=workspace,
+            actor=request.user,
+            action="task_deleted",
+            entity_type="workspace_task",
+            entity_id=str(task_id),
+            reason=f"Удалена задача «{title}»",
+            before=json_safe(before),
+        )
+        return JsonResponse({"success": True})
+
+    data = parse_payload(request)
+    valid_statuses = {item[0] for item in WorkspaceTask.STATUS_CHOICES}
+    valid_priorities = {item[0] for item in WorkspaceTask.PRIORITY_CHOICES}
+    if "title" in data:
+        title = str(data.get("title") or "").strip()
+        if not title or len(title) > 200:
+            return JsonResponse({"success": False, "error": "Укажите корректное название задачи", "code": "validation_error"}, status=400)
+        task.title = title
+    if "description" in data:
+        description = str(data.get("description") or "").strip()
+        if len(description) > 3000:
+            return JsonResponse({"success": False, "error": "Описание слишком длинное", "code": "validation_error"}, status=400)
+        task.description = description
+    if "priority" in data:
+        priority = str(data.get("priority") or "")
+        if priority not in valid_priorities:
+            return JsonResponse({"success": False, "error": "Недопустимый приоритет", "code": "validation_error"}, status=400)
+        task.priority = priority
+    if "status" in data:
+        status = str(data.get("status") or "")
+        if status not in valid_statuses:
+            return JsonResponse({"success": False, "error": "Недопустимый статус", "code": "validation_error"}, status=400)
+        task.status = status
+        task.completed_at = timezone.now() if status == "done" else None
+    if "due_date" in data:
+        due_date_raw = str(data.get("due_date") or "").strip()
+        due_date = parse_date(due_date_raw) if due_date_raw else None
+        if due_date_raw and not due_date:
+            return JsonResponse({"success": False, "error": "Укажите корректный срок", "code": "validation_error"}, status=400)
+        task.due_date = due_date
+    if "assignee_id" in data:
+        assignee_value = data.get("assignee_id")
+        assignee = _task_assignee(workspace, assignee_value)
+        if assignee_value not in (None, "", 0, "0") and not assignee:
+            return JsonResponse({"success": False, "error": "Ответственный не входит в команду", "code": "validation_error"}, status=400)
+        task.assignee = assignee
+    task.save()
+    task.refresh_from_db()
+    task = WorkspaceTask.objects.select_related("assignee", "created_by").get(pk=task.pk)
+    after = _serialize_task(task)
+    AuditEvent.objects.create(
+        workspace=workspace,
+        actor=request.user,
+        action="task_changed",
+        entity_type="workspace_task",
+        entity_id=str(task.id),
+        reason=f"Обновлена задача «{task.title}»",
+        before=json_safe(before),
+        after=json_safe(after),
+    )
+    return JsonResponse({"success": True, "task": json_safe(after)})
+
+
+@api_view(["PATCH"])
+@permission_classes([HasDashboardAccess])
+def workspace_alert_detail_api(request, notification_id):
+    workspace = get_or_create_personal_workspace(request.user)
+    membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)
+    if membership.role == "viewer":
+        return JsonResponse({"success": False, "error": "Роль «Только просмотр» не может закрывать уведомления", "code": "forbidden"}, status=403)
+    alert = Notification.objects.filter(pk=notification_id, workspace=workspace).first()
+    if not alert:
+        return JsonResponse({"success": False, "error": "Уведомление не найдено", "code": "not_found"}, status=404)
+    status = str(parse_payload(request).get("status") or "")
+    if status not in {"read", "resolved"}:
+        return JsonResponse({"success": False, "error": "Недопустимый статус", "code": "validation_error"}, status=400)
+    now = timezone.now()
+    alert.status = status
+    alert.read_at = alert.read_at or now
+    alert.resolved_at = now if status == "resolved" else None
+    alert.save(update_fields=["status", "read_at", "resolved_at"])
+    if status == "resolved":
+        AuditEvent.objects.create(
+            workspace=workspace,
+            actor=request.user,
+            action="alert_resolved",
+            entity_type="notification",
+            entity_id=str(alert.id),
+            reason=alert.title,
+        )
+    return JsonResponse(_workspace_payload(workspace, membership))
 
 
 @api_view(["GET", "POST"])

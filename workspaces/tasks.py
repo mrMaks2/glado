@@ -76,7 +76,7 @@ def send_pending_notification_deliveries(batch_size=50):
 
 
 def _create_open_alert(*, workspace, kind, title, message, severity, action_url, metadata):
-    if Notification.objects.filter(workspace=workspace, kind=kind, status="new").exists():
+    if Notification.objects.filter(workspace=workspace, kind=kind, status__in=("new", "read")).exists():
         return False
     Notification.objects.create(
         workspace=workspace,
@@ -94,21 +94,31 @@ def _create_open_alert(*, workspace, kind, title, message, severity, action_url,
 
 @shared_task
 def scan_operational_alerts():
-    cutoff = timezone.now() - timedelta(hours=2)
+    now = timezone.now()
+    cabinet_cutoff = now - timedelta(hours=settings.CABINET_STALE_AFTER_HOURS)
+    automation_cutoff = now - timedelta(hours=2)
     created = 0
+    stale_cabinet_kinds = []
     for cabinet in MarketplaceCabinet.objects.filter(is_active=True).select_related(
         "workspace__organization__owner"
     ):
-        if not cabinet.last_synced_at or cabinet.last_synced_at < cutoff:
+        kind = f"cabinet_stale_{cabinet.id}"
+        last_update = cabinet.last_synced_at or cabinet.created_at
+        if last_update <= cabinet_cutoff:
+            stale_cabinet_kinds.append(kind)
             created += _create_open_alert(
                 workspace=cabinet.workspace,
-                kind=f"cabinet_stale_{cabinet.id}",
+                kind=kind,
                 title=f"Данные кабинета «{cabinet.name}» устарели",
-                message="Успешной синхронизации не было более двух часов.",
-                severity="critical",
+                message="Успешной синхронизации не было 48 часов или более.",
+                severity="warning",
                 action_url="/tokens",
                 metadata={"cabinet_id": cabinet.id, "last_synced_at": str(cabinet.last_synced_at or "")},
             )
+    Notification.objects.filter(
+        kind__startswith="cabinet_stale_",
+        status__in=("new", "read"),
+    ).exclude(kind__in=stale_cabinet_kinds).update(status="resolved", resolved_at=now)
     for state in SyncState.objects.filter(status="error").select_related(
         "cabinet__workspace__organization__owner"
     ):
@@ -126,7 +136,7 @@ def scan_operational_alerts():
         "workspace__organization__owner"
     ):
         last_run = policy.runs.order_by("-created_at").first()
-        if not last_run or last_run.created_at < cutoff:
+        if not last_run or last_run.created_at < automation_cutoff:
             created += _create_open_alert(
                 workspace=policy.workspace,
                 kind=f"automation_stale_{policy.id}",

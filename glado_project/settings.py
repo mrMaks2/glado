@@ -230,6 +230,10 @@ if S3_ENABLED:
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+# Daily WB synchronization can legitimately complete at different times. A
+# cabinet is stale only after two full days without a successful update.
+CABINET_STALE_AFTER_HOURS = max(int(os.getenv('CABINET_STALE_AFTER_HOURS', '48')), 48)
+
 from celery.schedules import crontab
 
 CELERY_BEAT_SCHEDULE = {

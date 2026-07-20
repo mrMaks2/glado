@@ -16,6 +16,7 @@ class UserProfile(models.Model):
     subscription_end = models.DateTimeField(null=True, blank=True, verbose_name='Окончание подписки')
     email_verified_at = models.DateTimeField(null=True, blank=True, verbose_name='Email подтверждён')
     email_verification_pending = models.BooleanField(default=False, verbose_name='Ожидает подтверждения email')
+    pending_email = models.EmailField(blank=True, default='', verbose_name='Новый email ожидает подтверждения')
     agreement_version = models.CharField(max_length=40, blank=True, default='', verbose_name='Версия документов')
     agreement_accepted_at = models.DateTimeField(null=True, blank=True, verbose_name='Документы приняты')
     agreement_ip = models.GenericIPAddressField(null=True, blank=True, verbose_name='IP принятия документов')

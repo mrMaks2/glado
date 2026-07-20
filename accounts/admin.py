@@ -26,8 +26,8 @@ class UserAdmin(BaseUserAdmin):
 
 @admin.register(UserProfile)
 class UserProfileAdmin(admin.ModelAdmin):
-    list_display = ('user', 'subscription_plan', 'user_agreement', 'is_active', 'email_verified_at', 'email_verification_pending', 'subscription_end')
-    search_fields = ('user__username', 'user__email')
+    list_display = ('user', 'subscription_plan', 'pending_email', 'user_agreement', 'is_active', 'email_verified_at', 'email_verification_pending', 'subscription_end')
+    search_fields = ('user__username', 'user__email', 'pending_email')
     list_filter = ('subscription_plan', 'is_active', 'user_agreement', 'email_verification_pending', 'email_verified_at')
 
 @admin.register(TrafficSource)

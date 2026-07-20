@@ -301,3 +301,120 @@ class EmailAuthFlowTests(TestCase):
             format="json",
         )
         self.assertEqual(reused_response.status_code, 400)
+
+
+@override_settings(**AUTH_TEST_SETTINGS)
+class ProfileApiTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        mail.outbox.clear()
+        self.user = User.objects.create_user(
+            username="profile-user",
+            email="profile@example.test",
+            password=STRONG_PASSWORD,
+            first_name="Старое",
+            last_name="Имя",
+            is_active=True,
+        )
+        UserProfile.objects.create(
+            user=self.user,
+            email_verified_at=timezone.now(),
+            email_verification_pending=False,
+        )
+        self.client.force_authenticate(self.user)
+
+    def _verification_data(self):
+        link = re.search(r"https://[^\s]+", mail.outbox[-1].body).group(0)
+        query = parse_qs(urlparse(link).query)
+        return {"uid": query["uid"][0], "token": query["token"][0]}
+
+    def test_name_can_be_updated_without_password(self):
+        response = self.client.patch(
+            "/api/frontend/profile/",
+            {"first_name": "Новое", "last_name": "Имя"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.first_name, "Новое")
+
+    def test_login_and_email_change_require_current_password(self):
+        response = self.client.patch(
+            "/api/frontend/profile/",
+            {"username": "new-login", "email": "new-profile@example.test"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.username, "profile-user")
+        self.assertEqual(self.user.email, "profile@example.test")
+
+    def test_new_email_is_applied_only_after_verification(self):
+        response = self.client.patch(
+            "/api/frontend/profile/",
+            {
+                "username": "new-login",
+                "email": "New-Profile@Example.Test",
+                "first_name": "Новое",
+                "last_name": "Имя",
+                "current_password": STRONG_PASSWORD,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(mail.outbox), 1)
+        self.user.refresh_from_db()
+        profile = self.user.profile
+        self.assertEqual(self.user.username, "new-login")
+        self.assertEqual(self.user.email, "profile@example.test")
+        self.assertEqual(profile.pending_email, "new-profile@example.test")
+        self.assertTrue(profile.email_verification_pending)
+
+        self.client.force_authenticate(user=None)
+        verified = self.client.post(
+            "/api/frontend/auth/email/verify/",
+            self._verification_data(),
+            format="json",
+        )
+
+        self.assertEqual(verified.status_code, 200)
+        self.user.refresh_from_db()
+        profile.refresh_from_db()
+        self.assertEqual(self.user.email, "new-profile@example.test")
+        self.assertEqual(profile.pending_email, "")
+        self.assertFalse(profile.email_verification_pending)
+
+    def test_password_change_checks_current_password_and_revokes_old_sessions(self):
+        RefreshToken.for_user(self.user)
+        wrong = self.client.post(
+            "/api/frontend/profile/password/",
+            {"current_password": "wrong", "password": NEW_PASSWORD, "password2": NEW_PASSWORD},
+            format="json",
+        )
+        self.assertEqual(wrong.status_code, 400)
+
+        response = self.client.post(
+            "/api/frontend/profile/password/",
+            {"current_password": STRONG_PASSWORD, "password": NEW_PASSWORD, "password2": NEW_PASSWORD},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("access", response.json()["auth"])
+        self.assertIn("glado_refresh", response.cookies)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(NEW_PASSWORD))
+        self.assertTrue(BlacklistedToken.objects.filter(token__user=self.user).exists())
+
+    def test_password_cannot_be_reused(self):
+        response = self.client.post(
+            "/api/frontend/profile/password/",
+            {"current_password": STRONG_PASSWORD, "password": STRONG_PASSWORD, "password2": STRONG_PASSWORD},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("отличаться", response.json()["error"])

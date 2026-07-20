@@ -3,13 +3,14 @@ from datetime import timedelta
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from accounts.models import UserProfile
 from api_tokens.models import UserWBToken
 from catalog.services import sync_token_catalog
 
 from .automation import AutomationBlocked, ensure_automation_allowed
-from .models import AutomationPolicy, AutomationRun, Notification, NotificationDelivery
+from .models import AutomationPolicy, AutomationRun, Membership, Notification, NotificationDelivery, WorkspaceTask
 from .services import get_or_create_personal_workspace
 from .tasks import scan_operational_alerts, send_pending_notification_deliveries
 
@@ -83,12 +84,51 @@ class OperationalSafetyTests(TestCase):
             ensure_automation_allowed(self.policy, dry_run=False)
 
     def test_stale_cabinet_alert_is_created_once(self):
+        self.cabinet.last_synced_at = timezone.now() - timedelta(hours=49)
+        self.cabinet.save(update_fields=["last_synced_at"])
         first = scan_operational_alerts()
         second = scan_operational_alerts()
 
         self.assertEqual(first["created"], 1)
         self.assertEqual(second["created"], 0)
         self.assertEqual(Notification.objects.filter(kind=f"cabinet_stale_{self.cabinet.id}").count(), 1)
+
+    def test_cabinet_is_not_stale_before_48_hours_and_alert_resolves_after_sync(self):
+        self.cabinet.last_synced_at = timezone.now() - timedelta(hours=47, minutes=59)
+        self.cabinet.save(update_fields=["last_synced_at"])
+
+        result = scan_operational_alerts()
+
+        self.assertEqual(result["created"], 0)
+        self.assertFalse(Notification.objects.filter(kind=f"cabinet_stale_{self.cabinet.id}").exists())
+
+        self.cabinet.last_synced_at = timezone.now() - timedelta(hours=49)
+        self.cabinet.save(update_fields=["last_synced_at"])
+        scan_operational_alerts()
+        self.cabinet.last_synced_at = timezone.now()
+        self.cabinet.save(update_fields=["last_synced_at"])
+        scan_operational_alerts()
+
+        alert = Notification.objects.get(kind=f"cabinet_stale_{self.cabinet.id}")
+        self.assertEqual(alert.status, "resolved")
+
+    def test_cabinet_becomes_stale_at_48_hours(self):
+        self.cabinet.last_synced_at = timezone.now() - timedelta(hours=48)
+        self.cabinet.save(update_fields=["last_synced_at"])
+
+        result = scan_operational_alerts()
+
+        self.assertEqual(result["created"], 1)
+        self.assertTrue(Notification.objects.filter(kind=f"cabinet_stale_{self.cabinet.id}").exists())
+
+    def test_recent_never_synced_cabinet_is_not_reported_as_stale(self):
+        self.cabinet.last_synced_at = None
+        self.cabinet.save(update_fields=["last_synced_at"])
+
+        result = scan_operational_alerts()
+
+        self.assertEqual(result["created"], 0)
+        self.assertFalse(Notification.objects.filter(kind=f"cabinet_stale_{self.cabinet.id}").exists())
 
     def test_step_and_value_limits_block_real_change(self):
         self.policy.kill_switch = False
@@ -135,3 +175,128 @@ class OperationalSafetyTests(TestCase):
 
         self.policy.refresh_from_db()
         self.assertTrue(self.policy.kill_switch)
+
+
+class WorkspaceManagementApiTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="team-owner",
+            email="owner-team@example.test",
+            password="Strong-pass-739!",
+            is_superuser=True,
+            is_staff=True,
+        )
+        UserProfile.objects.create(user=self.owner, email_verified_at=timezone.now())
+        self.workspace = get_or_create_personal_workspace(self.owner)
+        self.member = User.objects.create_user(
+            username="team-member",
+            email="member-team@example.test",
+            password="Strong-pass-739!",
+            is_staff=True,
+        )
+        UserProfile.objects.create(user=self.member, email_verified_at=timezone.now())
+        self.member_membership = Membership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role="analyst",
+            invited_by=self.owner,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.owner)
+
+    def test_owner_can_create_update_and_delete_task(self):
+        response = self.client.post(
+            "/api/frontend/workspace/tasks/",
+            {
+                "title": "Проверить рекламу",
+                "description": "Сверить ДРР по артикулам",
+                "priority": "high",
+                "assignee_id": self.member.id,
+                "due_date": timezone.localdate().isoformat(),
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        task_id = response.json()["task"]["id"]
+        self.assertEqual(WorkspaceTask.objects.get(pk=task_id).assignee, self.member)
+
+        changed = self.client.patch(
+            f"/api/frontend/workspace/tasks/{task_id}/",
+            {"status": "done"},
+            format="json",
+        )
+        self.assertEqual(changed.status_code, 200)
+        self.assertEqual(changed.json()["task"]["status"], "done")
+        self.assertIsNotNone(WorkspaceTask.objects.get(pk=task_id).completed_at)
+
+        deleted = self.client.delete(f"/api/frontend/workspace/tasks/{task_id}/")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertFalse(WorkspaceTask.objects.filter(pk=task_id).exists())
+        self.assertEqual(self.workspace.audit_events.filter(entity_type="workspace_task").count(), 3)
+
+    def test_team_role_can_be_changed_and_member_removed(self):
+        changed = self.client.patch(
+            f"/api/frontend/workspace/members/{self.member_membership.id}/",
+            {"role": "content_manager"},
+            format="json",
+        )
+        self.assertEqual(changed.status_code, 200)
+        self.member_membership.refresh_from_db()
+        self.assertEqual(self.member_membership.role, "content_manager")
+
+        removed = self.client.delete(f"/api/frontend/workspace/members/{self.member_membership.id}/")
+        self.assertEqual(removed.status_code, 200)
+        self.member_membership.refresh_from_db()
+        self.assertFalse(self.member_membership.is_active)
+
+    def test_viewer_cannot_create_or_change_tasks(self):
+        task = WorkspaceTask.objects.create(
+            workspace=self.workspace,
+            title="Только чтение",
+            created_by=self.owner,
+            assignee=self.member,
+        )
+        self.member_membership.role = "viewer"
+        self.member_membership.save(update_fields=["role"])
+        self.client.force_authenticate(self.member)
+
+        created = self.client.post(
+            "/api/frontend/workspace/tasks/",
+            {"title": "Нельзя создать"},
+            format="json",
+        )
+        changed = self.client.patch(
+            f"/api/frontend/workspace/tasks/{task.id}/",
+            {"status": "done"},
+            format="json",
+        )
+
+        self.assertEqual(created.status_code, 403)
+        self.assertEqual(changed.status_code, 403)
+
+    def test_workspace_returns_and_resolves_operational_alerts(self):
+        alert = Notification.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            kind="manual-check",
+            title="Проверить кабинет",
+            message="Нужна проверка синхронизации",
+            severity="warning",
+        )
+
+        workspace_response = self.client.get("/api/frontend/workspace/")
+        self.assertEqual(workspace_response.status_code, 200)
+        self.assertEqual(workspace_response.json()["alerts"][0]["id"], alert.id)
+
+        resolved = self.client.patch(
+            f"/api/frontend/workspace/alerts/{alert.id}/",
+            {"status": "resolved"},
+            format="json",
+        )
+
+        self.assertEqual(resolved.status_code, 200)
+        alert.refresh_from_db()
+        self.assertEqual(alert.status, "resolved")
+        self.assertIsNotNone(alert.resolved_at)
+        self.assertEqual(resolved.json()["alerts"], [])

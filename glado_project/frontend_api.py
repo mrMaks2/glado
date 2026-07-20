@@ -10,13 +10,14 @@ import redis
 import requests
 from celery.result import AsyncResult
 from django.conf import settings
-from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.contrib.auth import authenticate, get_user_model, login, logout, update_session_auth_hash
 from django.contrib.auth.forms import SetPasswordForm
 from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.validators import validate_email
 from django.db import DatabaseError, transaction
+from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -323,6 +324,7 @@ def serialize_user(user):
                 "limits": entitlement.limits,
                 "reason": entitlement.reason,
                 "end_date": entitlement.end_date,
+                "privileged": entitlement.privileged,
             },
             "profile": {
                 "subscription_plan": profile.subscription_plan if profile else "free",
@@ -332,6 +334,7 @@ def serialize_user(user):
                 "email_verified": bool(profile.email_verified_at) if profile else bool(user.is_active),
                 "email_verified_at": profile.email_verified_at if profile else None,
                 "email_verification_pending": profile.email_verification_pending if profile else False,
+                "pending_email": profile.pending_email if profile else "",
             },
             "subscription": serialize_subscription(user),
         }
@@ -671,7 +674,7 @@ def verify_email_api(request):
         profile = user.profile
     except ObjectDoesNotExist:
         profile = None
-    if user.is_active and profile and profile.email_verified_at:
+    if user.is_active and profile and profile.email_verified_at and not profile.pending_email:
         return JsonResponse({"success": True, "already_verified": True, "message": "Email уже подтверждён."})
     if not profile or not profile.email_verification_pending or not email_verification_token_generator.check_token(user, token):
         return json_error("Ссылка подтверждения недействительна или устарела.", status=400)
@@ -681,14 +684,20 @@ def verify_email_api(request):
         profile = UserProfile.objects.select_for_update().filter(user=user).first()
         if not profile or not profile.email_verification_pending or not email_verification_token_generator.check_token(user, token):
             return json_error("Ссылка подтверждения недействительна или устарела.", status=400)
+        pending_email = normalize_email(profile.pending_email)
+        if pending_email:
+            if AuthUser.objects.filter(email__iexact=pending_email).exclude(pk=user.pk).exists():
+                return json_error("Этот email уже используется другим аккаунтом.", status=409)
+            user.email = pending_email
         user.is_active = True
-        user.save(update_fields=["is_active"])
+        user.save(update_fields=["email", "is_active"])
         profile.email_verified_at = timezone.now()
         profile.email_verification_pending = False
+        profile.pending_email = ""
         profile.is_active = True
-        profile.save(update_fields=["email_verified_at", "email_verification_pending", "is_active"])
+        profile.save(update_fields=["email_verified_at", "email_verification_pending", "pending_email", "is_active"])
 
-    return JsonResponse({"success": True, "message": "Email подтверждён. Теперь можно войти в аккаунт."})
+    return JsonResponse({"success": True, "message": "Email подтверждён и сохранён."})
 
 
 @api_view(["POST"])
@@ -702,10 +711,8 @@ def resend_email_verification_api(request):
         return json_error("Введите корректный email.", status=400)
 
     if email_action_allowed("verify", email, request):
-        users = AuthUser.objects.filter(
-            email__iexact=email,
-            is_active=False,
-            profile__email_verification_pending=True,
+        users = AuthUser.objects.filter(profile__email_verification_pending=True).filter(
+            Q(email__iexact=email, is_active=False) | Q(profile__pending_email__iexact=email)
         ).order_by("id")
         for user in users:
             try:
@@ -819,6 +826,175 @@ def theme_api(request):
     theme = data.get("theme", "light")
     request.session["theme"] = theme
     return JsonResponse({"success": True, "theme": theme})
+
+
+@api_view(["GET", "PATCH"])
+@permission_classes([IsAuthenticated])
+def profile_api(request):
+    if request.method == "GET":
+        return JsonResponse({"success": True, "user": serialize_user(request.user)})
+
+    data = parse_payload(request)
+    user = request.user
+    username = str(data.get("username", user.username)).strip()
+    first_name = str(data.get("first_name", user.first_name)).strip()
+    last_name = str(data.get("last_name", user.last_name)).strip()
+    requested_email = normalize_email(data.get("email", user.email))
+
+    if not username:
+        return json_error("Укажите логин.", status=400)
+    username_field = AuthUser._meta.get_field("username")
+    if len(username) > username_field.max_length:
+        return json_error(f"Логин должен быть не длиннее {username_field.max_length} символов.", status=400)
+    try:
+        username_field.run_validators(username)
+    except ValidationError as exc:
+        return json_error("Логин содержит недопустимые символы.", status=400, errors={"username": exc.messages})
+    if AuthUser.objects.filter(username__iexact=username).exclude(pk=user.pk).exists():
+        return json_error("Этот логин уже занят.", status=409)
+    if len(first_name) > AuthUser._meta.get_field("first_name").max_length:
+        return json_error("Имя слишком длинное.", status=400)
+    if len(last_name) > AuthUser._meta.get_field("last_name").max_length:
+        return json_error("Фамилия слишком длинная.", status=400)
+    try:
+        validate_email(requested_email)
+    except ValidationError:
+        return json_error("Введите корректный email.", status=400)
+    if AuthUser.objects.filter(email__iexact=requested_email).exclude(pk=user.pk).exists():
+        return json_error("Этот email уже используется другим аккаунтом.", status=409)
+    if UserProfile.objects.filter(pending_email__iexact=requested_email).exclude(user=user).exists():
+        return json_error("Этот email уже ожидает подтверждения в другом аккаунте.", status=409)
+
+    current_email = normalize_email(user.email)
+    current_pending_email = normalize_email(getattr(getattr(user, "profile", None), "pending_email", ""))
+    effective_email = current_pending_email or current_email
+    username_changed = username.casefold() != str(user.username or "").casefold()
+    email_changed = requested_email.casefold() != current_email.casefold()
+    email_value_changed = requested_email.casefold() != effective_email.casefold()
+    sensitive_email_changed = email_value_changed and requested_email.casefold() != current_email.casefold()
+    if (username_changed or sensitive_email_changed) and not user.check_password(str(data.get("current_password") or "")):
+        return json_error(
+            "Для смены логина или email укажите текущий пароль.",
+            status=400,
+            errors={"current_password": [{"message": "Текущий пароль указан неверно.", "code": "invalid"}]},
+        )
+
+    changed_fields = []
+    if username_changed:
+        changed_fields.append("логин")
+    if email_value_changed:
+        changed_fields.append("email")
+    if first_name != user.first_name or last_name != user.last_name:
+        changed_fields.append("ФИО")
+
+    try:
+        with transaction.atomic():
+            locked_user = AuthUser.objects.select_for_update().get(pk=user.pk)
+            if (username_changed or sensitive_email_changed) and not locked_user.check_password(
+                str(data.get("current_password") or "")
+            ):
+                return json_error("Текущий пароль указан неверно.", status=400)
+            profile, _created = UserProfile.objects.select_for_update().get_or_create(user=locked_user)
+            locked_user.username = username
+            locked_user.first_name = first_name
+            locked_user.last_name = last_name
+            locked_user.save(update_fields=["username", "first_name", "last_name"])
+
+            if email_changed:
+                should_send = profile.pending_email.casefold() != requested_email.casefold()
+                profile.pending_email = requested_email
+                profile.email_verification_pending = True
+                profile.save(update_fields=["pending_email", "email_verification_pending"])
+                if should_send:
+                    send_email_verification(locked_user)
+            elif profile.pending_email:
+                profile.pending_email = ""
+                profile.email_verification_pending = False
+                profile.save(update_fields=["pending_email", "email_verification_pending"])
+    except Exception:
+        logger.exception("Profile update failed for user %s", user.pk)
+        return json_error("Не удалось сохранить профиль или отправить письмо. Повторите попытку позже.", status=503)
+
+    user.refresh_from_db()
+    if changed_fields:
+        try:
+            from workspaces.models import AuditEvent, Membership
+
+            memberships = Membership.objects.filter(user=user, is_active=True).select_related("workspace")
+            AuditEvent.objects.bulk_create(
+                [
+                    AuditEvent(
+                        workspace=item.workspace,
+                        actor=user,
+                        action="profile_updated",
+                        entity_type="user",
+                        entity_id=str(user.pk),
+                        reason=f"Изменены: {', '.join(changed_fields)}",
+                        after={"fields": changed_fields},
+                    )
+                    for item in memberships
+                ]
+            )
+        except DatabaseError:
+            logger.warning("Profile audit write failed for user %s", user.pk, exc_info=True)
+    message = (
+        f"Основные данные сохранены. Подтвердите новый email {requested_email}."
+        if email_changed
+        else "Профиль сохранён."
+    )
+    return JsonResponse({"success": True, "message": message, "user": serialize_user(user)})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def profile_password_api(request):
+    data = parse_payload(request)
+    user = request.user
+    if not user.check_password(str(data.get("current_password") or "")):
+        return json_error("Текущий пароль указан неверно.", status=400)
+    if user.check_password(str(data.get("password") or "")):
+        return json_error("Новый пароль должен отличаться от текущего.", status=400)
+
+    form = SetPasswordForm(
+        user,
+        data={
+            "new_password1": data.get("password"),
+            "new_password2": data.get("password2"),
+        },
+    )
+    if not form.is_valid():
+        return json_error(first_form_error(form, "Проверьте новый пароль."), errors=form_errors(form))
+
+    with transaction.atomic():
+        user = AuthUser.objects.select_for_update().get(pk=user.pk)
+        if not user.check_password(str(data.get("current_password") or "")):
+            return json_error("Текущий пароль указан неверно.", status=400)
+        if user.check_password(str(data.get("password") or "")):
+            return json_error("Новый пароль должен отличаться от текущего.", status=400)
+        form = SetPasswordForm(
+            user,
+            data={
+                "new_password1": data.get("password"),
+                "new_password2": data.get("password2"),
+            },
+        )
+        if not form.is_valid():
+            return json_error(first_form_error(form, "Проверьте новый пароль."), errors=form_errors(form))
+        form.save()
+        revoke_user_refresh_tokens(user)
+
+    update_session_auth_hash(request, user)
+    auth, refresh_token = build_jwt_payload(user)
+    response = JsonResponse(
+        {
+            "success": True,
+            "message": "Пароль изменён. Остальные сеансы завершены.",
+            "auth": auth,
+            "user": serialize_user(user),
+        }
+    )
+    set_refresh_cookie(response, refresh_token)
+    return response
 
 
 @api_view(["GET", "POST"])

@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from accounts.entitlements import get_entitlement_context, has_entitlement, plan_limit
 from accounts.models import Subscription, UserProfile
+from glado_project.frontend_api import serialize_tokens, serialize_user
 from workspaces.models import Membership, Organization, Workspace
 
 
@@ -70,11 +71,21 @@ class EntitlementTests(TestCase):
 
     def test_staff_and_superuser_have_explicit_bypass(self):
         for attributes in ({"is_staff": True}, {"is_superuser": True}):
-            user = self.make_user(**attributes)
-            context = get_entitlement_context(user)
-            self.assertTrue(context.active)
-            self.assertTrue(context.privileged)
-            self.assertTrue(has_entitlement(user, "team_roles"))
+            with self.subTest(attributes=attributes):
+                user = self.make_user(**attributes)
+                context = get_entitlement_context(user)
+                self.assertTrue(context.active)
+                self.assertEqual(context.plan, "staff")
+                self.assertTrue(context.privileged)
+                self.assertTrue(context.limits["unlimited"])
+                self.assertTrue(has_entitlement(user, "team_roles"))
+                self.assertIsNone(plan_limit(user, "wb_cabinets"))
+
+                serialized_user = serialize_user(user)
+                serialized_tokens = serialize_tokens(user)
+                self.assertTrue(serialized_user["entitlements"]["privileged"])
+                self.assertEqual(serialized_user["entitlements"]["plan"], "staff")
+                self.assertIsNone(serialized_tokens["max_tokens"])
 
     def test_team_member_inherits_active_workspace_subscription(self):
         owner = self.make_user()

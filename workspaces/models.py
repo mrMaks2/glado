@@ -85,6 +85,49 @@ class AuditEvent(models.Model):
         indexes = [models.Index(fields=["workspace", "created_at"])]
 
 
+class WorkspaceTask(models.Model):
+    STATUS_CHOICES = [
+        ("new", "Новая"),
+        ("in_progress", "В работе"),
+        ("done", "Выполнена"),
+        ("canceled", "Отменена"),
+    ]
+    PRIORITY_CHOICES = [
+        ("low", "Низкий"),
+        ("normal", "Обычный"),
+        ("high", "Высокий"),
+        ("critical", "Срочный"),
+    ]
+
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="tasks")
+    title = models.CharField(max_length=200)
+    description = models.TextField(blank=True, default="")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="new", db_index=True)
+    priority = models.CharField(max_length=16, choices=PRIORITY_CHOICES, default="normal", db_index=True)
+    assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assigned_workspace_tasks",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_workspace_tasks",
+    )
+    due_date = models.DateField(null=True, blank=True, db_index=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["status", "due_date", "-updated_at"]
+        indexes = [models.Index(fields=["workspace", "status", "due_date"])]
+
+
 class Notification(models.Model):
     SEVERITY_CHOICES = [
         ("info", "Информация"),

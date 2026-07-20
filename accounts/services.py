@@ -59,6 +59,8 @@ def _send_action_email(*, subject, recipient, text_body, html_body):
 
 
 def send_email_verification(user):
+    pending_email = getattr(getattr(user, "profile", None), "pending_email", "")
+    recipient = normalize_email(pending_email or user.email)
     link = _frontend_url(
         "/verify-email",
         uid=encode_user_id(user),
@@ -80,7 +82,7 @@ def send_email_verification(user):
     )
     _send_action_email(
         subject="Подтверждение email — GlaDO System",
-        recipient=user.email,
+        recipient=recipient,
         text_body=text_body,
         html_body=html_body,
     )

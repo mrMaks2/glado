@@ -7,7 +7,8 @@ class EmailVerificationTokenGenerator(PasswordResetTokenGenerator):
     key_salt = "accounts.tokens.EmailVerificationTokenGenerator"
 
     def _make_hash_value(self, user, timestamp):
-        return f"{user.pk}{user.password}{timestamp}{user.email}{user.is_active}"
+        pending_email = getattr(getattr(user, "profile", None), "pending_email", "")
+        return f"{user.pk}{user.password}{timestamp}{user.email}{pending_email}{user.is_active}"
 
 
 email_verification_token_generator = EmailVerificationTokenGenerator()
