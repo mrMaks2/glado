@@ -14,7 +14,7 @@ from django.contrib.auth import authenticate, get_user_model, login, logout, upd
 from django.contrib.auth.forms import SetPasswordForm
 from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
-from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.core.validators import validate_email
 from django.db import DatabaseError, transaction
 from django.db.models import Q
@@ -50,7 +50,13 @@ from accounts.utils.traffic_analysis import (
 )
 from api_tokens.forms import UserWbAPITokenForm
 from api_tokens.models import UserWBToken
-from api_tokens.services import schedule_token_initial_sync
+from api_tokens.services import (
+    TokenSyncAlreadyRunning,
+    TokenSyncNotRequired,
+    schedule_token_initial_sync,
+    schedule_token_missing_sync,
+    token_sync_gap,
+)
 from catalog.services import normalized_article_ids, sync_token_catalog
 from catalog.wb_catalog import get_all_wb_articles, split_wb_catalog_result
 from leftovers.forms import StocksOrdersForm
@@ -343,6 +349,7 @@ def serialize_user(user):
 
 def serialize_token(token):
     articles = normalized_article_ids(token)
+    gap = token_sync_gap(token) if token.is_active and token.deleted_at is None else None
     return json_safe(
         {
             "id": token.id,
@@ -366,6 +373,20 @@ def serialize_token(token):
             "read_only": token.token_read_only,
             "expires_at": token.token_expires_at,
             "last_auth_error": token.last_auth_error,
+            "sync_gap": (
+                {
+                    "last_synced_at": gap.last_synced_at,
+                    "elapsed_minutes": gap.elapsed_minutes,
+                    "elapsed_hours": gap.elapsed_hours,
+                    "elapsed_label": gap.elapsed_label,
+                    "required": gap.is_stale,
+                    "missing_days": gap.missing_days,
+                    "date_from": gap.date_from,
+                    "date_to": gap.date_to,
+                }
+                if gap
+                else None
+            ),
         }
     )
 
@@ -374,8 +395,8 @@ def serialize_tokens(user):
     if not user.is_authenticated:
         return {"active": [], "deleted": [], "active_count": 0, "max_tokens": 0}
 
-    active = get_accessible_wb_tokens(user).order_by("-created_at")
-    deleted = UserWBToken.objects.get_deleted_tokens(user=user).order_by("-deleted_at")
+    active = get_accessible_wb_tokens(user).select_related("cabinet").order_by("-created_at")
+    deleted = UserWBToken.objects.get_deleted_tokens(user=user).select_related("cabinet").order_by("-deleted_at")
     return {
         "active": [serialize_token(token) for token in active],
         "deleted": [serialize_token(token) for token in deleted],
@@ -1182,6 +1203,53 @@ def token_detail_api(request, token_id):
                 )
             ),
         }
+    )
+
+
+@api_view(["POST"])
+@permission_classes([HasDashboardAccess])
+def token_sync_missing_api(request, token_id):
+    token = get_accessible_wb_tokens(request.user).select_related("cabinet").filter(pk=token_id).first()
+    if not token:
+        return json_error("Кабинет WB не найден или токен отключен.", status=404)
+    try:
+        ensure_token_role(request.user, token, "statistics_sync")
+    except PermissionDenied as exc:
+        return json_error(str(exc), status=403)
+    if not check_redis_connection():
+        return json_error("Сервис очередей временно недоступен. Попробуйте позже.", status=503)
+
+    try:
+        token, sync_task, gap = schedule_token_missing_sync(token.id)
+    except TokenSyncAlreadyRunning as exc:
+        return json_error(str(exc), status=409)
+    except TokenSyncNotRequired as exc:
+        return json_error(str(exc), status=409)
+    except UserWBToken.DoesNotExist:
+        return json_error("Кабинет WB не найден или токен отключен.", status=404)
+
+    if sync_task is None:
+        token.refresh_from_db()
+        return json_error(
+            token.initial_sync_error or "Не удалось поставить синхронизацию в очередь.",
+            status=503,
+        )
+
+    return JsonResponse(
+        {
+            "success": True,
+            "task_id": sync_task.id,
+            "token": serialize_token(token),
+            "tokens": serialize_tokens(request.user),
+            "missing_days": gap.missing_days,
+            "date_from": gap.date_from,
+            "date_to": gap.date_to,
+            "message": (
+                f"Синхронизация поставлена в очередь за {gap.missing_days} дн.: "
+                f"{gap.date_from:%d.%m.%Y}–{gap.date_to:%d.%m.%Y}."
+            ),
+        },
+        status=202,
     )
 
 

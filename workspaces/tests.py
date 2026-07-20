@@ -112,8 +112,10 @@ class OperationalSafetyTests(TestCase):
         alert.refresh_from_db()
         self.assertEqual(result["created"], 0)
         self.assertEqual(alert.title, f"Данные кабинета «{self.cabinet.name}» устарели")
-        self.assertEqual(alert.message, "Успешной синхронизации не было 48 часов или более.")
-        self.assertEqual(alert.metadata["last_synced_at"], str(self.cabinet.last_synced_at))
+        self.assertIn("Успешной синхронизации не было 49 ч.", alert.message)
+        self.assertEqual(alert.metadata["last_synced_at"], self.cabinet.last_synced_at.isoformat())
+        self.assertEqual(alert.metadata["elapsed_hours"], 49)
+        self.assertEqual(alert.metadata["token_id"], self.token.id)
 
     def test_existing_two_hour_alert_is_resolved_when_sync_is_newer_than_48_hours(self):
         self.cabinet.last_synced_at = timezone.now() - timedelta(hours=24)
@@ -340,3 +342,43 @@ class WorkspaceManagementApiTests(TestCase):
         self.assertEqual(alert.status, "resolved")
         self.assertIsNotNone(alert.resolved_at)
         self.assertEqual(resolved.json()["alerts"], [])
+
+    def test_dashboard_refresh_recalculates_operational_alerts_immediately(self):
+        token = UserWBToken.objects.create(
+            user=self.owner,
+            token_name="Dashboard cabinet",
+            wb_api_token="dashboard-alert-refresh-token",
+            articul_numbers=["10001"],
+            articles_synced_at=timezone.now(),
+            initial_sync_status="completed",
+        )
+        cabinet = sync_token_catalog(token)
+        cabinet.last_synced_at = timezone.now() - timedelta(hours=49)
+        cabinet.save(update_fields=["last_synced_at"])
+        kind = f"cabinet_stale_{cabinet.id}"
+
+        workspace_response = self.client.get("/api/frontend/workspace/")
+        stale_response = self.client.get("/api/frontend/dashboard/")
+
+        self.assertEqual(workspace_response.status_code, 200)
+        workspace_alert = next(item for item in workspace_response.json()["alerts"] if item["kind"] == kind)
+        self.assertIn("49 ч", workspace_alert["message"])
+        self.assertEqual(workspace_alert["token_id"], token.id)
+        self.assertTrue(workspace_alert["can_sync_missing"])
+        self.assertFalse(workspace_alert["can_resolve"])
+        self.assertEqual(stale_response.status_code, 200)
+        self.assertTrue(any(item["kind"] == kind for item in stale_response.json()["attention"]))
+        self.assertFalse(Notification.objects.filter(workspace=self.workspace, kind=kind).exists())
+
+        scan_operational_alerts()
+        alert = Notification.objects.get(workspace=self.workspace, kind=kind)
+
+        cabinet.last_synced_at = timezone.now()
+        cabinet.save(update_fields=["last_synced_at"])
+        fresh_response = self.client.get("/api/frontend/dashboard/")
+
+        self.assertEqual(fresh_response.status_code, 200)
+        self.assertFalse(any(item["kind"] == kind for item in fresh_response.json()["attention"]))
+        alert.refresh_from_db()
+        self.assertEqual(alert.status, "new")
+        self.assertIsNone(alert.resolved_at)

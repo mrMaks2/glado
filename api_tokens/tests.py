@@ -6,6 +6,7 @@ from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from common.wb_api import (
@@ -18,7 +19,12 @@ from common.wb_api import (
 from glado_project.frontend_api import build_article_suggestions, get_all_wb_articles, get_base_options
 
 from .models import UserWBToken
-from .services import schedule_token_initial_sync
+from .services import (
+    TokenSyncAlreadyRunning,
+    schedule_token_initial_sync,
+    schedule_token_missing_sync,
+    token_sync_gap,
+)
 
 
 def make_wb_token(*, categories=None, read_only=False, acc=3):
@@ -134,6 +140,110 @@ class InitialTokenDataTests(TestCase):
         self.assertEqual(token.initial_sync_status, "pending")
         self.assertEqual(token.initial_sync_task_id, "task-123")
         apply_async_mock.assert_called_once_with(args=[token.id, 30])
+
+
+class MissingTokenSyncTests(TestCase):
+    @patch("api_tokens.services.process_single_user_token.apply_async")
+    def test_missing_sync_uses_exact_gap_instead_of_initial_window(self, apply_async_mock):
+        apply_async_mock.return_value.id = "backfill-task-123"
+        now = timezone.make_aware(datetime(2026, 7, 20, 13, 58))
+        user = User.objects.create_user(username="backfill-user")
+        token = UserWBToken.objects.create(
+            user=user,
+            token_name="Основной",
+            wb_api_token=make_wb_token(),
+            articul_numbers=[12345678],
+            articles_synced_at=now - timedelta(days=3),
+            initial_sync_status="completed",
+        )
+        from catalog.services import sync_token_catalog
+
+        cabinet = sync_token_catalog(token)
+        cabinet.last_synced_at = now - timedelta(days=3, hours=2, minutes=18)
+        cabinet.save(update_fields=["last_synced_at"])
+
+        token, task, gap = schedule_token_missing_sync(token.id, now=now)
+
+        self.assertEqual(task.id, "backfill-task-123")
+        self.assertEqual(gap.elapsed_label, "74 ч 18 мин")
+        self.assertEqual(gap.missing_days, 3)
+        self.assertEqual(gap.date_from.isoformat(), "2026-07-17")
+        self.assertEqual(gap.date_to.isoformat(), "2026-07-19")
+        apply_async_mock.assert_called_once_with(
+            args=[token.id, 3],
+            kwargs={"date_from": "2026-07-17", "date_to": "2026-07-19"},
+        )
+        token.refresh_from_db()
+        self.assertEqual(token.initial_sync_status, "pending")
+
+        with self.assertRaises(TokenSyncAlreadyRunning):
+            schedule_token_missing_sync(token.id, now=now)
+
+    def test_sync_gap_reports_real_hours_and_minutes(self):
+        now = timezone.make_aware(datetime(2026, 7, 20, 13, 58))
+        token = type(
+            "Token",
+            (),
+            {
+                "cabinet": type("Cabinet", (), {"last_synced_at": now - timedelta(hours=73, minutes=18)})(),
+                "articles_synced_at": None,
+                "initial_sync_completed_at": None,
+                "created_at": now,
+            },
+        )()
+
+        gap = token_sync_gap(token, now=now)
+
+        self.assertTrue(gap.is_stale)
+        self.assertEqual(gap.elapsed_label, "73 ч 18 мин")
+        self.assertEqual(gap.missing_days, 3)
+
+
+class MissingTokenSyncApiTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_superuser(username="sync-api-user", password="test-password")
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        self.token = UserWBToken.objects.create(
+            user=self.user,
+            token_name="Основной",
+            wb_api_token=make_wb_token(),
+            articul_numbers=[12345678],
+            articles_synced_at=timezone.now() - timedelta(days=3),
+            initial_sync_status="completed",
+        )
+        from catalog.services import sync_token_catalog
+
+        self.cabinet = sync_token_catalog(self.token)
+        self.cabinet.last_synced_at = timezone.now() - timedelta(days=3)
+        self.cabinet.save(update_fields=["last_synced_at"])
+
+    @patch("api_tokens.services.process_single_user_token.apply_async")
+    @patch("glado_project.frontend_api.check_redis_connection", return_value=True)
+    def test_stale_token_can_sync_only_the_missing_dates(self, _redis_mock, apply_async_mock):
+        apply_async_mock.return_value.id = "api-backfill-task"
+
+        response = self.client.post(f"/api/frontend/tokens/{self.token.id}/sync-missing/")
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["missing_days"], 3)
+        self.assertEqual(response.json()["task_id"], "api-backfill-task")
+        apply_async_mock.assert_called_once_with(
+            args=[self.token.id, 3],
+            kwargs={
+                "date_from": response.json()["date_from"],
+                "date_to": response.json()["date_to"],
+            },
+        )
+
+    @patch("glado_project.frontend_api.check_redis_connection", return_value=True)
+    def test_recent_token_does_not_start_redundant_backfill(self, _redis_mock):
+        self.cabinet.last_synced_at = timezone.now() - timedelta(hours=24)
+        self.cabinet.save(update_fields=["last_synced_at"])
+
+        response = self.client.post(f"/api/frontend/tokens/{self.token.id}/sync-missing/")
+
+        self.assertEqual(response.status_code, 409)
 
 
 class TokenSellerIDPersistenceTests(TestCase):

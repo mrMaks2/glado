@@ -523,7 +523,7 @@ def mark_initial_sync_failed(token, error):
 
 
 @shared_task(bind=True, max_retries=5, default_retry_delay=3600)
-def process_single_user_token(self, token_id, interval):
+def process_single_user_token(self, token_id, interval, date_from=None, date_to=None):
     """
     Обрабатывает статистику для одного токена пользователя с повторными попытками
     """
@@ -554,7 +554,19 @@ def process_single_user_token(self, token_id, interval):
         
         # Запускаем асинхронную обработку через asyncio.run
         try:
-            success = asyncio.run(process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token.token_name, interval, has_jem))
+            success = asyncio.run(
+                process_user_advertising_data_async(
+                    user,
+                    wb_api_token,
+                    user_articles,
+                    token_id,
+                    token.token_name,
+                    interval,
+                    has_jem,
+                    date_from=date_from,
+                    date_to=date_to,
+                )
+            )
             
             if success:
                 logger.info(f"Успешно обработана статистика для пользователя {user.username}")
@@ -570,7 +582,19 @@ def process_single_user_token(self, token_id, interval):
             if "asyncio.run() cannot be called from a running event loop" in str(e):
                 # Если уже в event loop, используем существующий
                 loop = asyncio.get_event_loop()
-                success = loop.run_until_complete(process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token.token_name, interval, has_jem))
+                success = loop.run_until_complete(
+                    process_user_advertising_data_async(
+                        user,
+                        wb_api_token,
+                        user_articles,
+                        token_id,
+                        token.token_name,
+                        interval,
+                        has_jem,
+                        date_from=date_from,
+                        date_to=date_to,
+                    )
+                )
                 
                 if not success:
                     raise Exception(f"Ошибка обработки данных для пользователя {user.username}")
@@ -721,7 +745,34 @@ def send_admin_notification(token_id, error_message):
     except Exception as e:
         logger.error(f"Ошибка при отправке уведомления администратору: {e}")
 
-async def process_user_advertising_data_async(user, wb_api_token, user_articles, token_id, token_name, interval=1, has_jem=True):
+def resolve_sync_period(interval, *, date_from=None, date_to=None, today=None):
+    """Resolve an immutable backfill start and grow its end through yesterday."""
+    today = today or timezone.localdate()
+    yesterday = today - datetime.timedelta(days=1)
+    if date_from and date_to:
+        requested_start = datetime.date.fromisoformat(str(date_from))
+        datetime.date.fromisoformat(str(date_to))  # Validate the queued boundary.
+        requested_end = yesterday
+        if requested_start > requested_end:
+            raise ValueError("Период синхронизации пропущенных данных некорректен")
+        return requested_start.isoformat(), requested_end.isoformat()
+
+    day_for_start = today - datetime.timedelta(days=interval)
+    return day_for_start.isoformat(), yesterday.isoformat()
+
+
+async def process_user_advertising_data_async(
+    user,
+    wb_api_token,
+    user_articles,
+    token_id,
+    token_name,
+    interval=1,
+    has_jem=True,
+    *,
+    date_from=None,
+    date_to=None,
+):
     """Асинхронная версия обработки данных с улучшенной проверкой критических данных"""
     try:
         if not user_articles:
@@ -730,11 +781,11 @@ async def process_user_advertising_data_async(user, wb_api_token, user_articles,
         
         headers_advertisings = {'Authorization': wb_api_token}
         
-        today = datetime.date.today()
-        yesterday = today - datetime.timedelta(days=1)
-        day_for_start = today - datetime.timedelta(days=interval)
-        date_start_str = day_for_start.strftime('%Y-%m-%d')
-        date_end_str = yesterday.strftime('%Y-%m-%d')
+        date_start_str, date_end_str = resolve_sync_period(
+            interval,
+            date_from=date_from,
+            date_to=date_to,
+        )
         
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
             try:

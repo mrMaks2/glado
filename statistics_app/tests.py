@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -8,13 +8,24 @@ from api_tokens.models import UserWBToken
 from catalog.services import sync_token_catalog
 from workspaces.models import Notification
 
-from .tasks import mark_cabinet_sync_completed
+from .tasks import mark_cabinet_sync_completed, resolve_sync_period
 
 
 User = get_user_model()
 
 
 class CabinetSyncTimestampTests(TestCase):
+    def test_queued_backfill_keeps_start_and_expands_through_latest_complete_day(self):
+        date_from, date_to = resolve_sync_period(
+            3,
+            date_from="2026-07-17",
+            date_to="2026-07-19",
+            today=date(2026, 7, 22),
+        )
+
+        self.assertEqual(date_from, "2026-07-17")
+        self.assertEqual(date_to, "2026-07-21")
+
     def test_successful_daily_statistics_sync_refreshes_cabinet_timestamp(self):
         user = User.objects.create_user(username="daily-sync-owner", password="test-password")
         token = UserWBToken.objects.create(

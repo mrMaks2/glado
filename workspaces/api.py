@@ -12,11 +12,16 @@ from django.utils.dateparse import parse_date
 from rest_framework.decorators import api_view, permission_classes
 
 from accounts.entitlements import has_entitlement, plan_limit
-from catalog.models import CabinetProduct, MarketplaceCabinet, ProductSnapshot, SyncState
+from catalog.models import CabinetProduct, MarketplaceCabinet, ProductSnapshot
 from common.frontend_api import HasDashboardAccess, json_safe, parse_payload
 from statistics_app.models import Statics
 from unit_economics.models import ProductCost
 
+from .alerts import (
+    MANAGED_OPERATIONAL_ALERT_PREFIXES,
+    collect_operational_alert_specs,
+    operational_attention_items,
+)
 from .models import AuditEvent, AutomationPolicy, AutomationRun, Membership, Notification, WorkspaceTask
 from .services import get_or_create_personal_workspace
 
@@ -142,11 +147,11 @@ def _workspace_payload(workspace, membership):
         membership.user, "team_roles"
     )
     members_limit = plan_limit(membership.user, "team_members", default=1)
-    alerts = list(
-        Notification.objects.filter(workspace=workspace)
-        .exclude(status="resolved")
-        .order_by("-created_at")[:30]
-    )
+    stored_alerts = Notification.objects.filter(workspace=workspace).exclude(status="resolved")
+    for prefix in MANAGED_OPERATIONAL_ALERT_PREFIXES:
+        stored_alerts = stored_alerts.exclude(kind__startswith=prefix)
+    stored_alerts = list(stored_alerts.order_by("-created_at")[:30])
+    live_alerts = collect_operational_alert_specs(workspace=workspace)
     return json_safe(
         {
             "success": True,
@@ -203,8 +208,24 @@ def _workspace_payload(workspace, membership):
                     "status": alert.status,
                     "action_url": alert.action_url,
                     "created_at": alert.created_at,
+                    "can_resolve": True,
                 }
-                for alert in alerts
+                for alert in stored_alerts
+            ]
+            + [
+                {
+                    "id": f"operational-{alert['kind']}",
+                    "kind": alert["kind"],
+                    "title": alert["title"],
+                    "message": alert["message"],
+                    "severity": alert["severity"],
+                    "status": "new",
+                    "action_url": alert["action_url"],
+                    "created_at": alert.get("metadata", {}).get("last_synced_at"),
+                    "can_resolve": False,
+                    **alert.get("metadata", {}),
+                }
+                for alert in live_alerts
             ],
             "audit": [
                 {
@@ -297,7 +318,7 @@ def dashboard_api(request):
         _add_present(item, "clicks", row.total_clicks)
         _add_present(item, "baskets", row.total_basket)
 
-    attention = []
+    attention = operational_attention_items(workspace=workspace, cabinets=cabinets)
     for item in product_rows.values():
         item["drr"] = item["ad_spend"] / item["revenue"] * 100 if item["ad_spend"] is not None and item["revenue"] else None
         item["ctr"] = item["clicks"] / item["views"] * 100 if item["clicks"] is not None and item["views"] else None
@@ -358,20 +379,10 @@ def dashboard_api(request):
                     }
                 )
 
-    for state in SyncState.objects.filter(cabinet__in=cabinets, status__in=["partial", "error"]):
-        attention.append(
-            {
-                "id": f"sync-{state.id}",
-                "severity": "critical" if state.status == "error" else "warning",
-                "kind": "sync",
-                "title": f"Проблема синхронизации: {state.get_entity_type_display() if hasattr(state, 'get_entity_type_display') else state.entity_type}",
-                "reason": state.error_message or "Источник вернул неполные данные.",
-                "confidence": "high",
-                "actions": [{"label": "Открыть кабинеты", "url": "/tokens"}],
-            }
-        )
-
-    stored_notifications = Notification.objects.filter(workspace=workspace, status="new")[:10]
+    stored_notifications = Notification.objects.filter(workspace=workspace, status="new")
+    for prefix in MANAGED_OPERATIONAL_ALERT_PREFIXES:
+        stored_notifications = stored_notifications.exclude(kind__startswith=prefix)
+    stored_notifications = stored_notifications[:10]
     attention.extend(
         {
             "id": f"notification-{item.id}",

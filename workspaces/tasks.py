@@ -1,5 +1,4 @@
 import logging
-from datetime import timedelta
 
 import requests
 from celery import shared_task
@@ -7,9 +6,8 @@ from django.conf import settings
 from django.core.mail import send_mail
 from django.utils import timezone
 
-from catalog.models import MarketplaceCabinet, SyncState
-
-from .models import AutomationPolicy, Notification, NotificationDelivery
+from .alerts import MANAGED_OPERATIONAL_ALERT_PREFIXES, collect_operational_alert_specs
+from .models import Notification, NotificationDelivery
 
 
 logger = logging.getLogger(__name__)
@@ -111,58 +109,30 @@ def _create_open_alert(*, workspace, kind, title, message, severity, action_url,
     return True
 
 
+def refresh_operational_alerts(*, workspace=None, now=None):
+    """Persist operational alerts for background delivery and notification history."""
+    now = now or timezone.now()
+    specs = collect_operational_alert_specs(workspace=workspace, now=now)
+    created = 0
+    active_kinds = {prefix: [] for prefix in MANAGED_OPERATIONAL_ALERT_PREFIXES}
+    for spec in specs:
+        created += _create_open_alert(**spec)
+        for prefix in MANAGED_OPERATIONAL_ALERT_PREFIXES:
+            if spec["kind"].startswith(prefix):
+                active_kinds[prefix].append(spec["kind"])
+                break
+
+    for prefix, kinds in active_kinds.items():
+        notifications = Notification.objects.filter(
+            kind__startswith=prefix,
+            status__in=("new", "read"),
+        )
+        if workspace is not None:
+            notifications = notifications.filter(workspace=workspace)
+        notifications.exclude(kind__in=kinds).update(status="resolved", resolved_at=now)
+    return created
+
+
 @shared_task
 def scan_operational_alerts():
-    now = timezone.now()
-    cabinet_cutoff = now - timedelta(hours=settings.CABINET_STALE_AFTER_HOURS)
-    automation_cutoff = now - timedelta(hours=2)
-    created = 0
-    stale_cabinet_kinds = []
-    for cabinet in MarketplaceCabinet.objects.filter(is_active=True).select_related(
-        "workspace__organization__owner"
-    ):
-        kind = f"cabinet_stale_{cabinet.id}"
-        last_update = cabinet.last_synced_at or cabinet.created_at
-        if last_update <= cabinet_cutoff:
-            stale_cabinet_kinds.append(kind)
-            created += _create_open_alert(
-                workspace=cabinet.workspace,
-                kind=kind,
-                title=f"Данные кабинета «{cabinet.name}» устарели",
-                message="Успешной синхронизации не было 48 часов или более.",
-                severity="warning",
-                action_url="/tokens",
-                metadata={"cabinet_id": cabinet.id, "last_synced_at": str(cabinet.last_synced_at or "")},
-            )
-    Notification.objects.filter(
-        kind__startswith="cabinet_stale_",
-        status__in=("new", "read"),
-    ).exclude(kind__in=stale_cabinet_kinds).update(status="resolved", resolved_at=now)
-    for state in SyncState.objects.filter(status="error").select_related(
-        "cabinet__workspace__organization__owner"
-    ):
-        permission_error = state.error_code.lower() in {"401", "403", "unauthorized", "forbidden", "permission_denied"}
-        created += _create_open_alert(
-            workspace=state.cabinet.workspace,
-            kind=f"sync_error_{state.id}",
-            title="WB отозвал доступ" if permission_error else f"Ошибка синхронизации: {state.entity_type}",
-            message=state.error_message or "Источник WB временно недоступен.",
-            severity="critical" if permission_error else "warning",
-            action_url="/tokens",
-            metadata={"cabinet_id": state.cabinet_id, "sync_state_id": state.id},
-        )
-    for policy in AutomationPolicy.objects.filter(kill_switch=False).select_related(
-        "workspace__organization__owner"
-    ):
-        last_run = policy.runs.order_by("-created_at").first()
-        if not last_run or last_run.created_at < automation_cutoff:
-            created += _create_open_alert(
-                workspace=policy.workspace,
-                kind=f"automation_stale_{policy.id}",
-                title=f"{policy.get_automation_type_display()} давно не запускался",
-                message="Автоматизация разрешена, но успешного запуска не было более двух часов.",
-                severity="critical",
-                action_url="/workspace",
-                metadata={"policy_id": policy.id},
-            )
-    return {"created": created}
+    return {"created": refresh_operational_alerts()}
