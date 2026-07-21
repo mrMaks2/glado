@@ -110,6 +110,7 @@ services:
 
   worker-browser:
     image: ${BACKEND_BROWSER_IMAGE:?BACKEND_BROWSER_IMAGE is required}
+    init: true
     env_file:
       - ${BACKEND_ENV_PATH:-.env}
     command: celery -A glado_project.celery worker -l info -Q browser -n browser@%h --concurrency=1 --max-tasks-per-child=10

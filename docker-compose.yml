@@ -69,6 +69,7 @@ services:
 
   browser-worker:
     container_name: browser-worker
+    init: true
     build:
       context: .
       target: browser

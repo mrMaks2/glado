@@ -1,6 +1,7 @@
 from decimal import Decimal
+import time
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, call, patch
 
 from django.contrib.auth.models import User
 from django.test import SimpleTestCase, TestCase
@@ -8,6 +9,8 @@ from django.test import SimpleTestCase, TestCase
 from accounts.models import UserProfile
 from api_tokens.models import UserWBToken
 from catalog.services import sync_token_catalog
+from common import wb_dom_parser
+from common.wb_dom_parser import WBDOMPageNotReady
 from workspaces.models import AutomationPolicy, AutomationRun
 from workspaces.services import get_or_create_personal_workspace
 
@@ -84,6 +87,35 @@ class RepricerPriceSourceTests(SimpleTestCase):
         self.assertEqual(dom_mock.call_args.args[2], {"article_ids": ["101", "102"]})
         self.assertEqual(api_mock.call_args.args[1], ["102"])
 
+    @patch("price_tools.services.product_names", return_value={})
+    @patch("price_tools.services.fetch_dom_price_rows")
+    @patch("price_tools.services.fetch_wb_prices_api_rows")
+    @patch("price_tools.services.known_articles", return_value=["101"])
+    def test_prices_api_fallback_is_used_after_dom_retries_are_exhausted(
+        self,
+        _known_articles,
+        api_mock,
+        dom_mock,
+        _product_names,
+    ):
+        dom_mock.side_effect = WBDOMPageNotReady("wb_page_stuck_loading")
+        api_mock.return_value = [
+            {
+                "article": "101",
+                "product_name": "",
+                "price": 100,
+                "discount": 0,
+                "discounted_price": 100,
+                "status": "WB Prices API",
+            }
+        ]
+
+        rows, source, error = fetch_price_rows(SimpleNamespace(), self.token)
+
+        self.assertEqual([row["article"] for row in rows], ["101"])
+        self.assertEqual(source, "wb_prices_api_fallback")
+        self.assertEqual(error, "wb_page_stuck_loading")
+
     def test_only_articles_saved_on_token_are_known_to_repricer(self):
         token = SimpleNamespace(articul_numbers=[101, "102", 101])
 
@@ -115,6 +147,126 @@ class RepricerPriceSourceTests(SimpleTestCase):
 
         self.assertEqual(result["new_price"], Decimal("123.45"))
         self.assertEqual(result["new_base_price"], Decimal("123.45"))
+
+
+class WBDOMParserLifecycleTests(SimpleTestCase):
+    @patch("common.wb_dom_parser.random.choice", side_effect=lambda values: values[0])
+    @patch("common.wb_dom_parser.UserAgent")
+    def test_user_agent_rotates_for_each_new_browser_session(self, user_agent_class_mock, _choice_mock):
+        user_agent_class_mock.return_value = SimpleNamespace(chrome="chrome-ua", edge="edge-ua", random="random-ua")
+
+        with patch.object(wb_dom_parser, "_last_user_agent", ""):
+            first = wb_dom_parser.get_user_agent()
+            second = wb_dom_parser.get_user_agent()
+
+        self.assertEqual((first, second), ("chrome-ua", "edge-ua"))
+        self.assertEqual(user_agent_class_mock.call_count, 2)
+        user_agent_class_mock.assert_called_with(
+            browsers=["Chrome", "Edge"],
+            os=["Windows", "Linux"],
+            platforms=["desktop"],
+        )
+
+    @patch("common.wb_dom_parser._deadline_sleep")
+    @patch("common.wb_dom_parser.close_browser")
+    @patch("common.wb_dom_parser._parse_wb_dom_prices_once")
+    @patch("common.wb_dom_parser.make_browser")
+    def test_transient_failure_retries_in_a_fresh_browser_and_closes_both(
+        self,
+        make_browser_mock,
+        parse_mock,
+        close_browser_mock,
+        _sleep_mock,
+    ):
+        first_page = MagicMock(name="first_page")
+        second_page = MagicMock(name="second_page")
+        make_browser_mock.side_effect = [first_page, second_page]
+        parse_mock.side_effect = [
+            wb_dom_parser.WBDOMPageNotReady("wb_page_stuck_loading"),
+            {"101": {"article": "101", "price": 100}},
+        ]
+
+        rows = wb_dom_parser.parse_wb_dom_prices(seller_id="77", article_ids=["101"], max_retries=1)
+
+        self.assertEqual(rows["101"]["price"], 100)
+        self.assertEqual(make_browser_mock.call_count, 2)
+        self.assertEqual(close_browser_mock.call_args_list, [call(first_page), call(second_page)])
+
+    @patch("common.wb_dom_parser._deadline_sleep")
+    @patch("common.wb_dom_parser.close_browser")
+    @patch("common.wb_dom_parser._parse_wb_dom_prices_once")
+    @patch("common.wb_dom_parser.make_browser")
+    def test_retry_exhaustion_returns_a_typed_error_for_api_fallback(
+        self,
+        make_browser_mock,
+        parse_mock,
+        close_browser_mock,
+        _sleep_mock,
+    ):
+        pages = [MagicMock(name="first_page"), MagicMock(name="second_page")]
+        make_browser_mock.side_effect = pages
+        parse_mock.side_effect = wb_dom_parser.WBDOMPageNotReady("wb_block_page")
+
+        with self.assertRaisesMessage(wb_dom_parser.WBDOMPageNotReady, "wb_block_page"):
+            wb_dom_parser.parse_wb_dom_prices(seller_id="77", max_retries=1)
+
+        self.assertEqual(close_browser_mock.call_args_list, [call(pages[0]), call(pages[1])])
+
+    @patch("common.wb_dom_parser._remove_ephemeral_profile")
+    @patch("common.wb_dom_parser._reap_browser_processes")
+    @patch("common.wb_dom_parser._browser_profile_from_page", return_value="/tmp/DrissionPage/userData/1234")
+    @patch("common.wb_dom_parser.browser_profile_path", return_value="")
+    def test_close_browser_forces_shutdown_reaps_children_and_removes_profile(
+        self,
+        _configured_profile_mock,
+        _profile_mock,
+        reap_mock,
+        remove_profile_mock,
+    ):
+        page = MagicMock()
+        page._glado_browser_process_ids = {101, 102}
+
+        wb_dom_parser.close_browser(page)
+
+        page.quit.assert_called_once_with(timeout=1.0, force=True, del_data=True)
+        reap_mock.assert_called_once_with({101, 102})
+        remove_profile_mock.assert_called_once_with("/tmp/DrissionPage/userData/1234")
+
+    @patch("common.wb_dom_parser.ChromiumOptions")
+    @patch("common.wb_dom_parser.find_browser_path", return_value="")
+    def test_default_browser_uses_disposable_drission_profile(self, _browser_path_mock, options_class_mock):
+        options = options_class_mock.return_value
+        with patch.dict(
+            "os.environ",
+            {"CHROME_USER_DATA_DIR": "", "WB_BROWSER_PROFILE_DIR": ""},
+            clear=False,
+        ):
+            wb_dom_parser.get_chromium_options()
+
+        arguments = [item.args[0] for item in options.set_argument.call_args_list]
+        self.assertFalse(any(argument.startswith("--user-data-dir=") for argument in arguments))
+        options.auto_port.assert_called_once_with()
+
+
+class WBDOMParserPageStateTests(SimpleTestCase):
+    def page_with_body(self, text):
+        page = MagicMock()
+        page.eles.return_value = []
+        page.ele.return_value = SimpleNamespace(text=text)
+        return page
+
+    def test_loading_seller_page_is_retryable_instead_of_looking_empty(self):
+        page = self.page_with_body("Загружаем товары")
+        with patch.dict("os.environ", {"WB_DOM_INITIAL_WAIT": "0", "WB_DOM_CARD_WAIT": "0"}, clear=False):
+            with self.assertRaisesMessage(wb_dom_parser.WBDOMPageNotReady, "wb_page_stuck_loading"):
+                wb_dom_parser.parse_seller_page(page, "77", deadline=time.monotonic() + 5)
+
+    def test_confirmed_empty_seller_page_stays_a_valid_empty_result(self):
+        page = self.page_with_body("У продавца пока нет товаров")
+        with patch.dict("os.environ", {"WB_DOM_INITIAL_WAIT": "0", "WB_DOM_CARD_WAIT": "0"}, clear=False):
+            rows = wb_dom_parser.parse_seller_page(page, "77", deadline=time.monotonic() + 5)
+
+        self.assertEqual(rows, {})
 
 
 class RepricerArticleRuleTests(TestCase):
