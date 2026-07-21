@@ -11,7 +11,7 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from common.wb_api import WBAPIError, get_accessible_wb_tokens, is_demo_token, number, resolve_wb_seller_id, wb_request
-from common.wb_dom_parser import DEFAULT_USER_AGENT, WBDOMParserError, compatible_user_agent, parse_wb_dom_prices
+from common.wb_dom_parser import DEFAULT_USER_AGENT, WBDOMParserError, parse_wb_dom_prices
 from accounts.entitlements import plan_limit
 from catalog.services import normalized_article_ids
 from statistics_app.models import Statics
@@ -146,7 +146,7 @@ def resolve_cabinet_dom_seller_id(token):
                 "lang": "ru",
                 "nm": ";".join(article_ids),
             },
-            headers={"User-Agent": compatible_user_agent(DEFAULT_USER_AGENT)},
+            headers={"User-Agent": DEFAULT_USER_AGENT},
             timeout=15,
         )
         response.raise_for_status()

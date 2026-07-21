@@ -23,16 +23,24 @@ from .tasks import execute_repricer_rollback, execute_repricer_run, run_wb_dom_d
 @permission_classes([IsSuperuser])
 def wb_dom_diagnostic_run_api(request):
     try:
-        token_id = parse_payload(request).get("token_id")
-        if token_id in (None, ""):
-            raise ValueError("Выберите WB-кабинет")
-        token = get_user_wb_token(request.user, token_id)
+        data = parse_payload(request)
+        token_id = data.get("token_id")
+        seller_id = str(data.get("seller_id") or "").strip()
+        has_token = token_id not in (None, "")
+        if has_token == bool(seller_id):
+            raise ValueError("Укажите либо WB-токен, либо ID кабинета")
+        if seller_id and (not seller_id.isdigit() or len(seller_id) > 30):
+            raise ValueError("ID кабинета должен содержать не более 30 цифр")
+
+        task_kwargs = {"request_id": getattr(request, "request_id", "")}
+        if has_token:
+            token = get_user_wb_token(request.user, token_id)
+            task_kwargs["token_id"] = token.id
+        else:
+            task_kwargs["seller_id"] = seller_id
         task = run_wb_dom_diagnostic.apply_async(
             args=[request.user.id],
-            kwargs={
-                "token_id": token.id,
-                "request_id": getattr(request, "request_id", ""),
-            },
+            kwargs=task_kwargs,
             queue="browser",
         )
         cache.set(f"wb-dom-diagnostic-owner:{task.id}", request.user.id, timeout=3600)

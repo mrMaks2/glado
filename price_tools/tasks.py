@@ -4,7 +4,7 @@ from django.db import transaction
 
 from common.frontend_api import json_safe
 from common.wb_api import get_user_wb_token, is_demo_token
-from common.wb_dom_parser import diagnose_wb_dom
+from common.wb_dom_diagnostics import diagnose_wb_dom
 from workspaces.automation import AutomationBlocked, ensure_automation_allowed, policy_for_token, record_automation_run
 from workspaces.models import AutomationRun, Membership
 from workspaces.services import ensure_token_role
@@ -36,14 +36,22 @@ def _diagnostic_prices_fallback(token):
 
 
 @shared_task
-def run_wb_dom_diagnostic(actor_id, *, token_id, request_id=""):
+def run_wb_dom_diagnostic(actor_id, *, token_id=None, seller_id="", request_id=""):
     actor = get_user_model().objects.get(pk=actor_id)
     if not actor.is_superuser:
         raise PermissionError("WB DOM diagnostics are available only to superusers")
-    token = get_user_wb_token(actor, token_id)
-    seller_id = resolve_cabinet_dom_seller_id(token)
-    if seller_id:
-        report = diagnose_wb_dom(seller_id=seller_id)
+
+    seller_id = str(seller_id or "").strip()
+    has_token = token_id not in (None, "")
+    if has_token == bool(seller_id):
+        raise ValueError("Specify exactly one WB token or seller ID")
+    if seller_id and (not seller_id.isdigit() or len(seller_id) > 30):
+        raise ValueError("Seller ID must contain no more than 30 digits")
+
+    token = get_user_wb_token(actor, token_id) if has_token else None
+    resolved_seller_id = resolve_cabinet_dom_seller_id(token) if token else seller_id
+    if resolved_seller_id:
+        report = diagnose_wb_dom(seller_id=resolved_seller_id)
     else:
         report = {
             "success": False,
@@ -57,11 +65,11 @@ def run_wb_dom_diagnostic(actor_id, *, token_id, request_id=""):
             "duration_ms": 0,
         }
     report["cabinet"] = {
-        "token_id": token.id,
-        "name": token.token_name,
-        "seller_id": seller_id,
+        "token_id": token.id if token else None,
+        "name": token.token_name if token else f"ID кабинета {seller_id}",
+        "seller_id": resolved_seller_id,
     }
-    if not report.get("success"):
+    if token and not report.get("success"):
         fallback_rows, fallback_error = _diagnostic_prices_fallback(token)
         if fallback_rows:
             report.update(
@@ -78,6 +86,8 @@ def run_wb_dom_diagnostic(actor_id, *, token_id, request_id=""):
             )
         elif fallback_error:
             report["fallback_error"] = fallback_error[:2000]
+    elif not token and not report.get("success"):
+        report["fallback_recommended"] = False
     return json_safe(
         {
             **report,
