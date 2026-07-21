@@ -12,6 +12,8 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import UserProfile
+from workspaces.models import Membership, Organization, WorkspaceInvitation
+from workspaces.services import get_or_create_personal_workspace
 
 
 User = get_user_model()
@@ -107,6 +109,43 @@ class EmailAuthFlowTests(TestCase):
         refresh_cookie = login_response.cookies["glado_refresh"]
         self.assertTrue(refresh_cookie["httponly"])
         self.assertEqual(refresh_cookie["samesite"], "Strict")
+
+    def test_invited_user_joins_existing_workspace_without_personal_workspace(self):
+        owner = User.objects.create_user(
+            username="inviting-owner",
+            email="owner@example.test",
+            password=STRONG_PASSWORD,
+        )
+        UserProfile.objects.create(user=owner, email_verified_at=timezone.now())
+        owner_workspace = get_or_create_personal_workspace(owner)
+        WorkspaceInvitation.objects.create(
+            workspace=owner_workspace,
+            email="new.user@example.test",
+            role="analyst",
+            invited_by=owner,
+        )
+
+        user, _response = self.register_user()
+        verification = self.link_data(mail.outbox[0])
+        response = self.client.post("/api/frontend/auth/email/verify/", verification, format="json")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["joined_workspaces"], 1)
+        membership = Membership.objects.get(user=user, is_active=True)
+        self.assertEqual(membership.workspace, owner_workspace)
+        self.assertEqual(membership.role, "analyst")
+        self.assertFalse(Organization.objects.filter(owner=user).exists())
+        self.client.force_authenticate(user)
+        bootstrap = self.client.get("/api/frontend/bootstrap/")
+        self.assertFalse(bootstrap.json()["tokens"]["can_manage"])
+        token_response = self.client.post(
+            "/api/frontend/tokens/",
+            {"token_name": "Личный", "api_token_wb": "not-a-real-token"},
+            format="json",
+        )
+        self.assertEqual(token_response.status_code, 403)
+        self.assertEqual(get_or_create_personal_workspace(user), owner_workspace)
+        self.assertFalse(Organization.objects.filter(owner=user).exists())
 
     def test_verified_user_can_log_in_with_email(self):
         user = User.objects.create_user(

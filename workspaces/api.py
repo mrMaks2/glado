@@ -22,7 +22,7 @@ from .alerts import (
     collect_operational_alert_specs,
     operational_attention_items,
 )
-from .models import AuditEvent, AutomationPolicy, AutomationRun, Membership, Notification, WorkspaceTask
+from .models import AuditEvent, AutomationPolicy, AutomationRun, Membership, Notification, WorkspaceInvitation, WorkspaceTask
 from .services import get_or_create_personal_workspace
 
 
@@ -143,10 +143,15 @@ def _workspace_payload(workspace, membership):
         .order_by("status", "due_date", "-updated_at")
     )
     serialized_tasks = [_serialize_task(task) for task in tasks]
-    can_manage_team = membership.role in {"owner", "admin"} and has_entitlement(
-        membership.user, "team_roles"
+    pending_invitations = list(
+        WorkspaceInvitation.objects.filter(workspace=workspace, is_active=True, accepted_at__isnull=True)
+        .select_related("invited_by")
+        .order_by("created_at", "id")
     )
-    members_limit = plan_limit(membership.user, "team_members", default=1)
+    billing_user = workspace.organization.owner
+    team_roles_enabled = has_entitlement(billing_user, "team_roles")
+    can_manage_team = membership.role in {"owner", "admin"} and team_roles_enabled
+    members_limit = plan_limit(billing_user, "team_members", default=1)
     stored_alerts = Notification.objects.filter(workspace=workspace).exclude(status="resolved")
     for prefix in MANAGED_OPERATIONAL_ALERT_PREFIXES:
         stored_alerts = stored_alerts.exclude(kind__startswith=prefix)
@@ -164,8 +169,10 @@ def _workspace_payload(workspace, membership):
             "permissions": {
                 "can_manage_team": can_manage_team,
                 "can_create_tasks": membership.role != "viewer",
-                "team_roles_enabled": has_entitlement(membership.user, "team_roles"),
+                "team_roles_enabled": team_roles_enabled,
                 "team_members_count": len(members),
+                "pending_invitations_count": len(pending_invitations),
+                "team_seats_used": len(members) + len(pending_invitations),
                 "team_members_limit": members_limit,
             },
             "role_options": [
@@ -190,6 +197,24 @@ def _workspace_payload(workspace, membership):
                     ),
                 }
                 for item in members
+            ],
+            "pending_invitations": [
+                {
+                    "id": item.id,
+                    "email": item.email,
+                    "role": item.role,
+                    "role_label": item.get_role_display(),
+                    "invited_at": item.created_at,
+                    "invited_by": (
+                        item.invited_by.get_full_name() or item.invited_by.username
+                        if item.invited_by
+                        else "Система"
+                    ),
+                    "can_edit": bool(
+                        can_manage_team and (membership.role == "owner" or item.role != "admin")
+                    ),
+                }
+                for item in pending_invitations
             ],
             "tasks": serialized_tasks,
             "task_counts": {
@@ -520,10 +545,12 @@ def product_detail_api(request, article_id):
 def workspace_api(request):
     workspace = get_or_create_personal_workspace(request.user)
     membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)
+    result = None
     if request.method == "POST":
         if membership.role not in {"owner", "admin"}:
             return JsonResponse({"success": False, "error": "Недостаточно прав", "code": "forbidden"}, status=403)
-        if not has_entitlement(request.user, "team_roles"):
+        billing_user = workspace.organization.owner
+        if not has_entitlement(billing_user, "team_roles"):
             return JsonResponse({"success": False, "error": "Командные роли доступны на тарифе Премиум", "code": "plan_limit"}, status=403)
         data = parse_payload(request)
         email = str(data.get("email") or "").strip().lower()
@@ -535,18 +562,31 @@ def workspace_api(request):
         valid_roles = {item[0] for item in Membership.ROLE_CHOICES}
         if role == "admin" and membership.role != "owner":
             return JsonResponse({"success": False, "error": "Администратора может назначить только владелец", "code": "forbidden"}, status=403)
-        user = User.objects.filter(email__iexact=email, is_active=True).first()
-        if not user:
-            return JsonResponse({"success": False, "error": "Пользователь должен сначала зарегистрироваться и подтвердить email", "code": "not_found"}, status=404)
         if role not in valid_roles or role == "owner":
             return JsonResponse({"success": False, "error": "Недопустимая роль", "code": "validation_error"}, status=400)
+        user = (
+            User.objects.filter(
+                email__iexact=email,
+                is_active=True,
+                profile__email_verified_at__isnull=False,
+            )
+            .order_by("id")
+            .first()
+        )
         target_membership = Membership.objects.filter(workspace=workspace, user=user).first()
         if target_membership and target_membership.role == "owner":
             return JsonResponse({"success": False, "error": "Роль владельца нельзя изменить", "code": "forbidden"}, status=403)
-        members_limit = plan_limit(request.user, "team_members", default=1)
+        members_limit = plan_limit(billing_user, "team_members", default=1)
         existing_members = Membership.objects.filter(workspace=workspace, is_active=True).count()
-        already_member = Membership.objects.filter(workspace=workspace, user=user, is_active=True).exists()
-        if members_limit is not None and not already_member and existing_members >= members_limit:
+        pending_invitations = WorkspaceInvitation.objects.filter(
+            workspace=workspace,
+            is_active=True,
+            accepted_at__isnull=True,
+        )
+        existing_invitation = pending_invitations.filter(email__iexact=email).first()
+        already_member = bool(user and Membership.objects.filter(workspace=workspace, user=user, is_active=True).exists())
+        seats_used = existing_members + pending_invitations.count()
+        if members_limit is not None and not already_member and not existing_invitation and seats_used >= members_limit:
             return JsonResponse(
                 {
                     "success": False,
@@ -555,20 +595,61 @@ def workspace_api(request):
                 },
                 status=409,
             )
-        Membership.objects.update_or_create(
-            workspace=workspace,
-            user=user,
-            defaults={"role": role, "is_active": True, "invited_by": request.user},
-        )
-        AuditEvent.objects.create(
-            workspace=workspace,
-            actor=request.user,
-            action="membership_changed",
-            entity_type="membership",
-            entity_id=str(user.id),
-            reason=f"Назначена роль {role}",
-        )
-    return JsonResponse(_workspace_payload(workspace, membership))
+        with transaction.atomic():
+            if user:
+                target_membership, created = Membership.objects.update_or_create(
+                    workspace=workspace,
+                    user=user,
+                    defaults={"role": role, "is_active": True, "invited_by": request.user},
+                )
+                WorkspaceInvitation.objects.filter(
+                    workspace=workspace,
+                    email__iexact=email,
+                    is_active=True,
+                ).update(is_active=False, accepted_by=user, accepted_at=timezone.now())
+                action = "membership_added" if created else "membership_changed"
+                reason = f"Для {email} назначена роль {target_membership.get_role_display()}"
+                entity_type = "membership"
+                entity_id = str(target_membership.id)
+                result = {
+                    "status": "member",
+                    "email": email,
+                    "message": "Пользователь добавлен в рабочее пространство, роль сохранена.",
+                }
+            else:
+                invitation, created = WorkspaceInvitation.objects.update_or_create(
+                    workspace=workspace,
+                    email=email,
+                    defaults={
+                        "role": role,
+                        "is_active": True,
+                        "invited_by": request.user,
+                        "accepted_by": None,
+                        "accepted_at": None,
+                    },
+                )
+                action = "invitation_created" if created else "invitation_changed"
+                reason = f"Для {email} подготовлено приглашение с ролью {invitation.get_role_display()}"
+                entity_type = "workspace_invitation"
+                entity_id = str(invitation.id)
+                result = {
+                    "status": "pending",
+                    "email": email,
+                    "message": "Приглашение сохранено. После регистрации и подтверждения этого email сотрудник автоматически получит доступ к кабинету.",
+                }
+            AuditEvent.objects.create(
+                workspace=workspace,
+                actor=request.user,
+                action=action,
+                entity_type=entity_type,
+                entity_id=entity_id,
+                reason=reason,
+            )
+    payload = _workspace_payload(workspace, membership)
+    if result:
+        payload["invitation_result"] = result
+        payload["message"] = result["message"]
+    return JsonResponse(payload)
 
 
 @api_view(["PATCH", "DELETE"])
@@ -578,7 +659,7 @@ def workspace_member_detail_api(request, membership_id):
     actor_membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)
     if actor_membership.role not in {"owner", "admin"}:
         return JsonResponse({"success": False, "error": "Недостаточно прав", "code": "forbidden"}, status=403)
-    if not has_entitlement(request.user, "team_roles"):
+    if not has_entitlement(workspace.organization.owner, "team_roles"):
         return JsonResponse({"success": False, "error": "Командные роли доступны на тарифе Премиум", "code": "plan_limit"}, status=403)
     target = Membership.objects.filter(pk=membership_id, workspace=workspace, is_active=True).select_related("user").first()
     if not target:
@@ -611,6 +692,55 @@ def workspace_member_detail_api(request, membership_id):
         action=action,
         entity_type="membership",
         entity_id=str(target.id),
+        reason=reason,
+    )
+    return JsonResponse(_workspace_payload(workspace, actor_membership))
+
+
+@api_view(["PATCH", "DELETE"])
+@permission_classes([HasDashboardAccess])
+def workspace_invitation_detail_api(request, invitation_id):
+    workspace = get_or_create_personal_workspace(request.user)
+    actor_membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)
+    if actor_membership.role not in {"owner", "admin"}:
+        return JsonResponse({"success": False, "error": "Недостаточно прав", "code": "forbidden"}, status=403)
+    if not has_entitlement(workspace.organization.owner, "team_roles"):
+        return JsonResponse({"success": False, "error": "Командные роли доступны на тарифе Премиум", "code": "plan_limit"}, status=403)
+    invitation = WorkspaceInvitation.objects.filter(
+        pk=invitation_id,
+        workspace=workspace,
+        is_active=True,
+        accepted_at__isnull=True,
+    ).first()
+    if not invitation:
+        return JsonResponse({"success": False, "error": "Ожидающее приглашение не найдено", "code": "not_found"}, status=404)
+    if actor_membership.role != "owner" and invitation.role == "admin":
+        return JsonResponse({"success": False, "error": "Приглашение администратора может изменить только владелец", "code": "forbidden"}, status=403)
+
+    if request.method == "DELETE":
+        invitation.is_active = False
+        invitation.save(update_fields=["is_active", "updated_at"])
+        action = "invitation_cancelled"
+        reason = f"Приглашение для {invitation.email} отменено"
+    else:
+        data = parse_payload(request)
+        role = str(data.get("role") or "")
+        valid_roles = {value for value, _label in Membership.ROLE_CHOICES if value != "owner"}
+        if role not in valid_roles:
+            return JsonResponse({"success": False, "error": "Недопустимая роль", "code": "validation_error"}, status=400)
+        if role == "admin" and actor_membership.role != "owner":
+            return JsonResponse({"success": False, "error": "Администратора может назначить только владелец", "code": "forbidden"}, status=403)
+        invitation.role = role
+        invitation.save(update_fields=["role", "updated_at"])
+        action = "invitation_changed"
+        reason = f"Для приглашения {invitation.email} назначена роль {invitation.get_role_display()}"
+
+    AuditEvent.objects.create(
+        workspace=workspace,
+        actor=request.user,
+        action=action,
+        entity_type="workspace_invitation",
+        entity_id=str(invitation.id),
         reason=reason,
     )
     return JsonResponse(_workspace_payload(workspace, actor_membership))

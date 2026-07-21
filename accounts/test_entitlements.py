@@ -8,6 +8,7 @@ from accounts.entitlements import get_entitlement_context, has_entitlement, plan
 from accounts.models import Subscription, UserProfile
 from glado_project.frontend_api import serialize_tokens, serialize_user
 from workspaces.models import Membership, Organization, Workspace
+from workspaces.services import get_or_create_personal_workspace
 
 
 User = get_user_model()
@@ -101,3 +102,22 @@ class EntitlementTests(TestCase):
         self.assertTrue(context.active)
         self.assertEqual(context.plan, "advanced")
         self.assertEqual(context.reason, "workspace_subscription")
+
+    def test_primary_team_workspace_takes_precedence_over_members_own_trial(self):
+        owner = self.make_user()
+        member = self.make_user()
+        self.subscribe(owner, plan="advanced")
+        self.subscribe(member, plan="trial")
+        personal_workspace = get_or_create_personal_workspace(member)
+        organization = Organization.objects.create(owner=owner, name="Seller team")
+        workspace = Workspace.objects.create(organization=organization, name="Main", slug="seller-team-trial")
+        Membership.objects.create(workspace=workspace, user=owner, role="owner")
+        Membership.objects.create(workspace=workspace, user=member, role="ads_manager", invited_by=owner)
+
+        context = get_entitlement_context(member)
+
+        self.assertEqual(context.plan, "advanced")
+        self.assertEqual(context.reason, "workspace_subscription")
+        self.assertTrue(has_entitlement(member, "autobidder"))
+        self.assertNotEqual(personal_workspace, workspace)
+        self.assertEqual(get_or_create_personal_workspace(member), workspace)

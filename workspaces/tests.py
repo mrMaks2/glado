@@ -10,7 +10,7 @@ from api_tokens.models import UserWBToken
 from catalog.services import sync_token_catalog
 
 from .automation import AutomationBlocked, ensure_automation_allowed
-from .models import AutomationPolicy, AutomationRun, Membership, Notification, NotificationDelivery, WorkspaceTask
+from .models import AutomationPolicy, AutomationRun, Membership, Notification, NotificationDelivery, WorkspaceInvitation, WorkspaceTask
 from .services import get_or_create_personal_workspace
 from .tasks import scan_operational_alerts, send_pending_notification_deliveries
 
@@ -291,6 +291,66 @@ class WorkspaceManagementApiTests(TestCase):
         self.assertEqual(removed.status_code, 200)
         self.member_membership.refresh_from_db()
         self.assertFalse(self.member_membership.is_active)
+
+    def test_unknown_email_creates_pending_invitation_instead_of_error(self):
+        response = self.client.post(
+            "/api/frontend/workspace/",
+            {"email": "Future.Member@Example.Test", "role": "ads_manager"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        invitation = WorkspaceInvitation.objects.get(
+            workspace=self.workspace,
+            email="future.member@example.test",
+        )
+        self.assertEqual(invitation.role, "ads_manager")
+        self.assertEqual(response.json()["invitation_result"]["status"], "pending")
+        self.assertEqual(response.json()["pending_invitations"][0]["email"], invitation.email)
+        self.assertEqual(response.json()["permissions"]["pending_invitations_count"], 1)
+
+    def test_registered_user_is_redirected_from_empty_personal_workspace_to_invited_team(self):
+        user = User.objects.create_user(
+            username="existing-worker",
+            email="existing-worker@example.test",
+            password="Strong-pass-739!",
+        )
+        UserProfile.objects.create(user=user, email_verified_at=timezone.now())
+        personal_workspace = get_or_create_personal_workspace(user)
+
+        response = self.client.post(
+            "/api/frontend/workspace/",
+            {"email": user.email, "role": "analyst"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["invitation_result"]["status"], "member")
+        self.assertNotEqual(personal_workspace, self.workspace)
+        self.assertEqual(get_or_create_personal_workspace(user), self.workspace)
+
+    def test_pending_invitation_can_be_updated_and_cancelled(self):
+        invitation = WorkspaceInvitation.objects.create(
+            workspace=self.workspace,
+            email="pending@example.test",
+            role="viewer",
+            invited_by=self.owner,
+        )
+
+        changed = self.client.patch(
+            f"/api/frontend/workspace/invitations/{invitation.id}/",
+            {"role": "content_manager"},
+            format="json",
+        )
+        self.assertEqual(changed.status_code, 200)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.role, "content_manager")
+
+        cancelled = self.client.delete(f"/api/frontend/workspace/invitations/{invitation.id}/")
+        self.assertEqual(cancelled.status_code, 200)
+        invitation.refresh_from_db()
+        self.assertFalse(invitation.is_active)
+        self.assertEqual(cancelled.json()["pending_invitations"], [])
 
     def test_viewer_cannot_create_or_change_tasks(self):
         task = WorkspaceTask.objects.create(

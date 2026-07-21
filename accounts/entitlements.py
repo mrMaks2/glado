@@ -84,13 +84,27 @@ def get_entitlement_context(user, *, at=None):
             privileged=True,
         )
 
-    own_context = _subscription_entitlement(user, at)
-    if own_context.active:
-        return own_context
-
     # Team members consume the subscription of the workspace owner. Importing
     # lazily keeps the subscription domain independent from workspace startup.
     from workspaces.models import Membership
+    from workspaces.services import get_primary_workspace_membership
+
+    primary_membership = get_primary_workspace_membership(user)
+    if primary_membership and primary_membership.workspace.organization.owner_id != user.id:
+        owner_context = _subscription_entitlement(primary_membership.workspace.organization.owner, at)
+        if owner_context.active:
+            return EntitlementContext(
+                owner_context.active,
+                owner_context.plan,
+                owner_context.features,
+                owner_context.limits,
+                "workspace_subscription",
+                owner_context.end_date,
+            )
+
+    own_context = _subscription_entitlement(user, at)
+    if own_context.active:
+        return own_context
 
     owner_ids = (
         Membership.objects.filter(user=user, is_active=True)

@@ -61,6 +61,40 @@ class Membership(models.Model):
         indexes = [models.Index(fields=["user", "is_active"])]
 
 
+class WorkspaceInvitation(models.Model):
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="invitations")
+    email = models.EmailField(max_length=254)
+    role = models.CharField(max_length=32, choices=Membership.ROLE_CHOICES, default="viewer")
+    is_active = models.BooleanField(default=True)
+    invited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sent_workspace_invitations",
+    )
+    accepted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="accepted_workspace_invitations",
+    )
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["workspace", "email"], name="unique_workspace_invitation_email"),
+        ]
+        indexes = [models.Index(fields=["email", "is_active"])]
+
+    def save(self, *args, **kwargs):
+        self.email = str(self.email or "").strip().lower()
+        super().save(*args, **kwargs)
+
+
 class AuditEvent(models.Model):
     workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="audit_events")
     actor = models.ForeignKey(

@@ -75,6 +75,7 @@ from common.wb_api import (
     validate_glado_wb_token,
     wb_request,
 )
+from workspaces.services import claim_pending_workspace_invitations, get_primary_workspace_membership
 from product_cards.services import (
     ProductCardAPIError,
     fetch_product_card,
@@ -391,9 +392,18 @@ def serialize_token(token):
     )
 
 
+def can_manage_workspace_tokens(user):
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    primary_membership = get_primary_workspace_membership(user)
+    return primary_membership is None or (
+        primary_membership.role == "owner" and primary_membership.workspace.organization.owner_id == user.id
+    )
+
+
 def serialize_tokens(user):
     if not user.is_authenticated:
-        return {"active": [], "deleted": [], "active_count": 0, "max_tokens": 0}
+        return {"active": [], "deleted": [], "active_count": 0, "max_tokens": 0, "can_manage": False}
 
     active = get_accessible_wb_tokens(user).select_related("cabinet").order_by("-created_at")
     deleted = UserWBToken.objects.get_deleted_tokens(user=user).select_related("cabinet").order_by("-deleted_at")
@@ -402,6 +412,7 @@ def serialize_tokens(user):
         "deleted": [serialize_token(token) for token in deleted],
         "active_count": active.count(),
         "max_tokens": plan_limit(user, "wb_cabinets", default=0),
+        "can_manage": can_manage_workspace_tokens(user),
     }
 
 
@@ -700,6 +711,7 @@ def verify_email_api(request):
     if not profile or not profile.email_verification_pending or not email_verification_token_generator.check_token(user, token):
         return json_error("Ссылка подтверждения недействительна или устарела.", status=400)
 
+    accepted_memberships = []
     with transaction.atomic():
         user = AuthUser.objects.select_for_update().get(pk=user.pk)
         profile = UserProfile.objects.select_for_update().filter(user=user).first()
@@ -717,8 +729,20 @@ def verify_email_api(request):
         profile.pending_email = ""
         profile.is_active = True
         profile.save(update_fields=["email_verified_at", "email_verification_pending", "pending_email", "is_active"])
+        accepted_memberships = claim_pending_workspace_invitations(user)
 
-    return JsonResponse({"success": True, "message": "Email подтверждён и сохранён."})
+    message = (
+        "Email подтверждён. Приглашение принято — после входа откроется кабинет вашей команды."
+        if accepted_memberships
+        else "Email подтверждён и сохранён."
+    )
+    return JsonResponse(
+        {
+            "success": True,
+            "message": message,
+            "joined_workspaces": len(accepted_memberships),
+        }
+    )
 
 
 @api_view(["POST"])
@@ -1024,6 +1048,12 @@ def tokens_api(request):
     user = User.objects.get(id=request.user.id)
     if request.method == "GET":
         return JsonResponse({"success": True, "tokens": serialize_tokens(user)})
+
+    if not can_manage_workspace_tokens(user):
+        return json_error(
+            "Подключать новые кабинеты WB может только владелец рабочего пространства.",
+            status=403,
+        )
 
     active_tokens_count = UserWBToken.objects.get_active_tokens(user=user).count()
     allowed_tokens = plan_limit(user, "wb_cabinets", default=0)
