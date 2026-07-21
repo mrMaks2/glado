@@ -91,7 +91,21 @@ backend:test:
     PIP_DISABLE_PIP_VERSION_CHECK: "1"
     PIP_NO_CACHE_DIR: "1"
   before_script:
-    - pip install --root-user-action=ignore -r requirements.txt
+    - |
+      for attempt in 1 2 3; do
+        pip install \
+          --root-user-action=ignore \
+          --index-url https://pypi.org/simple \
+          --retries 10 \
+          --timeout 60 \
+          -r requirements.txt && break
+        if [ "$attempt" -eq 3 ]; then
+          echo "Dependency installation failed after $attempt attempts" >&2
+          exit 1
+        fi
+        echo "Dependency index unavailable, retrying installation ($attempt/3)" >&2
+        sleep $((attempt * 10))
+      done
   script:
     - python manage.py check
     - python manage.py makemigrations --check --dry-run
