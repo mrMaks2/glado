@@ -1,5 +1,3 @@
-import re
-
 from django.http import JsonResponse
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -21,40 +19,18 @@ from .services import (
 from .tasks import execute_repricer_rollback, execute_repricer_run, run_wb_dom_diagnostic
 
 
-def _diagnostic_targets(data):
-    seller_id = str(data.get("seller_id") or "").strip()
-    if seller_id and not seller_id.isdigit():
-        raise ValueError("ID продавца должен содержать только цифры")
-    if len(seller_id) > 30:
-        raise ValueError("ID продавца слишком длинный")
-
-    raw_articles = data.get("article_ids") or []
-    if isinstance(raw_articles, str):
-        raw_articles = re.split(r"[\s,;]+", raw_articles)
-    elif not isinstance(raw_articles, (list, tuple, set)):
-        raw_articles = [raw_articles]
-    article_ids = list(dict.fromkeys(str(value).strip() for value in raw_articles if str(value).strip()))
-    if any(not article.isdigit() for article in article_ids):
-        raise ValueError("Артикулы должны содержать только цифры")
-    if any(len(article) > 30 for article in article_ids):
-        raise ValueError("Артикул слишком длинный")
-    if len(article_ids) > 10:
-        raise ValueError("За одну проверку можно указать не более 10 артикулов")
-    if not seller_id and not article_ids:
-        raise ValueError("Укажите ID продавца или хотя бы один артикул")
-    return seller_id, article_ids
-
-
 @api_view(["POST"])
 @permission_classes([IsSuperuser])
 def wb_dom_diagnostic_run_api(request):
     try:
-        seller_id, article_ids = _diagnostic_targets(parse_payload(request))
+        token_id = parse_payload(request).get("token_id")
+        if token_id in (None, ""):
+            raise ValueError("Выберите WB-кабинет")
+        token = get_user_wb_token(request.user, token_id)
         task = run_wb_dom_diagnostic.apply_async(
             args=[request.user.id],
             kwargs={
-                "seller_id": seller_id,
-                "article_ids": article_ids,
+                "token_id": token.id,
                 "request_id": getattr(request, "request_id", ""),
             },
             queue="browser",
@@ -65,8 +41,8 @@ def wb_dom_diagnostic_run_api(request):
             {"success": False, "error": "Очередь DOM-парсера временно недоступна", "code": "queue_unavailable"},
             status=503,
         )
-    except ValueError as exc:
-        return JsonResponse({"success": False, "error": str(exc), "code": "invalid_targets"}, status=400)
+    except (ValidationError, ValueError) as exc:
+        return JsonResponse({"success": False, "error": str(exc), "code": "invalid_cabinet"}, status=400)
     return JsonResponse({"success": True, "task_id": task.id, "task_status": "pending"}, status=202)
 
 

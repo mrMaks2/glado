@@ -1,15 +1,17 @@
 import logging
 import os
 import uuid
+from collections import Counter
 from decimal import Decimal
 
+import requests
 from django.core.exceptions import ValidationError
 from django.core.cache import cache
 from django.db.models import Sum
 from django.utils import timezone
 
 from common.wb_api import WBAPIError, get_accessible_wb_tokens, is_demo_token, number, resolve_wb_seller_id, wb_request
-from common.wb_dom_parser import WBDOMParserError, parse_wb_dom_prices
+from common.wb_dom_parser import DEFAULT_USER_AGENT, WBDOMParserError, compatible_user_agent, parse_wb_dom_prices
 from accounts.entitlements import plan_limit
 from catalog.services import normalized_article_ids
 from statistics_app.models import Statics
@@ -21,6 +23,7 @@ from .models import RepricerArticleRule, RepricerLog, RepricerRule
 logger = logging.getLogger("price_tools")
 
 GOODS_PRICES_URL = "https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter"
+PUBLIC_CARD_DETAIL_URL = "https://card.wb.ru/cards/v4/detail"
 UPLOAD_PRICES_URL = "https://discounts-prices-api.wildberries.ru/api/v2/upload/task"
 PRICE_CACHE_TIMEOUT = int(os.getenv("WB_REPRICER_CACHE_TTL", "3600"))
 REPRICER_LOCK_KEY = "price_tools:hourly_repricer:lock"
@@ -119,16 +122,53 @@ def product_names(user, token):
     return names
 
 
-def fetch_dom_price_rows(user, token, payload=None, *, max_articles=None):
-    article_ids = known_articles(user, token, payload, max_articles=max_articles)
-    seller_id = resolve_wb_seller_id(token)
-    if seller_id and not token.seller_id:
-        token.seller_id = seller_id
-        token.save(update_fields=["seller_id", "updated_at"])
-    if not seller_id and not article_ids:
-        return []
+def resolve_cabinet_dom_seller_id(token):
+    saved_seller_id = str(getattr(token, "seller_id", "") or "").strip()
+    if not saved_seller_id:
+        try:
+            saved_seller_id = str(resolve_wb_seller_id(token) or "").strip()
+        except WBAPIError as exc:
+            logger.warning("Could not resolve WB seller from token %s: %s", token.id, exc)
+    if saved_seller_id.isdigit():
+        return saved_seller_id
 
-    parsed_rows = parse_wb_dom_prices(seller_id=seller_id, article_ids=article_ids)
+    article_ids = [str(article).strip() for article in normalized_article_ids(token)[:10] if str(article).strip()]
+    if not article_ids:
+        return ""
+    try:
+        response = requests.get(
+            PUBLIC_CARD_DETAIL_URL,
+            params={
+                "appType": 1,
+                "curr": "rub",
+                "dest": -1257786,
+                "spp": 30,
+                "lang": "ru",
+                "nm": ";".join(article_ids),
+            },
+            headers={"User-Agent": compatible_user_agent(DEFAULT_USER_AGENT)},
+            timeout=15,
+        )
+        response.raise_for_status()
+        products = response.json().get("products") or []
+    except (requests.RequestException, ValueError, AttributeError) as exc:
+        logger.warning("Could not resolve public WB seller for token %s: %s", token.id, exc)
+        return ""
+
+    seller_ids = [
+        str(product.get("supplierId") or "").strip()
+        for product in products
+        if str(product.get("supplierId") or "").strip().isdigit()
+    ]
+    return Counter(seller_ids).most_common(1)[0][0] if seller_ids else ""
+
+
+def fetch_dom_price_rows(user, token):
+    seller_id = resolve_cabinet_dom_seller_id(token)
+    if not seller_id:
+        raise WBDOMParserError("cabinet_seller_not_found")
+
+    parsed_rows = parse_wb_dom_prices(seller_id=seller_id)
     names = product_names(user, token)
     rows = []
     for article, row in parsed_rows.items():
@@ -209,12 +249,7 @@ def fetch_price_rows(user, token, payload=None, *, max_articles=None):
     dom_error = None
 
     try:
-        dom_rows = fetch_dom_price_rows(
-            user,
-            token,
-            {"article_ids": article_ids},
-            max_articles=max_articles,
-        )
+        dom_rows = fetch_dom_price_rows(user, token)
     except WBDOMParserError as exc:
         dom_error = exc
         logger.warning("WB DOM failed for token %s, using Prices API fallback: %s", token.id, exc)

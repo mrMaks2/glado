@@ -15,14 +15,15 @@ from common.wb_dom_parser import WBDOMPageNotReady
 from workspaces.models import AutomationPolicy, AutomationRun
 from workspaces.services import get_or_create_personal_workspace
 
-from . import tasks as price_tasks
 from .models import RepricerArticleRule, RepricerLog
 from .services import (
     decide_reprice,
+    fetch_dom_price_rows,
     fetch_price_rows,
     fetch_wb_prices_api_rows,
     get_or_create_repricer_rule,
     known_articles,
+    resolve_cabinet_dom_seller_id,
     run_repricer_rule,
     serialize_repricer_rule,
     update_repricer_rule,
@@ -86,8 +87,42 @@ class RepricerPriceSourceTests(SimpleTestCase):
         self.assertEqual(source, "wb_dom+prices_api_fallback")
         self.assertEqual(error, "")
         dom_mock.assert_called_once()
-        self.assertEqual(dom_mock.call_args.args[2], {"article_ids": ["101", "102"]})
+        dom_mock.assert_called_once_with(ANY, self.token)
         self.assertEqual(api_mock.call_args.args[1], ["102"])
+
+    @patch("price_tools.services.parse_wb_dom_prices")
+    @patch("price_tools.services.product_names", return_value={})
+    @patch("price_tools.services.resolve_cabinet_dom_seller_id", return_value="92041")
+    def test_dom_parser_receives_only_the_cabinet_seller(self, _seller_mock, _names_mock, parser_mock):
+        parser_mock.return_value = {"101": {"article": "101", "price": 100}}
+
+        rows = fetch_dom_price_rows(SimpleNamespace(), self.token)
+
+        self.assertEqual(rows[0]["article"], "101")
+        parser_mock.assert_called_once_with(seller_id="92041")
+
+    @patch("price_tools.services.requests.get")
+    @patch("price_tools.services.normalized_article_ids", return_value=["101", "102"])
+    def test_public_seller_is_resolved_from_the_cabinet_catalog(self, _articles_mock, request_mock):
+        token = SimpleNamespace(id=7, seller_id="cabinet-uuid", wb_api_token="token")
+        request_mock.return_value.json.return_value = {
+            "products": [
+                {"id": 101, "supplierId": 92041},
+                {"id": 102, "supplierId": 92041},
+            ]
+        }
+
+        seller_id = resolve_cabinet_dom_seller_id(token)
+
+        self.assertEqual(seller_id, "92041")
+        self.assertEqual(request_mock.call_args.kwargs["params"]["nm"], "101;102")
+
+    @patch("price_tools.services.requests.get")
+    def test_numeric_cabinet_seller_does_not_require_catalog_lookup(self, request_mock):
+        token = SimpleNamespace(id=7, seller_id="92041", wb_api_token="token")
+
+        self.assertEqual(resolve_cabinet_dom_seller_id(token), "92041")
+        request_mock.assert_not_called()
 
     @patch("price_tools.services.product_names", return_value={})
     @patch("price_tools.services.fetch_dom_price_rows")
@@ -208,7 +243,7 @@ class WBDOMParserLifecycleTests(SimpleTestCase):
             {"101": {"article": "101", "price": 100}},
         ]
 
-        rows = wb_dom_parser.parse_wb_dom_prices(seller_id="77", article_ids=["101"], max_retries=1)
+        rows = wb_dom_parser.parse_wb_dom_prices(seller_id="77", max_retries=1)
 
         self.assertEqual(rows["101"]["price"], 100)
         self.assertEqual(make_browser_mock.call_count, 2)
@@ -315,19 +350,17 @@ class WBDOMParserPageStateTests(SimpleTestCase):
         self.assertEqual(rows, {})
 
     @patch("common.wb_dom_parser.parse_seller_page")
-    @patch("common.wb_dom_parser.parse_detail_page")
-    def test_small_article_request_uses_detail_page_before_blocked_seller(self, detail_mock, seller_mock):
-        detail_mock.return_value = {"article": "101", "price": 100}
+    def test_parser_reads_articles_and_prices_only_from_seller_page(self, seller_mock):
+        seller_mock.return_value = {"101": {"article": "101", "price": 100}}
 
         rows = wb_dom_parser._parse_wb_dom_prices_once(
             MagicMock(),
             seller_id="77",
-            article_ids=["101"],
             deadline=time.monotonic() + 5,
         )
 
         self.assertEqual(rows["101"]["price"], 100)
-        seller_mock.assert_not_called()
+        seller_mock.assert_called_once()
 
     def test_wb_retry_countdown_is_respected(self):
         self.assertEqual(
@@ -362,7 +395,7 @@ class WBDOMDiagnosticTests(SimpleTestCase):
         make_browser_mock.return_value = page
         parse_mock.return_value = {"101": {"article": "101", "price": 100}}
 
-        report = wb_dom_parser.diagnose_wb_dom(article_ids=["101"], max_retries=0)
+        report = wb_dom_parser.diagnose_wb_dom(seller_id="77", max_retries=0)
 
         self.assertTrue(report["success"])
         self.assertTrue(report["dom_opened"])
@@ -376,18 +409,28 @@ class WBDOMDiagnosticTaskTests(TestCase):
     def setUp(self):
         self.superuser = User.objects.create_user(username="parser-admin", is_superuser=True, is_staff=True)
         self.user = User.objects.create_user(username="parser-user")
+        self.token = UserWBToken.objects.create(
+            user=self.superuser,
+            token_name="Diagnostic cabinet",
+            wb_api_token="diagnostic-token",
+            seller_id="77",
+            articul_numbers=[101, 102],
+        )
 
+    @patch("price_tools.tasks.resolve_cabinet_dom_seller_id", return_value="77")
     @patch("price_tools.tasks.diagnose_wb_dom", return_value={"success": True, "attempts": []})
-    def test_task_rechecks_superuser_access(self, diagnose_mock):
-        result = run_wb_dom_diagnostic.run(self.superuser.id, article_ids=["101"], request_id="req-1")
+    def test_task_rechecks_superuser_access(self, diagnose_mock, _seller_mock):
+        result = run_wb_dom_diagnostic.run(self.superuser.id, token_id=self.token.id, request_id="req-1")
 
         self.assertTrue(result["success"])
         self.assertEqual(result["request_id"], "req-1")
-        diagnose_mock.assert_called_once_with(seller_id="", article_ids=["101"])
+        self.assertEqual(result["cabinet"]["token_id"], self.token.id)
+        diagnose_mock.assert_called_once_with(seller_id="77")
 
         with self.assertRaises(PermissionError):
-            run_wb_dom_diagnostic.run(self.user.id, article_ids=["101"])
+            run_wb_dom_diagnostic.run(self.user.id, token_id=self.token.id)
 
+    @patch("price_tools.tasks.resolve_cabinet_dom_seller_id", return_value="77")
     @patch(
         "price_tools.tasks._diagnostic_prices_fallback",
         return_value=([{"article": "101", "price": 100, "source": "WB Prices API"}], ""),
@@ -396,37 +439,15 @@ class WBDOMDiagnosticTaskTests(TestCase):
         "price_tools.tasks.diagnose_wb_dom",
         return_value={"success": False, "error": "wb_block_page", "attempts": [], "rows": [], "rows_count": 0},
     )
-    def test_uses_prices_api_when_wb_blocks_dom(self, _diagnose_mock, fallback_mock):
-        result = run_wb_dom_diagnostic.run(self.superuser.id, article_ids=["101"], request_id="req-2")
+    def test_uses_cabinet_prices_api_when_wb_blocks_dom(self, _diagnose_mock, fallback_mock, _seller_mock):
+        result = run_wb_dom_diagnostic.run(self.superuser.id, token_id=self.token.id, request_id="req-2")
 
         self.assertTrue(result["success"])
         self.assertEqual(result["parser_status"], "fallback")
         self.assertEqual(result["dom_error"], "wb_block_page")
         self.assertEqual(result["rows_count"], 1)
-        fallback_mock.assert_called_once_with(self.superuser, ["101"])
-
-    @patch("price_tools.tasks.requests.get")
-    def test_public_card_fallback_returns_product_metadata_and_prices(self, request_mock):
-        response = request_mock.return_value
-        response.json.return_value = {
-            "products": [
-                {
-                    "id": 101,
-                    "name": "Тестовый товар",
-                    "totalQuantity": 3,
-                    "sizes": [{"price": {"basic": 120000, "product": 90000}}],
-                }
-            ]
-        }
-
-        rows, error = price_tasks._diagnostic_public_card_fallback(["101"])
-
-        self.assertEqual(error, "")
-        self.assertEqual(rows[0]["price"], 1200)
-        self.assertEqual(rows[0]["discounted_price"], 900)
-        self.assertEqual(rows[0]["discount"], 25)
-        self.assertTrue(rows[0]["available"])
-
+        fallback_mock.assert_called_once()
+        self.assertEqual(fallback_mock.call_args.args[0].id, self.token.id)
 
 class WBDOMDiagnosticAPITests(TestCase):
     run_url = "/api/frontend/tools/parser-diagnostics/run/"
@@ -435,11 +456,18 @@ class WBDOMDiagnosticAPITests(TestCase):
         self.client = APIClient()
         self.superuser = User.objects.create_user(username="diagnostic-superuser", is_superuser=True, is_staff=True)
         self.staff = User.objects.create_user(username="diagnostic-staff", is_staff=True)
+        self.token = UserWBToken.objects.create(
+            user=self.superuser,
+            token_name="Diagnostic cabinet",
+            wb_api_token="diagnostic-api-token",
+            seller_id="77",
+            articul_numbers=[101, 102],
+        )
 
     @patch("price_tools.views.run_wb_dom_diagnostic.apply_async")
     def test_only_superuser_can_start_diagnostic(self, apply_async_mock):
         self.client.force_authenticate(self.staff)
-        forbidden = self.client.post(self.run_url, {"article_ids": ["101"]}, format="json")
+        forbidden = self.client.post(self.run_url, {"token_id": self.token.id}, format="json")
         self.assertEqual(forbidden.status_code, 403)
 
         apply_async_mock.return_value = SimpleNamespace(id="task-123")
@@ -447,7 +475,7 @@ class WBDOMDiagnosticAPITests(TestCase):
         with patch("price_tools.views.cache.set") as cache_set_mock:
             response = self.client.post(
                 self.run_url,
-                {"seller_id": "77", "article_ids": ["101", "102"]},
+                {"token_id": self.token.id},
                 format="json",
             )
 
@@ -455,7 +483,7 @@ class WBDOMDiagnosticAPITests(TestCase):
         self.assertEqual(response.json()["task_id"], "task-123")
         apply_async_mock.assert_called_once_with(
             args=[self.superuser.id],
-            kwargs={"seller_id": "77", "article_ids": ["101", "102"], "request_id": ANY},
+            kwargs={"token_id": self.token.id, "request_id": ANY},
             queue="browser",
         )
         cache_set_mock.assert_called_once_with(
@@ -465,11 +493,11 @@ class WBDOMDiagnosticAPITests(TestCase):
         )
 
     @patch("price_tools.views.run_wb_dom_diagnostic.apply_async")
-    def test_rejects_empty_or_unsafe_targets(self, apply_async_mock):
+    def test_rejects_empty_or_inaccessible_cabinet(self, apply_async_mock):
         self.client.force_authenticate(self.superuser)
 
         empty = self.client.post(self.run_url, {}, format="json")
-        invalid = self.client.post(self.run_url, {"article_ids": ["101", "not-an-id"]}, format="json")
+        invalid = self.client.post(self.run_url, {"token_id": 999999}, format="json")
 
         self.assertEqual(empty.status_code, 400)
         self.assertEqual(invalid.status_code, 400)

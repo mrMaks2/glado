@@ -581,14 +581,13 @@ def find_product_blocks(page, timeout=None, *, deadline=None):
         _deadline_sleep(min(0.35, wait_deadline - time.monotonic()), deadline, "seller_card_wait")
 
 
-def collect_product_rows(blocks, *, target_ids=None):
-    target_ids = target_ids or set()
+def collect_product_rows(blocks):
     rows = {}
     for block in blocks or []:
         article = ""
         with suppress(Exception):
             article = str(block.attr("data-nm-id") or "").strip()
-        if not article or (target_ids and article not in target_ids):
+        if not article:
             continue
 
         price_text = first_text(
@@ -617,8 +616,7 @@ def navigate(page, url, *, deadline=None):
     _ensure_deadline(deadline, "page_navigation")
 
 
-def parse_seller_page(page, seller_id, article_ids=None, max_scrolls=12, *, deadline=None):
-    target_ids = {str(item).strip() for item in (article_ids or []) if str(item).strip()}
+def parse_seller_page(page, seller_id, max_scrolls=12, *, deadline=None):
     navigate(page, f"https://www.wildberries.ru/seller/{seller_id}", deadline=deadline)
     _deadline_sleep(_float_env("WB_DOM_INITIAL_WAIT", "5"), deadline, "seller_initial_wait")
 
@@ -630,117 +628,33 @@ def parse_seller_page(page, seller_id, article_ids=None, max_scrolls=12, *, dead
         raise WBDOMPageNotReady(reason)
 
     had_product_blocks = bool(blocks)
-    rows = collect_product_rows(blocks, target_ids=target_ids)
+    rows = collect_product_rows(blocks)
     del blocks
 
     def collect_visible_cards():
         visible_blocks = find_product_blocks(page, timeout=1.5, deadline=deadline)
-        rows.update(collect_product_rows(visible_blocks, target_ids=target_ids))
-        return not target_ids or not target_ids.issubset(rows)
+        rows.update(collect_product_rows(visible_blocks))
+        return True
 
-    if not target_ids or not target_ids.issubset(rows):
-        gradual_scroll(
-            page,
-            max_scrolls=max_scrolls,
-            on_step=collect_visible_cards,
-            deadline=deadline,
-        )
+    gradual_scroll(
+        page,
+        max_scrolls=max_scrolls,
+        on_step=collect_visible_cards,
+        deadline=deadline,
+    )
 
-    if had_product_blocks and not rows and not target_ids:
+    if had_product_blocks and not rows:
         raise WBDOMPageNotReady("product_prices_not_found")
     return rows
 
 
-def parse_detail_page(page, article, *, deadline=None):
-    navigate(
+def _parse_wb_dom_prices_once(page, *, seller_id, max_scrolls=12, deadline=None):
+    return parse_seller_page(
         page,
-        f"https://www.wildberries.ru/catalog/{article}/detail.aspx?targetUrl=MI",
+        seller_id,
+        max_scrolls=max_scrolls,
         deadline=deadline,
     )
-    _deadline_sleep(_float_env("WB_DOM_DETAIL_WAIT", "4"), deadline, "detail_initial_wait")
-    price_text = first_text(
-        page,
-        (
-            "xpath://*[contains(@class, 'priceBlockWalletPrice')]",
-            "xpath://*[contains(@class, 'priceBlockPriceGroup')]",
-            "xpath://*[contains(@class, 'priceBlockFinalPrice')]",
-            "xpath://ins[contains(@class, 'price__lower-price') and contains(@class, 'wallet-price')]",
-            "xpath://*[contains(@class, 'wallet-price')]",
-        ),
-    )
-    body_text = page_body_text(page, limit=2000)
-    price_data = parse_price_text(f"{price_text} {body_text[:2000]}")
-    if not price_data:
-        reason = classify_unready_page(page)
-        if reason in {"wb_block_page", "wb_page_stuck_loading"}:
-            raise WBDOMPageNotReady(reason)
-        return None
-    product_name = first_text(
-        page,
-        (
-            "xpath://h1",
-            "xpath://*[contains(@class, 'product-page__title')]",
-            "xpath://*[contains(@class, 'productTitle')]",
-        ),
-    )
-    return serialize_price(article, price_data, source="WB DOM detail", product_name=product_name)
-
-
-def _parse_wb_dom_prices_once(page, *, seller_id=None, article_ids=None, max_scrolls=12, deadline=None):
-    rows = {}
-    normalized_articles = list(
-        dict.fromkeys(str(article).strip() for article in (article_ids or []) if str(article).strip())
-    )
-    detail_first_limit = max(0, _int_env("WB_DOM_DETAIL_FIRST_LIMIT", "3"))
-    detail_first = bool(normalized_articles) and len(normalized_articles) <= detail_first_limit
-    detail_error = None
-
-    if detail_first:
-        for article in normalized_articles:
-            _ensure_deadline(deadline, "before_detail")
-            try:
-                row = parse_detail_page(page, article, deadline=deadline)
-            except WBDOMPageNotReady as exc:
-                detail_error = exc
-                break
-            if row:
-                rows[article] = row
-        if set(normalized_articles).issubset(rows):
-            return rows
-        if not seller_id:
-            if detail_error:
-                raise detail_error
-            return rows
-
-    seller_error = None
-    if seller_id:
-        try:
-            rows.update(
-                parse_seller_page(
-                    page,
-                    seller_id,
-                    article_ids=normalized_articles,
-                    max_scrolls=max_scrolls,
-                    deadline=deadline,
-                )
-            )
-        except WBDOMPageNotReady as exc:
-            if not normalized_articles:
-                raise
-            seller_error = exc
-
-    missing_articles = []
-    if normalized_articles and not detail_first:
-        missing_articles = [article for article in normalized_articles if article not in rows]
-
-    for article in missing_articles[: max(0, _int_env("WB_DOM_DETAIL_LIMIT", "120"))]:
-        _ensure_deadline(deadline, "before_detail")
-        row = parse_detail_page(page, article, deadline=deadline)
-        if row:
-            rows[article] = row
-    if not rows and (detail_error or seller_error):
-        raise detail_error or seller_error
-    return rows
 
 
 def _retry_backoff(attempt):
@@ -749,15 +663,12 @@ def _retry_backoff(attempt):
     return base * (2**attempt) + random.uniform(0, jitter)
 
 
-def diagnose_wb_dom(*, seller_id=None, article_ids=None, max_scrolls=2, max_retries=None):
+def diagnose_wb_dom(*, seller_id, max_scrolls=2, max_retries=None):
     """Run the real parser and return a bounded per-session diagnostic report."""
 
     seller_id = str(seller_id or "").strip()
-    normalized_articles = list(
-        dict.fromkeys(str(article).strip() for article in (article_ids or []) if str(article).strip())
-    )
-    if not seller_id and not normalized_articles:
-        raise WBDOMParserError("seller_id or article_ids is required for WB DOM diagnostics")
+    if not seller_id:
+        raise WBDOMParserError("seller_id is required for WB DOM diagnostics")
 
     retry_count = _int_env("WB_DOM_MAX_RETRIES", "1") if max_retries is None else int(max_retries)
     retry_count = max(0, min(retry_count, 2))
@@ -780,8 +691,7 @@ def diagnose_wb_dom(*, seller_id=None, article_ids=None, max_scrolls=2, max_retr
             attempt_report["browser_started"] = True
             rows = _parse_wb_dom_prices_once(
                 page,
-                seller_id=seller_id or None,
-                article_ids=normalized_articles,
+                seller_id=seller_id,
                 max_scrolls=max(0, min(int(max_scrolls), 5)),
                 deadline=deadline,
             )
@@ -823,7 +733,6 @@ def diagnose_wb_dom(*, seller_id=None, article_ids=None, max_scrolls=2, max_retr
         "fallback_recommended": last_error is not None,
         "requested": {
             "seller_id": seller_id,
-            "article_ids": normalized_articles,
         },
         "rows_count": len(rows),
         "rows": serialized_rows,
@@ -832,11 +741,12 @@ def diagnose_wb_dom(*, seller_id=None, article_ids=None, max_scrolls=2, max_retr
     }
 
 
-def parse_wb_dom_prices(*, seller_id=None, article_ids=None, max_scrolls=12, max_retries=None):
+def parse_wb_dom_prices(*, seller_id, max_scrolls=12, max_retries=None):
     global _dom_blocked_until
 
-    if not seller_id and not article_ids:
-        raise WBDOMParserError("seller_id or article_ids is required for WB DOM parsing")
+    seller_id = str(seller_id or "").strip()
+    if not seller_id:
+        raise WBDOMParserError("seller_id is required for WB DOM parsing")
     if time.monotonic() < _dom_blocked_until:
         raise WBDOMPageNotReady("wb_block_page")
 
@@ -853,7 +763,6 @@ def parse_wb_dom_prices(*, seller_id=None, article_ids=None, max_scrolls=12, max
             return _parse_wb_dom_prices_once(
                 page,
                 seller_id=seller_id,
-                article_ids=article_ids,
                 max_scrolls=max_scrolls,
                 deadline=deadline,
             )

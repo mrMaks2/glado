@@ -1,13 +1,10 @@
-import requests
-
 from celery import shared_task
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
-from catalog.services import normalized_article_ids
 from common.frontend_api import json_safe
-from common.wb_api import get_accessible_wb_tokens, is_demo_token
-from common.wb_dom_parser import DEFAULT_USER_AGENT, compatible_user_agent, diagnose_wb_dom
+from common.wb_api import get_user_wb_token, is_demo_token
+from common.wb_dom_parser import diagnose_wb_dom
 from workspaces.automation import AutomationBlocked, ensure_automation_allowed, policy_for_token, record_automation_run
 from workspaces.models import AutomationRun, Membership
 from workspaces.services import ensure_token_role
@@ -22,130 +19,50 @@ from .services import (
     decimal_number,
     fetch_wb_prices_api_rows,
     fetch_price_rows,
+    resolve_cabinet_dom_seller_id,
     run_repricer_rule,
     serialize_repricer_rule,
     upload_reprice_task,
 )
 
 
-def _diagnostic_prices_fallback(actor, article_ids):
-    requested = list(dict.fromkeys(str(article).strip() for article in article_ids or [] if str(article).strip()))
-    if not requested:
-        return [], ""
-
-    requested_set = set(requested)
-    candidates = []
-    for token in get_accessible_wb_tokens(actor).select_related("cabinet"):
-        if is_demo_token(token):
-            continue
-        known = set(normalized_article_ids(token))
-        overlap = len(requested_set.intersection(known))
-        if overlap:
-            candidates.append((overlap, token))
-
-    last_error = ""
-    for _, token in sorted(candidates, key=lambda item: item[0], reverse=True):
-        try:
-            rows = fetch_wb_prices_api_rows(token, requested, max_articles=len(requested))
-        except Exception as exc:
-            last_error = str(exc)
-            continue
-        if rows:
-            return rows, ""
-    return [], last_error
-
-
-def _minor_price(value):
-    try:
-        return round(float(value) / 100, 2) if value is not None else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _diagnostic_public_card_fallback(article_ids):
-    requested = list(dict.fromkeys(str(article).strip() for article in article_ids or [] if str(article).strip()))
-    if not requested:
+def _diagnostic_prices_fallback(token):
+    if is_demo_token(token):
         return [], ""
     try:
-        response = requests.get(
-            "https://card.wb.ru/cards/v4/detail",
-            params={
-                "appType": 1,
-                "curr": "rub",
-                "dest": -1257786,
-                "spp": 30,
-                "lang": "ru",
-                "nm": ";".join(requested),
-            },
-            headers={"User-Agent": compatible_user_agent(DEFAULT_USER_AGENT)},
-            timeout=15,
-        )
-        response.raise_for_status()
-        products = response.json().get("products") or []
-    except (requests.RequestException, ValueError, AttributeError) as exc:
+        return fetch_wb_prices_api_rows(token, max_articles=20), ""
+    except Exception as exc:
         return [], str(exc)
-
-    rows = []
-    for product in products:
-        article = str(product.get("id") or "").strip()
-        if article not in requested:
-            continue
-        old_price = None
-        discounted_price = None
-        for size in product.get("sizes") or []:
-            price = size.get("price") or {}
-            if not isinstance(price, dict):
-                continue
-            old_price = _minor_price(price.get("basic"))
-            discounted_price = _minor_price(price.get("product") or price.get("wallet") or price.get("total"))
-            if old_price is not None or discounted_price is not None:
-                break
-        if old_price is None:
-            old_price = _minor_price(product.get("priceU"))
-        if discounted_price is None:
-            discounted_price = _minor_price(product.get("salePriceU"))
-        if old_price is None:
-            old_price = discounted_price
-        if discounted_price is None:
-            discounted_price = old_price
-        discount = 0
-        if old_price and discounted_price is not None:
-            discount = max(0, round((old_price - discounted_price) / old_price * 100))
-        rows.append(
-            {
-                "article": article,
-                "product_name": product.get("name") or "",
-                "price": old_price,
-                "discount": discount,
-                "discounted_price": discounted_price,
-                "status": "WB Card API",
-                "source": "WB Card API",
-                "available": bool(product.get("totalQuantity")),
-            }
-        )
-    return rows, ""
 
 
 @shared_task
-def run_wb_dom_diagnostic(actor_id, *, seller_id="", article_ids=None, request_id=""):
+def run_wb_dom_diagnostic(actor_id, *, token_id, request_id=""):
     actor = get_user_model().objects.get(pk=actor_id)
     if not actor.is_superuser:
         raise PermissionError("WB DOM diagnostics are available only to superusers")
-    requested_articles = article_ids or []
-    report = diagnose_wb_dom(
-        seller_id=seller_id,
-        article_ids=requested_articles,
-    )
+    token = get_user_wb_token(actor, token_id)
+    seller_id = resolve_cabinet_dom_seller_id(token)
+    if seller_id:
+        report = diagnose_wb_dom(seller_id=seller_id)
+    else:
+        report = {
+            "success": False,
+            "parser_status": "failed",
+            "error": "cabinet_seller_not_found",
+            "dom_opened": False,
+            "fallback_recommended": True,
+            "rows_count": 0,
+            "rows": [],
+            "attempts": [],
+            "duration_ms": 0,
+        }
+    report["cabinet"] = {
+        "token_id": token.id,
+        "name": token.token_name,
+        "seller_id": seller_id,
+    }
     if not report.get("success"):
-        fallback_rows, fallback_error = _diagnostic_prices_fallback(actor, requested_articles)
-        fallback_source = "WB Prices API"
-        if not fallback_rows:
-            public_rows, public_error = _diagnostic_public_card_fallback(requested_articles)
-            if public_rows:
-                fallback_rows = public_rows
-                fallback_source = "WB Card API"
-            elif public_error:
-                fallback_error = "; ".join(value for value in (fallback_error, public_error) if value)
+        fallback_rows, fallback_error = _diagnostic_prices_fallback(token)
         if fallback_rows:
             report.update(
                 {
@@ -153,7 +70,7 @@ def run_wb_dom_diagnostic(actor_id, *, seller_id="", article_ids=None, request_i
                     "parser_status": "fallback",
                     "dom_error": report.get("error", ""),
                     "fallback_used": True,
-                    "fallback_source": fallback_source,
+                    "fallback_source": "WB Prices API",
                     "fallback_recommended": False,
                     "rows_count": len(fallback_rows),
                     "rows": fallback_rows[:20],
