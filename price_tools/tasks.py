@@ -4,6 +4,7 @@ from django.db import transaction
 
 from common.frontend_api import json_safe
 from common.wb_api import is_demo_token
+from common.wb_dom_parser import diagnose_wb_dom
 from workspaces.automation import AutomationBlocked, ensure_automation_allowed, policy_for_token, record_automation_run
 from workspaces.models import AutomationRun, Membership
 from workspaces.services import ensure_token_role
@@ -21,6 +22,22 @@ from .services import (
     serialize_repricer_rule,
     upload_reprice_task,
 )
+
+
+@shared_task
+def run_wb_dom_diagnostic(actor_id, *, seller_id="", article_ids=None, request_id=""):
+    actor = get_user_model().objects.get(pk=actor_id)
+    if not actor.is_superuser:
+        raise PermissionError("WB DOM diagnostics are available only to superusers")
+    return json_safe(
+        {
+            **diagnose_wb_dom(
+                seller_id=seller_id,
+                article_ids=article_ids or [],
+            ),
+            "request_id": request_id,
+        }
+    )
 
 
 @shared_task

@@ -1,10 +1,11 @@
 from decimal import Decimal
 import time
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import ANY, MagicMock, call, patch
 
 from django.contrib.auth.models import User
 from django.test import SimpleTestCase, TestCase
+from rest_framework.test import APIClient
 
 from accounts.models import UserProfile
 from api_tokens.models import UserWBToken
@@ -25,7 +26,7 @@ from .services import (
     serialize_repricer_rule,
     update_repricer_rule,
 )
-from .tasks import execute_repricer_rollback
+from .tasks import execute_repricer_rollback, run_wb_dom_diagnostic
 
 
 class RepricerPriceSourceTests(SimpleTestCase):
@@ -267,6 +268,133 @@ class WBDOMParserPageStateTests(SimpleTestCase):
             rows = wb_dom_parser.parse_seller_page(page, "77", deadline=time.monotonic() + 5)
 
         self.assertEqual(rows, {})
+
+
+class WBDOMDiagnosticTests(SimpleTestCase):
+    @patch("common.wb_dom_parser._deadline_sleep")
+    @patch("common.wb_dom_parser.close_browser")
+    @patch(
+        "common.wb_dom_parser.page_dom_diagnostics",
+        return_value={
+            "dom_accessible": True,
+            "dom_opened": True,
+            "page_state": "product_cards_found",
+            "user_agent": "diagnostic-ua",
+        },
+    )
+    @patch("common.wb_dom_parser._parse_wb_dom_prices_once")
+    @patch("common.wb_dom_parser.make_browser")
+    def test_returns_bounded_structured_report_for_real_parser_run(
+        self,
+        make_browser_mock,
+        parse_mock,
+        _snapshot_mock,
+        close_browser_mock,
+        _sleep_mock,
+    ):
+        page = MagicMock()
+        make_browser_mock.return_value = page
+        parse_mock.return_value = {"101": {"article": "101", "price": 100}}
+
+        report = wb_dom_parser.diagnose_wb_dom(article_ids=["101"], max_retries=0)
+
+        self.assertTrue(report["success"])
+        self.assertTrue(report["dom_opened"])
+        self.assertEqual(report["rows_count"], 1)
+        self.assertEqual(report["rows"][0]["article"], "101")
+        self.assertEqual(report["attempts"][0]["page_state"], "product_cards_found")
+        close_browser_mock.assert_called_once_with(page)
+
+
+class WBDOMDiagnosticTaskTests(TestCase):
+    def setUp(self):
+        self.superuser = User.objects.create_user(username="parser-admin", is_superuser=True, is_staff=True)
+        self.user = User.objects.create_user(username="parser-user")
+
+    @patch("price_tools.tasks.diagnose_wb_dom", return_value={"success": True, "attempts": []})
+    def test_task_rechecks_superuser_access(self, diagnose_mock):
+        result = run_wb_dom_diagnostic.run(self.superuser.id, article_ids=["101"], request_id="req-1")
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["request_id"], "req-1")
+        diagnose_mock.assert_called_once_with(seller_id="", article_ids=["101"])
+
+        with self.assertRaises(PermissionError):
+            run_wb_dom_diagnostic.run(self.user.id, article_ids=["101"])
+
+
+class WBDOMDiagnosticAPITests(TestCase):
+    run_url = "/api/frontend/tools/parser-diagnostics/run/"
+
+    def setUp(self):
+        self.client = APIClient()
+        self.superuser = User.objects.create_user(username="diagnostic-superuser", is_superuser=True, is_staff=True)
+        self.staff = User.objects.create_user(username="diagnostic-staff", is_staff=True)
+
+    @patch("price_tools.views.run_wb_dom_diagnostic.apply_async")
+    def test_only_superuser_can_start_diagnostic(self, apply_async_mock):
+        self.client.force_authenticate(self.staff)
+        forbidden = self.client.post(self.run_url, {"article_ids": ["101"]}, format="json")
+        self.assertEqual(forbidden.status_code, 403)
+
+        apply_async_mock.return_value = SimpleNamespace(id="task-123")
+        self.client.force_authenticate(self.superuser)
+        with patch("price_tools.views.cache.set") as cache_set_mock:
+            response = self.client.post(
+                self.run_url,
+                {"seller_id": "77", "article_ids": ["101", "102"]},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["task_id"], "task-123")
+        apply_async_mock.assert_called_once_with(
+            args=[self.superuser.id],
+            kwargs={"seller_id": "77", "article_ids": ["101", "102"], "request_id": ANY},
+            queue="browser",
+        )
+        cache_set_mock.assert_called_once_with(
+            "wb-dom-diagnostic-owner:task-123",
+            self.superuser.id,
+            timeout=3600,
+        )
+
+    @patch("price_tools.views.run_wb_dom_diagnostic.apply_async")
+    def test_rejects_empty_or_unsafe_targets(self, apply_async_mock):
+        self.client.force_authenticate(self.superuser)
+
+        empty = self.client.post(self.run_url, {}, format="json")
+        invalid = self.client.post(self.run_url, {"article_ids": ["101", "not-an-id"]}, format="json")
+
+        self.assertEqual(empty.status_code, 400)
+        self.assertEqual(invalid.status_code, 400)
+        apply_async_mock.assert_not_called()
+
+    @patch("price_tools.views.AsyncResult")
+    @patch("price_tools.views.cache.get", return_value=None)
+    def test_task_report_cannot_be_read_by_another_superuser(self, _cache_get_mock, async_result_mock):
+        self.client.force_authenticate(self.superuser)
+
+        response = self.client.get("/api/frontend/tools/parser-diagnostics/tasks/unknown/")
+
+        self.assertEqual(response.status_code, 404)
+        async_result_mock.assert_not_called()
+
+    @patch("price_tools.views.AsyncResult")
+    @patch("price_tools.views.cache.get")
+    def test_returns_completed_diagnostic_report(self, cache_get_mock, async_result_mock):
+        self.client.force_authenticate(self.superuser)
+        cache_get_mock.return_value = self.superuser.id
+        async_result_mock.return_value = SimpleNamespace(
+            state="SUCCESS",
+            result={"success": True, "dom_opened": True, "attempts": [{"page_state": "product_cards_found"}]},
+        )
+
+        response = self.client.get("/api/frontend/tools/parser-diagnostics/tasks/task-123/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["report"]["dom_opened"])
+        self.assertEqual(response.json()["task_status"], "success")
 
 
 class RepricerArticleRuleTests(TestCase):

@@ -330,6 +330,8 @@ def make_browser():
     with suppress(Exception):
         page._glado_browser_process_ids = _direct_child_pids() - child_pids_before
     with suppress(Exception):
+        page._glado_user_agent = user_agent
+    with suppress(Exception):
         page.set.user_agent(user_agent)
     setup_browser_properties(page)
     return page
@@ -403,6 +405,62 @@ def classify_unready_page(page):
     if any(marker in body for marker in EMPTY_PAGE_MARKERS):
         return "empty_seller"
     return "product_cards_not_found"
+
+
+def page_dom_diagnostics(page):
+    """Return a bounded, JSON-safe snapshot of the currently opened WB page."""
+
+    if not page:
+        return {
+            "dom_accessible": False,
+            "dom_opened": False,
+            "page_state": "browser_not_started",
+        }
+
+    url = ""
+    title = ""
+    ready_state = ""
+    html_length = 0
+    product_card_count = 0
+
+    with suppress(Exception):
+        url = str(page.url or "")[:2000]
+    with suppress(Exception):
+        title = str(page.title or "")[:500]
+    with suppress(Exception):
+        ready_state = str(page.run_js("return document.readyState || ''") or "")[:30]
+    with suppress(Exception):
+        html_length = int(page.run_js("return document.documentElement?.outerHTML?.length || 0") or 0)
+    for selector in PRODUCT_CARD_SELECTORS:
+        with suppress(Exception):
+            product_card_count = max(product_card_count, len(page.eles(selector, timeout=0.2) or []))
+        if product_card_count:
+            break
+
+    body_preview = " ".join(page_body_text(page, limit=1200).split())
+    classified_state = classify_unready_page(page)
+    if product_card_count:
+        page_state = "product_cards_found"
+    elif classified_state == "product_cards_not_found" and (ready_state or html_length or body_preview):
+        page_state = "dom_open_no_cards"
+    else:
+        page_state = classified_state
+
+    dom_accessible = bool(ready_state or html_length or body_preview)
+    dom_opened = dom_accessible and page_state not in {"wb_block_page", "wb_page_stuck_loading"}
+    return {
+        "url": url,
+        "title": title,
+        "ready_state": ready_state,
+        "html_length": html_length,
+        "body_preview": body_preview,
+        "product_card_count": product_card_count,
+        "dom_accessible": dom_accessible,
+        "dom_opened": dom_opened,
+        "page_state": page_state,
+        "user_agent": str(getattr(page, "_glado_user_agent", "") or "")[:1000],
+        "browser_process_count": len(set(getattr(page, "_glado_browser_process_ids", set()) or set())),
+    }
 
 
 def find_product_blocks(page, timeout=None, *, deadline=None):
@@ -559,6 +617,84 @@ def _retry_backoff(attempt):
     base = max(0.0, _float_env("WB_DOM_RETRY_BACKOFF", "2"))
     jitter = max(0.0, _float_env("WB_DOM_RETRY_JITTER", "0.5"))
     return base * (2**attempt) + random.uniform(0, jitter)
+
+
+def diagnose_wb_dom(*, seller_id=None, article_ids=None, max_scrolls=2, max_retries=None):
+    """Run the real parser and return a bounded per-session diagnostic report."""
+
+    seller_id = str(seller_id or "").strip()
+    normalized_articles = list(
+        dict.fromkeys(str(article).strip() for article in (article_ids or []) if str(article).strip())
+    )
+    if not seller_id and not normalized_articles:
+        raise WBDOMParserError("seller_id or article_ids is required for WB DOM diagnostics")
+
+    retry_count = _int_env("WB_DOM_MAX_RETRIES", "1") if max_retries is None else int(max_retries)
+    retry_count = max(0, min(retry_count, 2))
+    deadline = _parse_deadline()
+    started_at = time.monotonic()
+    attempts = []
+    rows = {}
+    last_error = None
+
+    for attempt_index in range(retry_count + 1):
+        page = None
+        attempt_started_at = time.monotonic()
+        attempt_report = {
+            "attempt": attempt_index + 1,
+            "browser_started": False,
+            "status": "failed",
+        }
+        try:
+            page = make_browser()
+            attempt_report["browser_started"] = True
+            rows = _parse_wb_dom_prices_once(
+                page,
+                seller_id=seller_id or None,
+                article_ids=normalized_articles,
+                max_scrolls=max(0, min(int(max_scrolls), 5)),
+                deadline=deadline,
+            )
+            attempt_report["status"] = "success"
+            last_error = None
+        except WBDOMParserError as exc:
+            last_error = exc
+            attempt_report.update({"error_type": exc.__class__.__name__, "error": str(exc)[:2000]})
+        except Exception as exc:
+            last_error = WBDOMParserError(str(exc))
+            attempt_report.update({"error_type": exc.__class__.__name__, "error": str(exc)[:2000]})
+        finally:
+            attempt_report.update(page_dom_diagnostics(page))
+            close_browser(page)
+            attempt_report["duration_ms"] = round((time.monotonic() - attempt_started_at) * 1000)
+            attempts.append(attempt_report)
+
+        if last_error is None or isinstance(last_error, WBDOMDeadlineExceeded):
+            break
+        if attempt_index < retry_count:
+            try:
+                _deadline_sleep(_retry_backoff(attempt_index), deadline, "diagnostic_retry_backoff")
+            except WBDOMDeadlineExceeded as exc:
+                last_error = exc
+                break
+
+    serialized_rows = [rows[key] for key in sorted(rows)[:20]]
+    return {
+        "success": last_error is None,
+        "parser_status": "success" if last_error is None else "failed",
+        "error": str(last_error)[:2000] if last_error else "",
+        "error_type": last_error.__class__.__name__ if last_error else "",
+        "dom_opened": any(item.get("dom_opened") for item in attempts),
+        "fallback_recommended": last_error is not None,
+        "requested": {
+            "seller_id": seller_id,
+            "article_ids": normalized_articles,
+        },
+        "rows_count": len(rows),
+        "rows": serialized_rows,
+        "attempts": attempts,
+        "duration_ms": round((time.monotonic() - started_at) * 1000),
+    }
 
 
 def parse_wb_dom_prices(*, seller_id=None, article_ids=None, max_scrolls=12, max_retries=None):

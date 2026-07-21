@@ -63,6 +63,12 @@ urlpatterns = [
     path("tools/repricer/run/", price_views.repricer_run_api, name="repricer_run"),
     path("tools/repricer/rollback/<int:run_id>/", price_views.repricer_rollback_api, name="repricer_rollback"),
     path("tools/repricer/tasks/<str:task_id>/", price_views.repricer_task_api, name="repricer_task"),
+    path("tools/parser-diagnostics/run/", price_views.wb_dom_diagnostic_run_api, name="wb_dom_diagnostic_run"),
+    path(
+        "tools/parser-diagnostics/tasks/<str:task_id>/",
+        price_views.wb_dom_diagnostic_task_api,
+        name="wb_dom_diagnostic_task",
+    ),
     path("tools/feedback/rules/", feedback_views.feedback_rules_api, name="feedback_rules"),
     path("tools/feedback/run/", feedback_views.feedback_run_api, name="feedback_run"),
     path("tools/ab-tests/", ab_test_views.ab_tests_api, name="ab_tests"),
