@@ -15,6 +15,7 @@ from common.wb_dom_parser import WBDOMPageNotReady
 from workspaces.models import AutomationPolicy, AutomationRun
 from workspaces.services import get_or_create_personal_workspace
 
+from . import tasks as price_tasks
 from .models import RepricerArticleRule, RepricerLog
 from .services import (
     decide_reprice,
@@ -152,15 +153,35 @@ class RepricerPriceSourceTests(SimpleTestCase):
 
 class WBDOMParserLifecycleTests(SimpleTestCase):
     @patch("common.wb_dom_parser.random.choice", side_effect=lambda values: values[0])
+    @patch("common.wb_dom_parser.chromium_version", return_value="150.0.7871.124")
     @patch("common.wb_dom_parser.UserAgent")
-    def test_user_agent_rotates_for_each_new_browser_session(self, user_agent_class_mock, _choice_mock):
-        user_agent_class_mock.return_value = SimpleNamespace(chrome="chrome-ua", edge="edge-ua", random="random-ua")
+    def test_user_agent_rotates_for_each_new_browser_session(
+        self,
+        user_agent_class_mock,
+        _version_mock,
+        _choice_mock,
+    ):
+        user_agent_class_mock.return_value = SimpleNamespace(
+            chrome=(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+            ),
+            edge=(
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0"
+            ),
+            random="",
+        )
 
         with patch.object(wb_dom_parser, "_last_user_agent", ""):
             first = wb_dom_parser.get_user_agent()
             second = wb_dom_parser.get_user_agent()
 
-        self.assertEqual((first, second), ("chrome-ua", "edge-ua"))
+        self.assertIn("Windows NT 10.0", first)
+        self.assertIn("Chrome/150.0.0.0", first)
+        self.assertIn("X11; Linux x86_64", second)
+        self.assertIn("Chrome/150.0.0.0", second)
+        self.assertIn("Edg/150.0.0.0", second)
         self.assertEqual(user_agent_class_mock.call_count, 2)
         user_agent_class_mock.assert_called_with(
             browsers=["Chrome", "Edge"],
@@ -197,7 +218,7 @@ class WBDOMParserLifecycleTests(SimpleTestCase):
     @patch("common.wb_dom_parser.close_browser")
     @patch("common.wb_dom_parser._parse_wb_dom_prices_once")
     @patch("common.wb_dom_parser.make_browser")
-    def test_retry_exhaustion_returns_a_typed_error_for_api_fallback(
+    def test_block_page_fails_fast_with_a_typed_error_for_api_fallback(
         self,
         make_browser_mock,
         parse_mock,
@@ -208,10 +229,12 @@ class WBDOMParserLifecycleTests(SimpleTestCase):
         make_browser_mock.side_effect = pages
         parse_mock.side_effect = wb_dom_parser.WBDOMPageNotReady("wb_block_page")
 
-        with self.assertRaisesMessage(wb_dom_parser.WBDOMPageNotReady, "wb_block_page"):
-            wb_dom_parser.parse_wb_dom_prices(seller_id="77", max_retries=1)
+        with patch.object(wb_dom_parser, "_dom_blocked_until", 0):
+            with self.assertRaisesMessage(wb_dom_parser.WBDOMPageNotReady, "wb_block_page"):
+                wb_dom_parser.parse_wb_dom_prices(seller_id="77", max_retries=1)
 
-        self.assertEqual(close_browser_mock.call_args_list, [call(pages[0]), call(pages[1])])
+        self.assertEqual(close_browser_mock.call_args_list, [call(pages[0])])
+        self.assertEqual(make_browser_mock.call_count, 1)
 
     @patch("common.wb_dom_parser._remove_ephemeral_profile")
     @patch("common.wb_dom_parser._reap_browser_processes")
@@ -235,7 +258,7 @@ class WBDOMParserLifecycleTests(SimpleTestCase):
 
     @patch("common.wb_dom_parser.ChromiumOptions")
     @patch("common.wb_dom_parser.find_browser_path", return_value="")
-    def test_default_browser_uses_disposable_drission_profile(self, _browser_path_mock, options_class_mock):
+    def test_default_browser_reuses_a_bounded_glado_profile(self, _browser_path_mock, options_class_mock):
         options = options_class_mock.return_value
         with patch.dict(
             "os.environ",
@@ -245,8 +268,30 @@ class WBDOMParserLifecycleTests(SimpleTestCase):
             wb_dom_parser.get_chromium_options()
 
         arguments = [item.args[0] for item in options.set_argument.call_args_list]
-        self.assertFalse(any(argument.startswith("--user-data-dir=") for argument in arguments))
+        self.assertTrue(any(argument.endswith("glado-wb-browser-profile") for argument in arguments))
+        self.assertIn("--disk-cache-size=16777216", arguments)
+        self.assertIn("--media-cache-size=8388608", arguments)
         options.auto_port.assert_called_once_with()
+
+    @patch("common.wb_dom_parser.chromium_version", return_value="150.0.7871.124")
+    def test_browser_identity_keeps_user_agent_and_client_hints_consistent(self, _version_mock):
+        page = MagicMock()
+        user_agent = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/150.0.0.0 Safari/537.36 Edg/150.0.0.0"
+        )
+
+        wb_dom_parser.setup_browser_identity(page, user_agent)
+
+        _, kwargs = page.run_cdp.call_args
+        self.assertEqual(kwargs["userAgent"], user_agent)
+        self.assertEqual(kwargs["platform"], "Win32")
+        self.assertEqual(kwargs["userAgentMetadata"]["platform"], "Windows")
+        self.assertIn(
+            {"brand": "Microsoft Edge", "version": "150"},
+            kwargs["userAgentMetadata"]["brands"],
+        )
 
 
 class WBDOMParserPageStateTests(SimpleTestCase):
@@ -268,6 +313,27 @@ class WBDOMParserPageStateTests(SimpleTestCase):
             rows = wb_dom_parser.parse_seller_page(page, "77", deadline=time.monotonic() + 5)
 
         self.assertEqual(rows, {})
+
+    @patch("common.wb_dom_parser.parse_seller_page")
+    @patch("common.wb_dom_parser.parse_detail_page")
+    def test_small_article_request_uses_detail_page_before_blocked_seller(self, detail_mock, seller_mock):
+        detail_mock.return_value = {"article": "101", "price": 100}
+
+        rows = wb_dom_parser._parse_wb_dom_prices_once(
+            MagicMock(),
+            seller_id="77",
+            article_ids=["101"],
+            deadline=time.monotonic() + 5,
+        )
+
+        self.assertEqual(rows["101"]["price"], 100)
+        seller_mock.assert_not_called()
+
+    def test_wb_retry_countdown_is_respected(self):
+        self.assertEqual(
+            wb_dom_parser.retry_after_seconds("Подозрительная активность. Новая попытка через 00:41"),
+            41,
+        )
 
 
 class WBDOMDiagnosticTests(SimpleTestCase):
@@ -321,6 +387,45 @@ class WBDOMDiagnosticTaskTests(TestCase):
 
         with self.assertRaises(PermissionError):
             run_wb_dom_diagnostic.run(self.user.id, article_ids=["101"])
+
+    @patch(
+        "price_tools.tasks._diagnostic_prices_fallback",
+        return_value=([{"article": "101", "price": 100, "source": "WB Prices API"}], ""),
+    )
+    @patch(
+        "price_tools.tasks.diagnose_wb_dom",
+        return_value={"success": False, "error": "wb_block_page", "attempts": [], "rows": [], "rows_count": 0},
+    )
+    def test_uses_prices_api_when_wb_blocks_dom(self, _diagnose_mock, fallback_mock):
+        result = run_wb_dom_diagnostic.run(self.superuser.id, article_ids=["101"], request_id="req-2")
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["parser_status"], "fallback")
+        self.assertEqual(result["dom_error"], "wb_block_page")
+        self.assertEqual(result["rows_count"], 1)
+        fallback_mock.assert_called_once_with(self.superuser, ["101"])
+
+    @patch("price_tools.tasks.requests.get")
+    def test_public_card_fallback_returns_product_metadata_and_prices(self, request_mock):
+        response = request_mock.return_value
+        response.json.return_value = {
+            "products": [
+                {
+                    "id": 101,
+                    "name": "Тестовый товар",
+                    "totalQuantity": 3,
+                    "sizes": [{"price": {"basic": 120000, "product": 90000}}],
+                }
+            ]
+        }
+
+        rows, error = price_tasks._diagnostic_public_card_fallback(["101"])
+
+        self.assertEqual(error, "")
+        self.assertEqual(rows[0]["price"], 1200)
+        self.assertEqual(rows[0]["discounted_price"], 900)
+        self.assertEqual(rows[0]["discount"], 25)
+        self.assertTrue(rows[0]["available"])
 
 
 class WBDOMDiagnosticAPITests(TestCase):

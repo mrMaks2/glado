@@ -3,9 +3,11 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from contextlib import suppress
+from functools import lru_cache
 
 try:
     import psutil
@@ -38,6 +40,7 @@ DEFAULT_CHROME_PATHS = (
     "/ms-playwright/chromium-1129/chrome-linux/chrome",
 )
 _last_user_agent = ""
+_dom_blocked_until = 0.0
 
 PRODUCT_CARD_SELECTORS = (
     "xpath://article[contains(@class, 'product-card') and contains(@class, 'j-card-item')]",
@@ -60,6 +63,9 @@ EMPTY_PAGE_MARKERS = (
 
 MONEY_RE = re.compile(r"(\d[\d\s]{0,12})\s*\u20bd")
 DISCOUNT_RE = re.compile(r"[−-]\s*(\d{1,3})\s*%")
+CHROMIUM_VERSION_RE = re.compile(r"\b(?:Chromium|Chrome)\s+(\d+(?:\.\d+){1,3})")
+USER_AGENT_VERSION_RE = re.compile(r"\b(Chrome|Edg)/(\d+(?:\.\d+){0,3})")
+BLOCK_RETRY_AFTER_RE = re.compile(r"новая\s+попытка\s+через\s+(\d{1,3}):(\d{2})", re.IGNORECASE)
 
 
 class WBDOMParserError(Exception):
@@ -123,28 +129,68 @@ def find_browser_path():
 
 
 def browser_profile_path():
-    return os.getenv("CHROME_USER_DATA_DIR") or os.getenv("WB_BROWSER_PROFILE_DIR") or ""
+    configured = os.getenv("CHROME_USER_DATA_DIR") or os.getenv("WB_BROWSER_PROFILE_DIR")
+    if configured:
+        return configured
+    return os.path.join(tempfile.gettempdir(), "glado-wb-browser-profile")
+
+
+@lru_cache(maxsize=1)
+def chromium_version():
+    browser_path = find_browser_path()
+    if not browser_path:
+        return ""
+    try:
+        completed = subprocess.run(
+            [browser_path, "--version"],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    match = CHROMIUM_VERSION_RE.search(f"{completed.stdout} {completed.stderr}")
+    return match.group(1) if match else ""
+
+
+def compatible_user_agent(value):
+    candidate = str(value or "").strip()
+    if "Chrome/" not in candidate:
+        candidate = DEFAULT_USER_AGENT
+
+    version = chromium_version()
+    if not version:
+        return candidate
+    reduced_version = f"{version.split('.', 1)[0]}.0.0.0"
+    return USER_AGENT_VERSION_RE.sub(lambda match: f"{match.group(1)}/{reduced_version}", candidate)
 
 
 def get_user_agent():
     global _last_user_agent
 
     if UserAgent is None:
-        return DEFAULT_USER_AGENT
+        return compatible_user_agent(DEFAULT_USER_AGENT)
     try:
         ua = UserAgent(
             browsers=["Chrome", "Edge"],
             os=["Windows", "Linux"],
             platforms=["desktop"],
         )
-        candidates = list(dict.fromkeys([ua.chrome, ua.edge, ua.random, DEFAULT_USER_AGENT]))
+        candidates = list(
+            dict.fromkeys(
+                compatible_user_agent(value)
+                for value in (ua.chrome, ua.edge, ua.random, DEFAULT_USER_AGENT)
+                if value
+            )
+        )
         rotating_candidates = [value for value in candidates if value and value != _last_user_agent]
         selected = random.choice(rotating_candidates or candidates)
         _last_user_agent = selected
         return selected
     except Exception as exc:
         logger.info("fake_useragent fallback: %s", exc)
-        return DEFAULT_USER_AGENT
+        return compatible_user_agent(DEFAULT_USER_AGENT)
 
 
 def get_chromium_options():
@@ -184,6 +230,8 @@ def get_chromium_options():
         "--no-first-run",
         "--disable-default-apps",
         "--disable-component-update",
+        "--disk-cache-size=16777216",
+        "--media-cache-size=8388608",
         "--password-store=basic",
         "--use-mock-keychain",
         "--lang=ru-RU,ru;q=0.9,en;q=0.8",
@@ -203,12 +251,55 @@ def setup_browser_properties(page):
     scripts = (
         "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});",
         "Object.defineProperty(navigator, 'languages', {get: () => ['ru-RU', 'ru', 'en-US', 'en']});",
-        "Object.defineProperty(navigator, 'platform', {get: () => 'Win32'});",
         "window.chrome = window.chrome || {runtime: {}};",
     )
     for script in scripts:
         with suppress(Exception):
             page.run_js(script)
+
+
+def setup_browser_identity(page, user_agent):
+    version_match = USER_AGENT_VERSION_RE.search(user_agent)
+    reduced_version = version_match.group(2) if version_match else "126.0.0.0"
+    major_version = reduced_version.split(".", 1)[0]
+    full_version = chromium_version() or reduced_version
+    is_edge = "Edg/" in user_agent
+    is_windows = "Windows" in user_agent
+    browser_brand = "Microsoft Edge" if is_edge else "Google Chrome"
+    platform = "Windows" if is_windows else "Linux"
+    navigator_platform = "Win32" if is_windows else "Linux x86_64"
+    brands = [
+        {"brand": "Not_A Brand", "version": "99"},
+        {"brand": "Chromium", "version": major_version},
+        {"brand": browser_brand, "version": major_version},
+    ]
+    full_version_list = [
+        {"brand": "Not_A Brand", "version": "99.0.0.0"},
+        {"brand": "Chromium", "version": full_version},
+        {"brand": browser_brand, "version": full_version},
+    ]
+    try:
+        page.run_cdp(
+            "Emulation.setUserAgentOverride",
+            userAgent=user_agent,
+            acceptLanguage="ru-RU,ru;q=0.9,en;q=0.8",
+            platform=navigator_platform,
+            userAgentMetadata={
+                "brands": brands,
+                "fullVersionList": full_version_list,
+                "platform": platform,
+                "platformVersion": "10.0.0" if is_windows else "6.0.0",
+                "architecture": "x86",
+                "model": "",
+                "mobile": False,
+                "bitness": "64",
+                "wow64": False,
+            },
+        )
+    except Exception:
+        logger.info("Could not set complete Chromium User-Agent metadata", exc_info=True)
+        with suppress(Exception):
+            page.set.user_agent(user_agent, platform=navigator_platform)
 
 
 def money_to_int(value):
@@ -331,8 +422,7 @@ def make_browser():
         page._glado_browser_process_ids = _direct_child_pids() - child_pids_before
     with suppress(Exception):
         page._glado_user_agent = user_agent
-    with suppress(Exception):
-        page.set.user_agent(user_agent)
+    setup_browser_identity(page, user_agent)
     setup_browser_properties(page)
     return page
 
@@ -405,6 +495,17 @@ def classify_unready_page(page):
     if any(marker in body for marker in EMPTY_PAGE_MARKERS):
         return "empty_seller"
     return "product_cards_not_found"
+
+
+def retry_after_seconds(value):
+    match = BLOCK_RETRY_AFTER_RE.search(str(value or ""))
+    if not match:
+        return 0
+    return int(match.group(1)) * 60 + int(match.group(2))
+
+
+def page_retry_after_seconds(page):
+    return retry_after_seconds(page_body_text(page))
 
 
 def page_dom_diagnostics(page):
@@ -587,29 +688,58 @@ def parse_detail_page(page, article, *, deadline=None):
 
 def _parse_wb_dom_prices_once(page, *, seller_id=None, article_ids=None, max_scrolls=12, deadline=None):
     rows = {}
+    normalized_articles = list(
+        dict.fromkeys(str(article).strip() for article in (article_ids or []) if str(article).strip())
+    )
+    detail_first_limit = max(0, _int_env("WB_DOM_DETAIL_FIRST_LIMIT", "3"))
+    detail_first = bool(normalized_articles) and len(normalized_articles) <= detail_first_limit
+    detail_error = None
+
+    if detail_first:
+        for article in normalized_articles:
+            _ensure_deadline(deadline, "before_detail")
+            try:
+                row = parse_detail_page(page, article, deadline=deadline)
+            except WBDOMPageNotReady as exc:
+                detail_error = exc
+                break
+            if row:
+                rows[article] = row
+        if set(normalized_articles).issubset(rows):
+            return rows
+        if not seller_id:
+            if detail_error:
+                raise detail_error
+            return rows
+
+    seller_error = None
     if seller_id:
-        rows.update(
-            parse_seller_page(
-                page,
-                seller_id,
-                article_ids=article_ids,
-                max_scrolls=max_scrolls,
-                deadline=deadline,
+        try:
+            rows.update(
+                parse_seller_page(
+                    page,
+                    seller_id,
+                    article_ids=normalized_articles,
+                    max_scrolls=max_scrolls,
+                    deadline=deadline,
+                )
             )
-        )
+        except WBDOMPageNotReady as exc:
+            if not normalized_articles:
+                raise
+            seller_error = exc
 
     missing_articles = []
-    if article_ids:
-        for article in article_ids:
-            article_text = str(article).strip()
-            if article_text and article_text not in rows:
-                missing_articles.append(article_text)
+    if normalized_articles and not detail_first:
+        missing_articles = [article for article in normalized_articles if article not in rows]
 
     for article in missing_articles[: max(0, _int_env("WB_DOM_DETAIL_LIMIT", "120"))]:
         _ensure_deadline(deadline, "before_detail")
         row = parse_detail_page(page, article, deadline=deadline)
         if row:
             rows[article] = row
+    if not rows and (detail_error or seller_error):
+        raise detail_error or seller_error
     return rows
 
 
@@ -665,15 +795,20 @@ def diagnose_wb_dom(*, seller_id=None, article_ids=None, max_scrolls=2, max_retr
             attempt_report.update({"error_type": exc.__class__.__name__, "error": str(exc)[:2000]})
         finally:
             attempt_report.update(page_dom_diagnostics(page))
+            attempt_report["retry_after_seconds"] = retry_after_seconds(attempt_report.get("body_preview"))
             close_browser(page)
             attempt_report["duration_ms"] = round((time.monotonic() - attempt_started_at) * 1000)
             attempts.append(attempt_report)
 
         if last_error is None or isinstance(last_error, WBDOMDeadlineExceeded):
             break
+        if isinstance(last_error, WBDOMPageNotReady) and last_error.reason == "wb_block_page":
+            break
         if attempt_index < retry_count:
             try:
-                _deadline_sleep(_retry_backoff(attempt_index), deadline, "diagnostic_retry_backoff")
+                retry_after = attempts[-1].get("retry_after_seconds", 0)
+                delay = max(_retry_backoff(attempt_index), retry_after + 1 if retry_after else 0)
+                _deadline_sleep(delay, deadline, "diagnostic_retry_backoff")
             except WBDOMDeadlineExceeded as exc:
                 last_error = exc
                 break
@@ -698,8 +833,12 @@ def diagnose_wb_dom(*, seller_id=None, article_ids=None, max_scrolls=2, max_retr
 
 
 def parse_wb_dom_prices(*, seller_id=None, article_ids=None, max_scrolls=12, max_retries=None):
+    global _dom_blocked_until
+
     if not seller_id and not article_ids:
         raise WBDOMParserError("seller_id or article_ids is required for WB DOM parsing")
+    if time.monotonic() < _dom_blocked_until:
+        raise WBDOMPageNotReady("wb_block_page")
 
     retry_count = _int_env("WB_DOM_MAX_RETRIES", "1") if max_retries is None else int(max_retries)
     retry_count = max(0, retry_count)
@@ -708,6 +847,7 @@ def parse_wb_dom_prices(*, seller_id=None, article_ids=None, max_scrolls=12, max
 
     for attempt in range(retry_count + 1):
         page = None
+        retry_after = 0
         try:
             page = make_browser()
             return _parse_wb_dom_prices_once(
@@ -719,6 +859,8 @@ def parse_wb_dom_prices(*, seller_id=None, article_ids=None, max_scrolls=12, max
             )
         except WBDOMParserError as exc:
             last_error = exc
+            if isinstance(exc, WBDOMPageNotReady) and exc.reason == "wb_block_page":
+                retry_after = page_retry_after_seconds(page)
         except Exception as exc:
             last_error = WBDOMParserError(str(exc))
         finally:
@@ -726,8 +868,15 @@ def parse_wb_dom_prices(*, seller_id=None, article_ids=None, max_scrolls=12, max
 
         if isinstance(last_error, WBDOMDeadlineExceeded):
             break
+        if isinstance(last_error, WBDOMPageNotReady) and last_error.reason == "wb_block_page":
+            cooldown = max(
+                retry_after + 1 if retry_after else 0,
+                _float_env("WB_DOM_BLOCK_COOLDOWN", "60"),
+            )
+            _dom_blocked_until = max(_dom_blocked_until, time.monotonic() + cooldown)
+            break
         if attempt < retry_count:
-            delay = _retry_backoff(attempt)
+            delay = max(_retry_backoff(attempt), retry_after + 1 if retry_after else 0)
             logger.warning(
                 "WB DOM parsing failed (%s), retrying in a new browser session after %.1fs",
                 last_error,
