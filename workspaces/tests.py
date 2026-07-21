@@ -246,6 +246,37 @@ class WorkspaceManagementApiTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.owner)
 
+    def test_product_actions_keep_article_and_required_token(self):
+        article_id = "1194994295"
+        token = UserWBToken.objects.create(
+            user=self.owner,
+            token_name="Товар для быстрых действий",
+            wb_api_token="product-action-token",
+            articul_numbers=[article_id],
+            articles_synced_at=timezone.now(),
+        )
+        cabinet = sync_token_catalog(token)
+
+        response = self.client.get(f"/api/frontend/products/{article_id}/")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(
+            payload["product"]["cabinets"],
+            [{"id": cabinet.id, "token_id": token.id, "name": cabinet.name}],
+        )
+        self.assertEqual(
+            {item["label"]: item["url"] for item in payload["actions"]},
+            {
+                "Воронка": f"/statistics?article={article_id}",
+                "SEO": f"/search-seo?article={article_id}&cabinet={token.id}",
+                "A/B-тест": f"/ab-tests?article={article_id}&cabinet={token.id}",
+                "Карточка": f"/product-cards?article={article_id}&cabinet={token.id}",
+                "Репрайсер": f"/repricer?article={article_id}&cabinet={token.id}",
+                "Автобиддер": f"/autobidder?article={article_id}&cabinet={token.id}",
+            },
+        )
+
     def test_owner_can_create_update_and_delete_task(self):
         response = self.client.post(
             "/api/frontend/workspace/tasks/",

@@ -1,5 +1,6 @@
 from datetime import timedelta
 from decimal import Decimal
+from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -27,6 +28,13 @@ from .services import get_or_create_personal_workspace
 
 
 User = get_user_model()
+
+
+def _product_action_url(path, article_id, token_id=None):
+    params = {"article": str(article_id)}
+    if token_id is not None:
+        params["cabinet"] = str(token_id)
+    return f"{path}?{urlencode(params)}"
 
 
 def _number(value):
@@ -499,6 +507,8 @@ def product_detail_api(request, article_id):
         for event in events
     )
     snapshots = ProductSnapshot.objects.filter(cabinet_product__in=cabinet_products).order_by("-captured_at")[:30]
+    product_token_ids = sorted({item.cabinet.token_id for item in cabinet_products})
+    action_token_id = product_token_ids[0] if len(product_token_ids) == 1 else None
     return JsonResponse(
         json_safe(
             {
@@ -510,7 +520,14 @@ def product_detail_api(request, article_id):
                     "image": newest_stat.img_url if newest_stat else "",
                     "brand": product.brand if product else "",
                     "category": product.category if product else "",
-                    "cabinets": [{"id": item.cabinet_id, "name": item.cabinet.name} for item in cabinet_products],
+                    "cabinets": [
+                        {
+                            "id": item.cabinet_id,
+                            "token_id": item.cabinet.token_id,
+                            "name": item.cabinet.name,
+                        }
+                        for item in cabinet_products
+                    ],
                 },
                 "snapshots": [
                     {
@@ -528,12 +545,12 @@ def product_detail_api(request, article_id):
                 ],
                 "timeline": sorted(timeline, key=lambda item: str(item["date"]), reverse=True)[:50],
                 "actions": [
-                    {"label": "Воронка", "url": f"/statistics?article={article_id}"},
-                    {"label": "SEO", "url": f"/search-seo?article={article_id}"},
-                    {"label": "A/B-тест", "url": f"/ab-tests?article={article_id}"},
-                    {"label": "Карточка", "url": f"/product-cards?article={article_id}"},
-                    {"label": "Репрайсер", "url": f"/repricer?article={article_id}"},
-                    {"label": "Автобиддер", "url": f"/autobidder?article={article_id}"},
+                    {"label": "Воронка", "url": _product_action_url("/statistics", article_id)},
+                    {"label": "SEO", "url": _product_action_url("/search-seo", article_id, action_token_id)},
+                    {"label": "A/B-тест", "url": _product_action_url("/ab-tests", article_id, action_token_id)},
+                    {"label": "Карточка", "url": _product_action_url("/product-cards", article_id, action_token_id)},
+                    {"label": "Репрайсер", "url": _product_action_url("/repricer", article_id, action_token_id)},
+                    {"label": "Автобиддер", "url": _product_action_url("/autobidder", article_id, action_token_id)},
                 ],
             }
         )
