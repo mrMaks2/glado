@@ -135,14 +135,36 @@ backend:image:
     DOCKER_HOST: tcp://docker:2376
     DOCKER_TLS_CERTDIR: /certs
   before_script:
-    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
+    - |
+      for attempt in 1 2 3; do
+        if printf '%s' "$CI_REGISTRY_PASSWORD" |
+          docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin; then
+          break
+        fi
+        if [ "$attempt" -eq 3 ]; then
+          echo "Registry login failed after $attempt attempts" >&2
+          exit 1
+        fi
+        echo "Registry login failed, retrying ($attempt/3)" >&2
+        sleep $((attempt * 10))
+      done
   script:
     - docker build --pull --target runtime --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" --tag "$CI_REGISTRY_IMAGE:develop" .
     - docker build --target browser --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA-browser" --tag "$CI_REGISTRY_IMAGE:develop-browser" .
-    - docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
-    - docker push "$CI_REGISTRY_IMAGE:develop"
-    - docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA-browser"
-    - docker push "$CI_REGISTRY_IMAGE:develop-browser"
+    - |
+      for tag in "$CI_COMMIT_SHA" develop "$CI_COMMIT_SHA-browser" develop-browser; do
+        for attempt in 1 2 3; do
+          if docker push "$CI_REGISTRY_IMAGE:$tag"; then
+            break
+          fi
+          if [ "$attempt" -eq 3 ]; then
+            echo "Registry push failed after $attempt attempts: $tag" >&2
+            exit 1
+          fi
+          echo "Registry push failed, retrying $tag ($attempt/3)" >&2
+          sleep $((attempt * 10))
+        done
+      done
   rules:
     - if: '$CI_COMMIT_BRANCH == "develop"'
 
@@ -173,7 +195,20 @@ backend:deploy-stage:
     - ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_ROOT/backend/scripts'"
     - scp -i "$HOME/.ssh/deploy_key" -P "${DEPLOY_PORT:-22}" scripts/backup_postgres.sh scripts/verify_postgres_restore.sh scripts/run_backup_loop.sh scripts/run_restore_check_loop.sh scripts/run_offsite_backup_loop.sh "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/scripts/"
     - scp -i "$HOME/.ssh/deploy_key" -P "${DEPLOY_PORT:-22}" app-stg.env "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/.env.next"
-    - printf '%s' "$CI_REGISTRY_PASSWORD" | ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "docker login '$CI_REGISTRY' --username '$CI_REGISTRY_USER' --password-stdin"
+    - |
+      for attempt in 1 2 3; do
+        if printf '%s' "$CI_REGISTRY_PASSWORD" |
+          ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" \
+            "docker login '$CI_REGISTRY' --username '$CI_REGISTRY_USER' --password-stdin"; then
+          break
+        fi
+        if [ "$attempt" -eq 3 ]; then
+          echo "Remote registry login failed after $attempt attempts" >&2
+          exit 1
+        fi
+        echo "Remote registry login failed, retrying ($attempt/3)" >&2
+        sleep $((attempt * 10))
+      done
     - ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_ROOT/backend' && BACKEND_IMAGE='$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA' BACKEND_BROWSER_IMAGE='$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA-browser' sh .deploy-backend.sh"
   after_script:
     - rm -f app-stg.env "$HOME/.ssh/deploy_key"

@@ -17,6 +17,22 @@ compose() {
     docker compose -f "$COMPOSE_FILE" --env-file "$COMPOSE_ENV" "$@"
 }
 
+retry() {
+    max_attempts="$1"
+    shift
+    attempt=1
+
+    while ! "$@"; do
+        if [ "$attempt" -ge "$max_attempts" ]; then
+            log "Command failed after $attempt attempts: $*"
+            return 1
+        fi
+        log "Command failed, retrying ($attempt/$max_attempts): $*"
+        sleep $((attempt * 10))
+        attempt=$((attempt + 1))
+    done
+}
+
 cleanup_next_files() {
     rm -f "$COMPOSE_FILE.next" "$COMPOSE_ENV.next" "$APP_ENV.next" "$POSTGRES_ENV.next"
 }
@@ -129,7 +145,7 @@ fi
 BACKEND_ENV_PATH="$APP_ENV.next" POSTGRES_ENV_PATH="$POSTGRES_ENV.next" \
     docker compose -f "$COMPOSE_FILE.next" --env-file "$COMPOSE_ENV.next" config --quiet
 BACKEND_ENV_PATH="$APP_ENV.next" POSTGRES_ENV_PATH="$POSTGRES_ENV.next" \
-    docker compose -f "$COMPOSE_FILE.next" --env-file "$COMPOSE_ENV.next" pull
+    retry 3 docker compose -f "$COMPOSE_FILE.next" --env-file "$COMPOSE_ENV.next" pull
 
 backup_previous_release
 
