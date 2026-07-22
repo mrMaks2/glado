@@ -109,6 +109,9 @@ class EmailAuthFlowTests(TestCase):
         refresh_cookie = login_response.cookies["glado_refresh"]
         self.assertTrue(refresh_cookie["httponly"])
         self.assertEqual(refresh_cookie["samesite"], "Strict")
+        account_cookie = login_response.cookies[f"glado_refresh_account_{user.id}"]
+        self.assertTrue(account_cookie["httponly"])
+        self.assertEqual(account_cookie.value, refresh_cookie.value)
 
     def test_invited_user_joins_existing_workspace_without_personal_workspace(self):
         owner = User.objects.create_user(
@@ -194,6 +197,98 @@ class EmailAuthFlowTests(TestCase):
             format="json",
         )
         self.assertEqual(rejected.status_code, 401)
+
+    def test_multiple_accounts_can_be_connected_and_switched_without_mixing_sessions(self):
+        first_user = User.objects.create_user(
+            username="first-account",
+            email="first@example.test",
+            password=STRONG_PASSWORD,
+            is_active=True,
+        )
+        second_user = User.objects.create_user(
+            username="second-account",
+            email="second@example.test",
+            password=STRONG_PASSWORD,
+            is_active=True,
+        )
+        UserProfile.objects.create(user=first_user, email_verified_at=timezone.now())
+        UserProfile.objects.create(user=second_user, email_verified_at=timezone.now())
+
+        first_login = self.client.post(
+            "/api/frontend/auth/login/",
+            {"username": first_user.username, "password": STRONG_PASSWORD},
+            format="json",
+        )
+        first_cookie_name = f"glado_refresh_account_{first_user.id}"
+        second_cookie_name = f"glado_refresh_account_{second_user.id}"
+        self.assertEqual(first_login.status_code, 200)
+        self.assertIn(first_cookie_name, self.client.cookies)
+
+        second_login = self.client.post(
+            "/api/frontend/auth/login/",
+            {"username": second_user.username, "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.assertEqual(second_login.status_code, 200)
+        self.assertIn(first_cookie_name, self.client.cookies)
+        self.assertIn(second_cookie_name, self.client.cookies)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {second_login.json()['auth']['access']}")
+
+        accounts_response = self.client.get("/api/frontend/auth/accounts/")
+        self.assertEqual(accounts_response.status_code, 200)
+        accounts = accounts_response.json()["accounts"]
+        self.assertEqual(accounts["active_id"], second_user.id)
+        self.assertEqual(
+            {item["id"] for item in accounts["items"]},
+            {first_user.id, second_user.id},
+        )
+
+        switch_response = self.client.post(
+            "/api/frontend/auth/accounts/switch/",
+            {"account_id": first_user.id},
+            format="json",
+        )
+        self.assertEqual(switch_response.status_code, 200)
+        self.assertEqual(switch_response.json()["user"]["id"], first_user.id)
+        self.assertEqual(
+            switch_response.cookies["glado_refresh"].value,
+            switch_response.cookies[first_cookie_name].value,
+        )
+        self.assertIn(second_cookie_name, self.client.cookies)
+
+        first_access = switch_response.json()["auth"]["access"]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {first_access}")
+        bootstrap_response = self.client.get("/api/frontend/bootstrap/")
+        self.assertEqual(bootstrap_response.status_code, 200)
+        self.assertEqual(bootstrap_response.json()["user"]["id"], first_user.id)
+
+        logout_response = self.client.post("/api/frontend/auth/logout/", {}, format="json")
+        self.assertEqual(logout_response.status_code, 200)
+        self.assertEqual(logout_response.cookies[first_cookie_name]["max-age"], 0)
+        self.assertIn(second_cookie_name, self.client.cookies)
+
+    def test_accounts_endpoint_migrates_an_existing_active_session_cookie(self):
+        user = User.objects.create_user(
+            username="legacy-session",
+            email="legacy@example.test",
+            password=STRONG_PASSWORD,
+            is_active=True,
+        )
+        UserProfile.objects.create(user=user, email_verified_at=timezone.now())
+        login_response = self.client.post(
+            "/api/frontend/auth/login/",
+            {"username": user.username, "password": STRONG_PASSWORD},
+            format="json",
+        )
+        account_cookie_name = f"glado_refresh_account_{user.id}"
+        del self.client.cookies[account_cookie_name]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login_response.json()['auth']['access']}")
+
+        response = self.client.get("/api/frontend/auth/accounts/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["accounts"]["active_id"], user.id)
+        self.assertIn(account_cookie_name, response.cookies)
 
     def test_invalid_verification_token_does_not_activate_user(self):
         user, _response = self.register_user()

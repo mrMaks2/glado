@@ -30,7 +30,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from accounts.forms import UserLoginForm, UserRegistrationForm
 from accounts.entitlements import get_entitlement_context, has_entitlement, plan_limit
 from accounts.models import Subscription, UserProfile
-from accounts.plans import public_plan_catalog
+from accounts.plans import PLAN_DEFINITIONS, public_plan_catalog
 from accounts.services import (
     EMAIL_VERIFICATION_RESEND_RESPONSE,
     PASSWORD_RESET_RESPONSE,
@@ -157,8 +157,8 @@ def parse_payload(request):
     return request.POST.copy()
 
 
-def json_error(message, status=400, errors=None):
-    payload = {"success": False, "error": message, "code": "request_failed"}
+def json_error(message, status=400, errors=None, code="request_failed"):
+    payload = {"success": False, "error": message, "code": code}
     if errors:
         payload["errors"] = errors
     return JsonResponse(payload, status=status)
@@ -228,9 +228,13 @@ def build_jwt_payload(user):
     return {"token_type": "Bearer", "access": str(refresh.access_token)}, str(refresh)
 
 
-def set_refresh_cookie(response, refresh_token):
+def account_refresh_cookie_name(user_id):
+    return f"{settings.JWT_ACCOUNT_COOKIE_PREFIX}{int(user_id)}"
+
+
+def _set_refresh_cookie(response, name, refresh_token):
     response.set_cookie(
-        settings.JWT_REFRESH_COOKIE_NAME,
+        name,
         refresh_token,
         max_age=int(settings.SIMPLE_JWT["REFRESH_TOKEN_LIFETIME"].total_seconds()),
         httponly=True,
@@ -240,13 +244,92 @@ def set_refresh_cookie(response, refresh_token):
     )
 
 
-def clear_refresh_cookie(response):
+def set_refresh_cookie(response, refresh_token, *, user_id=None):
+    if user_id is None:
+        try:
+            user_id = RefreshToken(refresh_token)["user_id"]
+        except (TokenError, KeyError, TypeError, ValueError):
+            user_id = None
+    _set_refresh_cookie(response, settings.JWT_REFRESH_COOKIE_NAME, refresh_token)
+    if user_id is not None:
+        _set_refresh_cookie(response, account_refresh_cookie_name(user_id), refresh_token)
+    return response
+
+
+def clear_account_refresh_cookie(response, user_id):
+    response.delete_cookie(
+        account_refresh_cookie_name(user_id),
+        path=settings.JWT_REFRESH_COOKIE_PATH,
+        samesite=settings.JWT_REFRESH_COOKIE_SAMESITE,
+    )
+    return response
+
+
+def clear_refresh_cookie(response, *, account_user_id=None):
     response.delete_cookie(
         settings.JWT_REFRESH_COOKIE_NAME,
         path=settings.JWT_REFRESH_COOKIE_PATH,
         samesite=settings.JWT_REFRESH_COOKIE_SAMESITE,
     )
+    if account_user_id is not None:
+        clear_account_refresh_cookie(response, account_user_id)
     return response
+
+
+def _account_plan_label(user):
+    entitlement = get_entitlement_context(user)
+    if entitlement.privileged:
+        return "Административный"
+    return PLAN_DEFINITIONS.get(entitlement.plan, {}).get("name", "Бесплатный")
+
+
+def serialize_connected_account(user, *, active=False):
+    display_name = user.get_full_name().strip() or user.username
+    return {
+        "id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "display_name": display_name,
+        "plan_label": _account_plan_label(user),
+        "is_active": bool(active),
+    }
+
+
+def connected_accounts_context(request, *, active_user=None):
+    account_ids = set()
+    for cookie_name, token_value in request.COOKIES.items():
+        if not cookie_name.startswith(settings.JWT_ACCOUNT_COOKIE_PREFIX):
+            continue
+        raw_user_id = cookie_name.removeprefix(settings.JWT_ACCOUNT_COOKIE_PREFIX)
+        try:
+            cookie_user_id = int(raw_user_id)
+            refresh = RefreshToken(token_value)
+            token_user_id = int(refresh["user_id"])
+        except (TokenError, KeyError, TypeError, ValueError):
+            continue
+        if cookie_user_id == token_user_id:
+            account_ids.add(token_user_id)
+
+    if active_user and getattr(active_user, "is_authenticated", False):
+        account_ids.add(active_user.id)
+
+    users = {
+        user.id: user
+        for user in AuthUser.objects.filter(id__in=account_ids, is_active=True).order_by("username", "id")
+    }
+    active_id = active_user.id if active_user and getattr(active_user, "is_authenticated", False) else None
+    items = [serialize_connected_account(user, active=user.id == active_id) for user in users.values()]
+    items.sort(key=lambda item: (not item["is_active"], item["display_name"].lower(), item["id"]))
+    return {"active_id": active_id, "items": items, "can_switch": len(items) > 1}
+
+
+def blacklist_refresh_token(token_value):
+    if not token_value:
+        return
+    try:
+        RefreshToken(token_value).blacklist()
+    except TokenError:
+        pass
 
 
 def frontend_task_cache_key(user_id, task_id):
@@ -647,6 +730,7 @@ def login_api(request):
     if not user:
         return json_error("Не удалось авторизоваться", status=401)
 
+    blacklist_refresh_token(request.COOKIES.get(account_refresh_cookie_name(user.id), ""))
     login(request, user)
     try:
         mark_visitor_converted(request, user)
@@ -662,7 +746,7 @@ def login_api(request):
             "tokens": serialize_tokens(user),
         }
     )
-    set_refresh_cookie(response, refresh_token)
+    set_refresh_cookie(response, refresh_token, user_id=user.id)
     return response
 
 
@@ -878,21 +962,80 @@ def refresh_token_api(request):
         return clear_refresh_cookie(json_error("Сессия истекла. Войдите снова.", status=401))
 
     response = JsonResponse({"success": True, **auth})
-    set_refresh_cookie(response, refresh_token)
+    set_refresh_cookie(response, refresh_token, user_id=user.id)
+    return response
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def connected_accounts_api(request):
+    response = JsonResponse(
+        {
+            "success": True,
+            "accounts": connected_accounts_context(request, active_user=request.user),
+        }
+    )
+    active_refresh = request.COOKIES.get(settings.JWT_REFRESH_COOKIE_NAME, "")
+    if active_refresh:
+        try:
+            refresh = RefreshToken(active_refresh)
+            if int(refresh["user_id"]) == request.user.id:
+                _set_refresh_cookie(response, account_refresh_cookie_name(request.user.id), active_refresh)
+        except (TokenError, KeyError, TypeError, ValueError):
+            pass
+    return response
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def switch_account_api(request):
+    data = parse_payload(request)
+    try:
+        account_id = int(data.get("account_id"))
+    except (TypeError, ValueError):
+        return json_error("Выберите аккаунт.", status=400)
+
+    cookie_name = account_refresh_cookie_name(account_id)
+    token_value = request.COOKIES.get(cookie_name, "")
+    try:
+        old_refresh = RefreshToken(token_value)
+        token_user_id = int(old_refresh["user_id"])
+        if token_user_id != account_id:
+            raise TokenError("Account does not match refresh token")
+        user = AuthUser.objects.filter(pk=account_id, is_active=True).first()
+        if not user:
+            raise TokenError("User is inactive")
+        old_refresh.blacklist()
+        auth, refresh_token = build_jwt_payload(user)
+    except (TokenError, KeyError, TypeError, ValueError):
+        response = json_error(
+            "Сессия аккаунта истекла. Войдите в него снова.",
+            status=409,
+            code="account_session_expired",
+        )
+        return clear_account_refresh_cookie(response, account_id)
+
+    login(request, user)
+    response = JsonResponse(
+        {
+            "success": True,
+            "auth": auth,
+            "user": serialize_user(user),
+            "tokens": serialize_tokens(user),
+        }
+    )
+    set_refresh_cookie(response, refresh_token, user_id=user.id)
     return response
 
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def logout_api(request):
+    current_user_id = request.user.id
     refresh_token = request.COOKIES.get(settings.JWT_REFRESH_COOKIE_NAME, "")
-    if refresh_token:
-        try:
-            RefreshToken(refresh_token).blacklist()
-        except TokenError:
-            pass
+    blacklist_refresh_token(refresh_token)
     logout(request)
-    return clear_refresh_cookie(JsonResponse({"success": True}))
+    return clear_refresh_cookie(JsonResponse({"success": True}), account_user_id=current_user_id)
 
 
 @api_view(["POST"])
@@ -1069,7 +1212,7 @@ def profile_password_api(request):
             "user": serialize_user(user),
         }
     )
-    set_refresh_cookie(response, refresh_token)
+    set_refresh_cookie(response, refresh_token, user_id=user.id)
     return response
 
 

@@ -17,7 +17,6 @@ from .models import (
     Membership,
     Notification,
     NotificationDelivery,
-    Workspace,
     WorkspaceInvitation,
     WorkspaceTask,
 )
@@ -98,36 +97,6 @@ class WorkspaceSwitcherTests(TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["code"], "forbidden")
-
-    def test_creates_and_activates_another_desktop(self):
-        response = self.client.post(
-            "/api/frontend/workspaces/create/",
-            {"name": "Новый проект"},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 201)
-        payload = response.json()
-        workspace = Workspace.objects.get(pk=payload["workspace"]["id"])
-        self.assertEqual(workspace.name, "Новый проект")
-        self.assertEqual(workspace.organization.owner, self.user)
-        self.assertTrue(Membership.objects.filter(workspace=workspace, user=self.user, role="owner").exists())
-        self.assertEqual(payload["workspaces"]["active_id"], workspace.id)
-        self.assertEqual(len(payload["workspaces"]["items"]), 3)
-
-        refreshed = self.client.get("/api/frontend/bootstrap/").json()
-        self.assertEqual(refreshed["workspaces"]["active_id"], workspace.id)
-
-    def test_rejects_empty_desktop_name(self):
-        response = self.client.post(
-            "/api/frontend/workspaces/create/",
-            {"name": "  "},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["code"], "validation_error")
-
 
 class NotificationTests(TestCase):
     def setUp(self):
