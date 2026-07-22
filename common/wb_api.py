@@ -139,17 +139,29 @@ def get_accessible_wb_tokens(user):
 
     if not user or not getattr(user, "is_authenticated", False):
         return UserWBToken.objects.none()
-    return (
-        UserWBToken.objects.get_active_tokens()
-        .filter(
-            Q(user=user)
-            | Q(
-                cabinet__workspace__memberships__user=user,
-                cabinet__workspace__memberships__is_active=True,
-            )
+    queryset = UserWBToken.objects.get_active_tokens().filter(
+        Q(user=user)
+        | Q(
+            cabinet__workspace__memberships__user=user,
+            cabinet__workspace__memberships__is_active=True,
         )
-        .distinct()
     )
+    active_workspace_id = getattr(user, "_glado_active_workspace_id", None)
+    if active_workspace_id:
+        from workspaces.models import Membership
+
+        workspace_scope = Q(cabinet__workspace_id=active_workspace_id)
+        owns_workspace = Membership.objects.filter(
+            user=user,
+            workspace_id=active_workspace_id,
+            workspace__organization__owner=user,
+            is_active=True,
+        ).exists()
+        if owns_workspace:
+            # Keep pre-workspace tokens visible until their normalized cabinet is created.
+            workspace_scope |= Q(user=user, cabinet__isnull=True)
+        queryset = queryset.filter(workspace_scope)
+    return queryset.distinct()
 
 
 def get_user_wb_token(user, token_id=None):

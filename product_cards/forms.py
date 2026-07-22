@@ -1,6 +1,7 @@
 from django import forms
 
 from api_tokens.models import UserWBToken
+from common.wb_api import get_accessible_wb_tokens
 
 
 class ProductCardForm(forms.Form):
@@ -21,4 +22,4 @@ class ProductCardForm(forms.Form):
     def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
         if user and user.is_authenticated:
-            self.fields['cabinet'].queryset = UserWBToken.objects.get_active_tokens(user=user).order_by('token_name')
+            self.fields['cabinet'].queryset = get_accessible_wb_tokens(user).order_by('token_name')

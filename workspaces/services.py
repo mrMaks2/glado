@@ -7,6 +7,9 @@ from django.utils.text import slugify
 from .models import AuditEvent, Membership, Organization, Workspace, WorkspaceInvitation
 
 
+ACTIVE_WORKSPACE_SESSION_KEY = "glado_active_workspace_id"
+
+
 def user_has_verified_email(user):
     if not user or not getattr(user, "is_active", False) or not str(user.email or "").strip():
         return False
@@ -69,8 +72,23 @@ def claim_pending_workspace_invitations(user):
 def get_primary_workspace_membership(user):
     """Prefer an explicitly invited team over an automatically created personal workspace."""
 
+    active_workspace_id = getattr(user, "_glado_active_workspace_id", None)
+    if active_workspace_id:
+        active_membership = (
+            Membership.objects.filter(
+                user=user,
+                workspace_id=active_workspace_id,
+                workspace__is_active=True,
+                is_active=True,
+            )
+            .select_related("workspace__organization")
+            .first()
+        )
+        if active_membership:
+            return active_membership
+
     return (
-        Membership.objects.filter(user=user, is_active=True)
+        Membership.objects.filter(user=user, workspace__is_active=True, is_active=True)
         .annotate(
             invitation_priority=Case(
                 When(invited_by__isnull=False, then=Value(0)),
@@ -82,6 +100,83 @@ def get_primary_workspace_membership(user):
         .order_by("invitation_priority", "id")
         .first()
     )
+
+
+def activate_request_workspace(request, user, *, create=False):
+    """Resolve and remember the workspace selected for this browser session."""
+
+    if not user or not getattr(user, "is_authenticated", False):
+        return None
+
+    requested_id = getattr(request, "session", {}).get(ACTIVE_WORKSPACE_SESSION_KEY)
+    membership = None
+    if requested_id:
+        membership = (
+            Membership.objects.filter(
+                user=user,
+                workspace_id=requested_id,
+                workspace__is_active=True,
+                is_active=True,
+            )
+            .select_related("workspace__organization")
+            .first()
+        )
+
+    if membership is None:
+        if hasattr(user, "_glado_active_workspace_id"):
+            delattr(user, "_glado_active_workspace_id")
+        membership = get_primary_workspace_membership(user)
+
+    if membership is None and create:
+        workspace = get_or_create_personal_workspace(user)
+        membership = Membership.objects.select_related("workspace__organization").get(
+            user=user,
+            workspace=workspace,
+            is_active=True,
+        )
+
+    if membership:
+        user._glado_active_workspace_id = membership.workspace_id
+        if getattr(request, "session", None) is not None:
+            request.session[ACTIVE_WORKSPACE_SESSION_KEY] = membership.workspace_id
+    return membership
+
+
+def workspace_switcher_context(request, *, create=False):
+    membership = activate_request_workspace(request, request.user, create=create)
+    if membership is None:
+        return {"active_id": None, "active": None, "items": [], "can_switch": False}
+
+    memberships = list(
+        Membership.objects.filter(
+            user=request.user,
+            workspace__is_active=True,
+            is_active=True,
+        )
+        .select_related("workspace__organization")
+        .order_by("workspace__name", "id")
+    )
+
+    def serialize(item):
+        workspace = item.workspace
+        return {
+            "id": workspace.id,
+            "name": workspace.name,
+            "organization": workspace.organization.name,
+            "role": item.role,
+            "role_label": item.get_role_display(),
+            "is_owner": item.role == "owner" and workspace.organization.owner_id == request.user.id,
+            "is_active": workspace.id == membership.workspace_id,
+        }
+
+    items = [serialize(item) for item in memberships]
+    active = next(item for item in items if item["is_active"])
+    return {
+        "active_id": membership.workspace_id,
+        "active": active,
+        "items": items,
+        "can_switch": len(items) > 1,
+    }
 
 
 def get_or_create_personal_workspace(user):

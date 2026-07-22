@@ -75,7 +75,11 @@ from common.wb_api import (
     validate_glado_wb_token,
     wb_request,
 )
-from workspaces.services import claim_pending_workspace_invitations, get_primary_workspace_membership
+from workspaces.services import (
+    claim_pending_workspace_invitations,
+    get_primary_workspace_membership,
+    workspace_switcher_context,
+)
 from product_cards.services import (
     ProductCardAPIError,
     fetch_product_card,
@@ -407,6 +411,9 @@ def serialize_tokens(user):
 
     active = get_accessible_wb_tokens(user).select_related("cabinet").order_by("-created_at")
     deleted = UserWBToken.objects.get_deleted_tokens(user=user).select_related("cabinet").order_by("-deleted_at")
+    active_workspace_id = getattr(user, "_glado_active_workspace_id", None)
+    if active_workspace_id:
+        deleted = deleted.filter(Q(cabinet__workspace_id=active_workspace_id) | Q(cabinet__isnull=True))
     return {
         "active": [serialize_token(token) for token in active],
         "deleted": [serialize_token(token) for token in deleted],
@@ -583,11 +590,17 @@ def rank_article_suggestion(item, query):
 @permission_classes([AllowAny])
 def bootstrap(request):
     session = getattr(request, "session", {})
+    workspaces = (
+        workspace_switcher_context(request, create=True)
+        if getattr(request.user, "is_authenticated", False)
+        else {"active_id": None, "active": None, "items": [], "can_switch": False}
+    )
     return JsonResponse(
         json_safe(
             {
                 "success": True,
                 "theme": session.get("theme", "light"),
+                "workspaces": workspaces,
                 "user": serialize_user(request.user),
                 "tokens": serialize_tokens(request.user),
                 "options": get_base_options(request.user),
@@ -1045,7 +1058,7 @@ def profile_password_api(request):
 @api_view(["GET", "POST"])
 @permission_classes([HasDashboardAccess])
 def tokens_api(request):
-    user = User.objects.get(id=request.user.id)
+    user = request.user
     if request.method == "GET":
         return JsonResponse({"success": True, "tokens": serialize_tokens(user)})
 
@@ -1163,8 +1176,17 @@ def tokens_api(request):
 @api_view(["PUT", "DELETE", "POST"])
 @permission_classes([HasDashboardAccess])
 def token_detail_api(request, token_id):
-    user = User.objects.get(id=request.user.id)
+    user = request.user
     token = get_object_or_404(UserWBToken, id=token_id, user=user)
+    active_workspace_id = getattr(user, "_glado_active_workspace_id", None)
+    try:
+        token_workspace_id = token.cabinet.workspace_id
+    except ObjectDoesNotExist:
+        token_workspace_id = None
+    if active_workspace_id and token_workspace_id not in {None, active_workspace_id}:
+        return json_error("Кабинет WB не найден в выбранном рабочем столе", status=404)
+    if not can_manage_workspace_tokens(user):
+        return json_error("Изменять кабинеты WB может только владелец рабочего пространства.", status=403)
 
     if request.method == "DELETE":
         token_name = token.token_name
@@ -1286,7 +1308,7 @@ def token_sync_missing_api(request, token_id):
 @api_view(["GET"])
 @permission_classes([HasDashboardAccess])
 def articles_api(request):
-    user = User.objects.get(id=request.user.id)
+    user = request.user
     query = (request.GET.get("q") or "").strip().lower()
     token_id = (request.GET.get("token_id") or request.GET.get("cabinet") or "").strip()
     try:
@@ -1316,10 +1338,7 @@ def articles_api(request):
 @api_view(["POST"])
 @permission_classes([HasSalesFunnelAccess])
 def statistics_api(request):
-    try:
-        user = User.objects.get(id=request.user.id)
-    except User.DoesNotExist:
-        return json_error("Пользователь не найден", status=404)
+    user = request.user
 
     data = parse_payload(request)
     form = StatisticsForm(data, user=user)
@@ -1338,7 +1357,7 @@ def statistics_api(request):
         return limit_error
 
     base_query = Statics.objects.select_related("token").filter(
-        user=user,
+        token__in=get_accessible_wb_tokens(user),
         date__range=(date_start, date_end),
     )
     context = {
@@ -1371,7 +1390,7 @@ def statistics_api(request):
 
     if date_start_2 and date_end_2:
         base_query_2 = Statics.objects.select_related("token").filter(
-            user=user,
+            token__in=get_accessible_wb_tokens(user),
             date__range=(date_start_2, date_end_2),
         )
         if choice_type == "article":
@@ -1391,10 +1410,7 @@ def statistics_api(request):
 @api_view(["POST"])
 @permission_classes([HasDailyAnalyticsAccess])
 def rabochka_api(request):
-    try:
-        user = User.objects.get(id=request.user.id)
-    except User.DoesNotExist:
-        return json_error("Пользователь не найден", status=404)
+    user = request.user
 
     data = parse_payload(request)
     form = RabochkaForm(data)
@@ -1413,7 +1429,7 @@ def rabochka_api(request):
         return limit_error
 
     data_range = Statics.objects.select_related("token").filter(
-        user=user,
+        token__in=get_accessible_wb_tokens(user),
         article_number_WB__in=article_numbers,
         date__range=(date_start, date_end),
     ).order_by("-date")
@@ -1441,7 +1457,7 @@ def rabochka_api(request):
 @api_view(["POST", "DELETE"])
 @permission_classes([HasDailyAnalyticsAccess])
 def rabochka_comment_api(request):
-    user = User.objects.get(id=request.user.id)
+    user = request.user
     data = parse_payload(request)
     article = data.get("article_number")
     comment_date = data.get("comment_date")
@@ -1459,13 +1475,13 @@ def rabochka_comment_api(request):
 
     stat_entry = get_object_or_404(
         Statics.objects.select_related("token"),
-        user=user,
+        token__in=get_accessible_wb_tokens(user),
         article_number_WB=article,
         date=comment_date,
     )
     stat_entry.comments = None if request.method == "DELETE" else comment_text
     stat_entry.save()
-    invalidate_user_stats_cache(user.id)
+    invalidate_user_stats_cache(stat_entry.user_id)
 
     return JsonResponse(
         {

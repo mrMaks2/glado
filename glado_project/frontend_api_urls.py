@@ -18,6 +18,7 @@ urlpatterns = [
     path("dashboard/", workspace_views.dashboard_api, name="dashboard"),
     path("products/<str:article_id>/", workspace_views.product_detail_api, name="product_detail"),
     path("workspace/", workspace_views.workspace_api, name="workspace"),
+    path("workspaces/", workspace_views.workspace_switcher_api, name="workspace_switcher"),
     path("workspace/members/<int:membership_id>/", workspace_views.workspace_member_detail_api, name="workspace_member_detail"),
     path("workspace/invitations/<int:invitation_id>/", workspace_views.workspace_invitation_detail_api, name="workspace_invitation_detail"),
     path("workspace/tasks/", workspace_views.workspace_tasks_api, name="workspace_tasks"),

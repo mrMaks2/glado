@@ -23,7 +23,12 @@ def normalized_article_ids(token):
 
 @transaction.atomic
 def sync_token_catalog(token, articles=None, *, product_details=None):
-    workspace = get_or_create_personal_workspace(token.user)
+    try:
+        # A token already belongs to a concrete desktop. Background refreshes
+        # must not move it merely because the account has several memberships.
+        workspace = token.cabinet.workspace
+    except ObjectDoesNotExist:
+        workspace = get_or_create_personal_workspace(token.user)
     status_map = {
         "pending": "pending",
         "running": "syncing",

@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import UserProfile
 from api_tokens.models import UserWBToken
@@ -16,6 +17,78 @@ from .tasks import scan_operational_alerts, send_pending_notification_deliveries
 
 
 User = get_user_model()
+
+
+class WorkspaceSwitcherTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="multi-workspace", email="multi@example.test")
+        UserProfile.objects.create(user=self.user, email_verified_at=timezone.now())
+        self.personal_workspace = get_or_create_personal_workspace(self.user)
+        self.personal_token = UserWBToken.objects.create(
+            user=self.user,
+            token_name="Личный кабинет",
+            wb_api_token="demo-wb-token-personal-workspace",
+            articul_numbers=["10001"],
+        )
+        sync_token_catalog(self.personal_token)
+
+        self.team_owner = User.objects.create_user(username="team-owner", email="team@example.test")
+        UserProfile.objects.create(user=self.team_owner, email_verified_at=timezone.now())
+        self.team_workspace = get_or_create_personal_workspace(self.team_owner)
+        self.team_token = UserWBToken.objects.create(
+            user=self.team_owner,
+            token_name="Командный кабинет",
+            wb_api_token="demo-wb-token-team-workspace",
+            articul_numbers=["20002"],
+        )
+        sync_token_catalog(self.team_token)
+        Membership.objects.create(
+            workspace=self.team_workspace,
+            user=self.user,
+            role="analyst",
+            invited_by=self.team_owner,
+        )
+
+        access_token = str(RefreshToken.for_user(self.user).access_token)
+        self.client = APIClient()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access_token}")
+
+    def test_bootstrap_lists_desktops_and_scopes_tokens_to_active_workspace(self):
+        response = self.client.get("/api/frontend/bootstrap/")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["workspaces"]["can_switch"])
+        self.assertEqual(len(payload["workspaces"]["items"]), 2)
+        self.assertEqual(payload["workspaces"]["active_id"], self.team_workspace.id)
+        self.assertEqual([item["token_name"] for item in payload["tokens"]["active"]], ["Командный кабинет"])
+
+    def test_switch_persists_in_session_and_changes_visible_tokens(self):
+        switched = self.client.post(
+            "/api/frontend/workspaces/",
+            {"workspace_id": self.personal_workspace.id},
+            format="json",
+        )
+        refreshed = self.client.get("/api/frontend/bootstrap/")
+
+        self.assertEqual(switched.status_code, 200)
+        self.assertEqual(switched.json()["workspaces"]["active_id"], self.personal_workspace.id)
+        self.assertEqual(refreshed.json()["workspaces"]["active_id"], self.personal_workspace.id)
+        self.assertEqual([item["token_name"] for item in refreshed.json()["tokens"]["active"]], ["Личный кабинет"])
+
+    def test_cannot_switch_to_workspace_without_membership(self):
+        outsider = User.objects.create_user(username="outsider", email="outsider@example.test")
+        UserProfile.objects.create(user=outsider)
+        outsider_workspace = get_or_create_personal_workspace(outsider)
+
+        response = self.client.post(
+            "/api/frontend/workspaces/",
+            {"workspace_id": outsider_workspace.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["code"], "forbidden")
 
 
 class NotificationTests(TestCase):

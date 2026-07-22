@@ -1,6 +1,7 @@
 from django import forms
 from datetime import timedelta
 from api_tokens.models import UserWBToken
+from common.wb_api import get_accessible_wb_tokens
 
 class StatisticsForm(forms.Form):
     article = forms.CharField(
@@ -58,7 +59,7 @@ class StatisticsForm(forms.Form):
         self.user = kwargs.pop('user', None)
         super().__init__(*args, **kwargs)
         if self.user:
-            self.fields['token'].queryset = UserWBToken.objects.get_active_tokens(user=self.user)
+            self.fields['token'].queryset = get_accessible_wb_tokens(self.user)
 
     def clean(self):
         cleaned_data = super().clean()

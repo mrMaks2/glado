@@ -11,6 +11,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
 
 from accounts.entitlements import has_entitlement, plan_limit
 from catalog.models import CabinetProduct, MarketplaceCabinet, ProductSnapshot
@@ -24,7 +25,12 @@ from .alerts import (
     operational_attention_items,
 )
 from .models import AuditEvent, AutomationPolicy, AutomationRun, Membership, Notification, WorkspaceInvitation, WorkspaceTask
-from .services import get_or_create_personal_workspace
+from .services import (
+    ACTIVE_WORKSPACE_SESSION_KEY,
+    activate_request_workspace,
+    get_or_create_personal_workspace,
+    workspace_switcher_context,
+)
 
 
 User = get_user_model()
@@ -105,11 +111,52 @@ def _costs_for_user(user):
 
 
 def _cabinet_queryset(user):
-    return MarketplaceCabinet.objects.filter(
+    queryset = MarketplaceCabinet.objects.filter(
         workspace__memberships__user=user,
         workspace__memberships__is_active=True,
         is_active=True,
     ).select_related("token", "workspace")
+    active_workspace_id = getattr(user, "_glado_active_workspace_id", None)
+    if active_workspace_id:
+        queryset = queryset.filter(workspace_id=active_workspace_id)
+    return queryset
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def workspace_switcher_api(request):
+    if request.method == "POST":
+        data = parse_payload(request)
+        try:
+            workspace_id = int(data.get("workspace_id"))
+        except (TypeError, ValueError):
+            return JsonResponse(
+                {"success": False, "error": "Выберите рабочий стол", "code": "validation_error"},
+                status=400,
+            )
+
+        membership = (
+            Membership.objects.filter(
+                user=request.user,
+                workspace_id=workspace_id,
+                workspace__is_active=True,
+                is_active=True,
+            )
+            .select_related("workspace__organization")
+            .first()
+        )
+        if membership is None:
+            return JsonResponse(
+                {"success": False, "error": "Рабочий стол недоступен", "code": "forbidden"},
+                status=403,
+            )
+
+        request.session[ACTIVE_WORKSPACE_SESSION_KEY] = membership.workspace_id
+        request.user._glado_active_workspace_id = membership.workspace_id
+    else:
+        activate_request_workspace(request, request.user, create=True)
+
+    return JsonResponse({"success": True, "workspaces": workspace_switcher_context(request, create=True)})
 
 
 def _serialize_task(task):
