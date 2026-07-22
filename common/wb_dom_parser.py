@@ -38,6 +38,7 @@ DEFAULT_USER_AGENT = (
 DEFAULT_SESSION_SIZE = 15
 DEFAULT_MAX_TRANSITIONS_PER_MINUTE = 10
 DEFAULT_PAGE_TIMEOUT = 6.0
+DEFAULT_VERIFICATION_REFRESH_GRACE = 3.0
 DEFAULT_SCROLL_PAUSE = 0.25
 
 BLOCK_PAGE_MARKERS = (
@@ -526,12 +527,31 @@ def classify_dom_snapshot(snapshot):
 
 
 def wait_for_seller_dom(page, deadline):
+    started_at = time.monotonic()
+    wait_window = max(0.0, deadline - started_at)
+    verification_grace = max(
+        0.0,
+        min(
+            _float_env("WB_DOM_VERIFICATION_REFRESH_GRACE", DEFAULT_VERIFICATION_REFRESH_GRACE),
+            DEFAULT_VERIFICATION_REFRESH_GRACE,
+        ),
+    )
+    hard_deadline = deadline + verification_grace
+    verification_refresh_handled = False
     snapshot = {}
     state = "pending"
     while True:
-        with suppress(Exception):
+        try:
             snapshot = dom_snapshot(page)
             state = classify_dom_snapshot(snapshot)
+        except Exception as exc:
+            # WB briefly opens its browser-verification page and then replaces the
+            # document. DrissionPage reports that expected reload as ContextLostError.
+            # Give the replacement document the original wait window, bounded by a
+            # small grace period; ordinary slow/empty pages keep the six-second limit.
+            if exc.__class__.__name__ == "ContextLostError" and not verification_refresh_handled:
+                deadline = min(hard_deadline, time.monotonic() + wait_window)
+                verification_refresh_handled = True
         if state in {"cards_found", "empty", "blocked"}:
             return snapshot, state
         remaining = deadline - time.monotonic()

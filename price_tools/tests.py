@@ -443,6 +443,39 @@ class WBDOMParserCompatibilityTests(SimpleTestCase):
         self.assertEqual(page.run_js.call_count, 3)
         page.eles.assert_not_called()
 
+    def test_wb_verification_reload_gets_bounded_dom_wait_grace(self):
+        class ContextLostError(Exception):
+            pass
+
+        page = MagicMock()
+        clock = {"value": 0.0}
+        calls = {"value": 0}
+        pending = {"bodyText": "", "cards": []}
+        cards = {
+            "bodyText": "catalog",
+            "cards": [{"article": "101", "priceText": "100"}],
+        }
+
+        def run_js(*_args, **_kwargs):
+            calls["value"] += 1
+            if calls["value"] == 2:
+                raise ContextLostError("document was replaced")
+            return cards if clock["value"] >= 1.1 else pending
+
+        def sleep(seconds):
+            clock["value"] += seconds
+
+        page.run_js.side_effect = run_js
+        with (
+            patch("common.wb_dom_parser.time.monotonic", side_effect=lambda: clock["value"]),
+            patch("common.wb_dom_parser.time.sleep", side_effect=sleep),
+        ):
+            snapshot, state = wb_dom_parser.wait_for_seller_dom(page, deadline=1.0)
+
+        self.assertEqual(state, "cards_found")
+        self.assertEqual(snapshot["cards"][0]["article"], "101")
+        self.assertLessEqual(clock["value"], 1.2)
+
     def test_blocked_page_is_deferred_without_immediate_retry(self):
         page = MagicMock()
         page.run_js.return_value = {
