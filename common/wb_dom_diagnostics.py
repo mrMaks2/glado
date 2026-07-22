@@ -120,9 +120,7 @@ def diagnose_wb_dom(*, seller_id, max_scrolls=2):
     finally:
         if not attempt.get("page_state"):
             attempt.update(page_dom_diagnostics(page))
-        if page:
-            with suppress(Exception):
-                page.quit()
+        wb_dom_parser.close_browser(page)
         attempt["duration_ms"] = round((time.monotonic() - attempt_started_at) * 1000)
 
     if error and not attempt.get("error"):

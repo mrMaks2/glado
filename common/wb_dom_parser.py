@@ -16,6 +16,11 @@ try:
 except ImportError:
     UserAgent = None
 
+try:
+    import psutil
+except ImportError:
+    psutil = None
+
 
 logger = logging.getLogger("wb_dom_parser")
 
@@ -172,17 +177,117 @@ def first_text(element, selectors):
     return ""
 
 
+def _browser_exit_timeout():
+    try:
+        return max(0.1, float(os.getenv("WB_DOM_BROWSER_EXIT_TIMEOUT", "2")))
+    except (TypeError, ValueError):
+        return 2.0
+
+
+def _child_process_snapshot():
+    if psutil is None:
+        return {}
+    try:
+        return {process.pid: process.create_time() for process in psutil.Process().children(recursive=True)}
+    except psutil.Error:
+        return {}
+
+
+def _expand_process_tree(processes):
+    if psutil is None:
+        return dict(processes or {})
+
+    expanded = dict(processes or {})
+    for pid, created_at in tuple(expanded.items()):
+        try:
+            process = psutil.Process(pid)
+            if process.create_time() != created_at:
+                continue
+            for child in process.children(recursive=True):
+                expanded[child.pid] = child.create_time()
+        except psutil.Error:
+            continue
+    return expanded
+
+
+def _matching_processes(processes):
+    if psutil is None:
+        return []
+
+    matches = []
+    for pid, created_at in (processes or {}).items():
+        try:
+            process = psutil.Process(pid)
+            if process.create_time() == created_at:
+                matches.append(process)
+        except psutil.Error:
+            continue
+    return matches
+
+
+def _reap_browser_processes(processes):
+    tracked = _matching_processes(processes)
+    if not tracked:
+        return
+
+    _, alive = psutil.wait_procs(tracked, timeout=0.2)
+    for process in alive:
+        with suppress(psutil.Error):
+            process.terminate()
+    _, alive = psutil.wait_procs(alive, timeout=_browser_exit_timeout())
+    for process in alive:
+        with suppress(psutil.Error):
+            process.kill()
+    if alive:
+        psutil.wait_procs(alive, timeout=_browser_exit_timeout())
+
+
 def make_browser():
     if ChromiumPage is None:
         raise WBDOMParserError("DrissionPage is not installed")
     options = get_chromium_options()
     user_agent = get_user_agent()
     options.set_argument(f"--user-agent={user_agent}")
-    page = ChromiumPage(addr_or_opts=options)
+    processes_before = _child_process_snapshot()
+    try:
+        page = ChromiumPage(addr_or_opts=options)
+    except Exception:
+        processes_after = _child_process_snapshot()
+        with suppress(Exception):
+            _reap_browser_processes(
+                {
+                    pid: created_at
+                    for pid, created_at in processes_after.items()
+                    if processes_before.get(pid) != created_at
+                }
+            )
+        raise
+    processes_after = _child_process_snapshot()
+    with suppress(Exception):
+        page._glado_browser_processes = {
+            pid: created_at for pid, created_at in processes_after.items() if processes_before.get(pid) != created_at
+        }
     with suppress(Exception):
         page.set.user_agent(user_agent)
     setup_browser_properties(page)
     return page
+
+
+def close_browser(page):
+    if not page:
+        return
+
+    processes = _expand_process_tree(getattr(page, "_glado_browser_processes", {}))
+    try:
+        page.quit(timeout=_browser_exit_timeout(), force=True, del_data=False)
+    except TypeError:
+        with suppress(Exception):
+            page.quit()
+    except Exception as exc:
+        logger.warning("Failed to close Chromium cleanly: %s", exc)
+    finally:
+        with suppress(Exception):
+            _reap_browser_processes(processes)
 
 
 def gradual_scroll(page, scroll_pixels=1800, pause=0.8, max_scrolls=12):
@@ -316,6 +421,4 @@ def parse_wb_dom_prices(*, seller_id=None, article_ids=None, max_scrolls=12):
             raise
         raise WBDOMParserError(str(exc)) from exc
     finally:
-        if page:
-            with suppress(Exception):
-                page.quit()
+        close_browser(page)

@@ -203,7 +203,13 @@ class WBDOMParserCompatibilityTests(SimpleTestCase):
 
     @patch("common.wb_dom_parser.parse_seller_page")
     @patch("common.wb_dom_parser.make_browser")
-    def test_restored_parser_is_compatible_with_cabinet_price_service(self, make_browser_mock, seller_mock):
+    @patch("common.wb_dom_parser.close_browser")
+    def test_restored_parser_is_compatible_with_cabinet_price_service(
+        self,
+        close_browser_mock,
+        make_browser_mock,
+        seller_mock,
+    ):
         page = make_browser_mock.return_value
         seller_mock.return_value = {"101": {"article": "101", "price": 100}}
 
@@ -211,17 +217,55 @@ class WBDOMParserCompatibilityTests(SimpleTestCase):
 
         self.assertEqual(rows["101"]["price"], 100)
         seller_mock.assert_called_once_with(page, "77", article_ids=None, max_scrolls=12)
-        page.quit.assert_called_once_with()
+        close_browser_mock.assert_called_once_with(page)
 
     @patch("common.wb_dom_parser.parse_seller_page", side_effect=RuntimeError("browser failed"))
     @patch("common.wb_dom_parser.make_browser")
-    def test_restored_parser_wraps_errors_and_still_closes_browser(self, make_browser_mock, _seller_mock):
+    @patch("common.wb_dom_parser.close_browser")
+    def test_restored_parser_wraps_errors_and_still_closes_browser(
+        self,
+        close_browser_mock,
+        make_browser_mock,
+        _seller_mock,
+    ):
         page = make_browser_mock.return_value
 
         with self.assertRaisesMessage(WBDOMParserError, "browser failed"):
             wb_dom_parser.parse_wb_dom_prices(seller_id="77")
 
-        page.quit.assert_called_once_with()
+        close_browser_mock.assert_called_once_with(page)
+
+    @patch("common.wb_dom_parser._reap_browser_processes")
+    @patch("common.wb_dom_parser._expand_process_tree", return_value={101: 123.0})
+    def test_browser_cleanup_preserves_profile_and_reaps_tracked_processes(self, _expand_mock, reap_mock):
+        page = MagicMock()
+        page._glado_browser_processes = {101: 123.0}
+
+        wb_dom_parser.close_browser(page)
+
+        page.quit.assert_called_once_with(timeout=2.0, force=True, del_data=False)
+        reap_mock.assert_called_once_with({101: 123.0})
+
+    @patch("common.wb_dom_parser._reap_browser_processes")
+    @patch(
+        "common.wb_dom_parser._child_process_snapshot",
+        side_effect=[{100: 1.0}, {100: 1.0, 101: 2.0}],
+    )
+    @patch("common.wb_dom_parser.get_user_agent", return_value="test-ua")
+    @patch("common.wb_dom_parser.get_chromium_options")
+    @patch("common.wb_dom_parser.ChromiumPage", side_effect=RuntimeError("start failed"))
+    def test_browser_process_is_reaped_when_chromium_start_fails(
+        self,
+        _chromium_mock,
+        _options_mock,
+        _user_agent_mock,
+        _snapshot_mock,
+        reap_mock,
+    ):
+        with self.assertRaisesMessage(RuntimeError, "start failed"):
+            wb_dom_parser.make_browser()
+
+        reap_mock.assert_called_once_with({101: 2.0})
 
 
 class WBDOMDiagnosticTests(SimpleTestCase):
@@ -249,8 +293,10 @@ class WBDOMDiagnosticTests(SimpleTestCase):
     )
     @patch("common.wb_dom_diagnostics.wb_dom_parser.parse_seller_page")
     @patch("common.wb_dom_diagnostics.wb_dom_parser.make_browser")
+    @patch("common.wb_dom_diagnostics.wb_dom_parser.close_browser")
     def test_diagnostics_adapts_to_restored_parser_without_changing_it(
         self,
+        close_browser_mock,
         make_browser_mock,
         seller_mock,
         _snapshot_mock,
@@ -266,7 +312,7 @@ class WBDOMDiagnosticTests(SimpleTestCase):
         self.assertEqual(report["rows"][0]["article"], "101")
         self.assertEqual(report["attempts"][0]["page_state"], "product_cards_found")
         seller_mock.assert_called_once_with(page, "77", max_scrolls=2)
-        page.quit.assert_called_once_with()
+        close_browser_mock.assert_called_once_with(page)
 
 
 class WBDOMDiagnosticTaskTests(TestCase):
