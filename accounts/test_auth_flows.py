@@ -262,10 +262,73 @@ class EmailAuthFlowTests(TestCase):
         self.assertEqual(bootstrap_response.status_code, 200)
         self.assertEqual(bootstrap_response.json()["user"]["id"], first_user.id)
 
-        logout_response = self.client.post("/api/frontend/auth/logout/", {}, format="json")
+        logout_response = self.client.post(
+            "/api/frontend/auth/accounts/logout/",
+            {"account_id": first_user.id},
+            format="json",
+        )
         self.assertEqual(logout_response.status_code, 200)
+        self.assertTrue(logout_response.json()["has_active_account"])
+        self.assertEqual(logout_response.json()["active_account_id"], second_user.id)
+        self.assertEqual(logout_response.json()["user"]["id"], second_user.id)
+        self.assertIn("access", logout_response.json()["auth"])
         self.assertEqual(logout_response.cookies[first_cookie_name]["max-age"], 0)
         self.assertIn(second_cookie_name, self.client.cookies)
+
+        second_access = logout_response.json()["auth"]["access"]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {second_access}")
+        final_logout = self.client.post(
+            "/api/frontend/auth/accounts/logout/",
+            {"account_id": second_user.id},
+            format="json",
+        )
+        self.assertEqual(final_logout.status_code, 200)
+        self.assertFalse(final_logout.json()["has_active_account"])
+        self.assertIsNone(final_logout.json()["active_account_id"])
+        self.assertEqual(final_logout.cookies[second_cookie_name]["max-age"], 0)
+        self.assertEqual(final_logout.cookies["glado_refresh"]["max-age"], 0)
+
+    def test_logout_of_inactive_connected_account_keeps_current_session(self):
+        first_user = User.objects.create_user(
+            username="inactive-connected",
+            email="inactive-connected@example.test",
+            password=STRONG_PASSWORD,
+            is_active=True,
+        )
+        active_user = User.objects.create_user(
+            username="current-connected",
+            email="current-connected@example.test",
+            password=STRONG_PASSWORD,
+            is_active=True,
+        )
+        UserProfile.objects.create(user=first_user, email_verified_at=timezone.now())
+        UserProfile.objects.create(user=active_user, email_verified_at=timezone.now())
+        self.client.post(
+            "/api/frontend/auth/login/",
+            {"username": first_user.username, "password": STRONG_PASSWORD},
+            format="json",
+        )
+        active_login = self.client.post(
+            "/api/frontend/auth/login/",
+            {"username": active_user.username, "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {active_login.json()['auth']['access']}")
+
+        response = self.client.post(
+            "/api/frontend/auth/accounts/logout/",
+            {"account_id": first_user.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["has_active_account"])
+        self.assertEqual(response.json()["active_account_id"], active_user.id)
+        self.assertNotIn("auth", response.json())
+        self.assertEqual(response.cookies[f"glado_refresh_account_{first_user.id}"]["max-age"], 0)
+        bootstrap_response = self.client.get("/api/frontend/bootstrap/")
+        self.assertEqual(bootstrap_response.status_code, 200)
+        self.assertEqual(bootstrap_response.json()["user"]["id"], active_user.id)
 
     def test_accounts_endpoint_migrates_an_existing_active_session_cookie(self):
         user = User.objects.create_user(

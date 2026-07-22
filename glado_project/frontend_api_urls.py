@@ -33,6 +33,7 @@ urlpatterns = [
     path("auth/password-reset/confirm/", frontend_api.password_reset_confirm_api, name="password_reset_confirm"),
     path("auth/accounts/", frontend_api.connected_accounts_api, name="connected_accounts"),
     path("auth/accounts/switch/", frontend_api.switch_account_api, name="switch_account"),
+    path("auth/accounts/logout/", frontend_api.logout_account_api, name="logout_account"),
     path("auth/logout/", frontend_api.logout_api, name="logout"),
     path("auth/token/refresh/", frontend_api.refresh_token_api, name="token_refresh"),
     path("auth/token/verify/", TokenVerifyView.as_view(), name="token_verify"),

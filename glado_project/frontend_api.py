@@ -295,8 +295,8 @@ def serialize_connected_account(user, *, active=False):
     }
 
 
-def connected_accounts_context(request, *, active_user=None):
-    account_ids = set()
+def connected_account_sessions(request):
+    sessions = {}
     for cookie_name, token_value in request.COOKIES.items():
         if not cookie_name.startswith(settings.JWT_ACCOUNT_COOKIE_PREFIX):
             continue
@@ -308,7 +308,12 @@ def connected_accounts_context(request, *, active_user=None):
         except (TokenError, KeyError, TypeError, ValueError):
             continue
         if cookie_user_id == token_user_id:
-            account_ids.add(token_user_id)
+            sessions[token_user_id] = token_value
+    return sessions
+
+
+def connected_accounts_context(request, *, active_user=None):
+    account_ids = set(connected_account_sessions(request))
 
     if active_user and getattr(active_user, "is_authenticated", False):
         account_ids.add(active_user.id)
@@ -323,12 +328,15 @@ def connected_accounts_context(request, *, active_user=None):
     return {"active_id": active_id, "items": items, "can_switch": len(items) > 1}
 
 
-def blacklist_refresh_token(token_value):
+def blacklist_refresh_token(token_value, *, user_id=None):
     if not token_value:
         return
     try:
-        RefreshToken(token_value).blacklist()
-    except TokenError:
+        refresh = RefreshToken(token_value)
+        if user_id is not None and int(refresh["user_id"]) != int(user_id):
+            return
+        refresh.blacklist()
+    except (TokenError, KeyError, TypeError, ValueError):
         pass
 
 
@@ -1026,6 +1034,72 @@ def switch_account_api(request):
     )
     set_refresh_cookie(response, refresh_token, user_id=user.id)
     return response
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def logout_account_api(request):
+    data = parse_payload(request)
+    try:
+        account_id = int(data.get("account_id"))
+    except (TypeError, ValueError):
+        return json_error("Выберите аккаунт.", status=400)
+
+    active_account_id = request.user.id
+    token_value = request.COOKIES.get(account_refresh_cookie_name(account_id), "")
+    if account_id == active_account_id and not token_value:
+        token_value = request.COOKIES.get(settings.JWT_REFRESH_COOKIE_NAME, "")
+    blacklist_refresh_token(token_value, user_id=account_id)
+
+    if account_id != active_account_id:
+        response = JsonResponse(
+            {
+                "success": True,
+                "signed_out_account_id": account_id,
+                "active_account_id": active_account_id,
+                "has_active_account": True,
+            }
+        )
+        return clear_account_refresh_cookie(response, account_id)
+
+    remaining_sessions = connected_account_sessions(request)
+    remaining_sessions.pop(account_id, None)
+    for next_account_id in sorted(remaining_sessions):
+        try:
+            old_refresh = RefreshToken(remaining_sessions[next_account_id])
+            user = AuthUser.objects.filter(pk=next_account_id, is_active=True).first()
+            if not user or int(old_refresh["user_id"]) != next_account_id:
+                continue
+            old_refresh.blacklist()
+            auth, refresh_token = build_jwt_payload(user)
+        except (TokenError, KeyError, TypeError, ValueError):
+            continue
+
+        login(request, user)
+        response = JsonResponse(
+            {
+                "success": True,
+                "signed_out_account_id": account_id,
+                "active_account_id": user.id,
+                "has_active_account": True,
+                "auth": auth,
+                "user": serialize_user(user),
+                "tokens": serialize_tokens(user),
+            }
+        )
+        set_refresh_cookie(response, refresh_token, user_id=user.id)
+        return clear_account_refresh_cookie(response, account_id)
+
+    logout(request)
+    response = JsonResponse(
+        {
+            "success": True,
+            "signed_out_account_id": account_id,
+            "active_account_id": None,
+            "has_active_account": False,
+        }
+    )
+    return clear_refresh_cookie(response, account_user_id=account_id)
 
 
 @api_view(["POST"])
