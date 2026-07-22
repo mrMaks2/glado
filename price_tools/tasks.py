@@ -35,6 +35,17 @@ def _diagnostic_prices_fallback(token):
         return [], str(exc)
 
 
+def _successful_refresh_token_ids(report):
+    return [
+        item["token_id"]
+        for item in report.get("results") or []
+        if item.get("token_id") is not None
+        and not item.get("error")
+        and not item.get("skipped")
+        and int(item.get("rows") or 0) > 0
+    ]
+
+
 @shared_task
 def run_wb_dom_diagnostic(actor_id, *, token_id=None, seller_id="", request_id=""):
     actor = get_user_model().objects.get(pk=actor_id)
@@ -97,8 +108,12 @@ def run_wb_dom_diagnostic(actor_id, *, token_id=None, seller_id="", request_id="
 
 
 @shared_task
-def retry_deferred_wb_dom(token_ids):
-    return hourly_reprice_active_tokens(token_ids=token_ids)
+def retry_deferred_wb_dom(token_ids, rule_token_ids=None):
+    price_refresh = hourly_reprice_active_tokens(token_ids=token_ids)
+    refreshed_ids = set(_successful_refresh_token_ids(price_refresh))
+    pending_rule_ids = [token_id for token_id in (rule_token_ids or []) if token_id in refreshed_ids]
+    rules = process_enabled_repricer_rules(token_ids=pending_rule_ids) if pending_rule_ids else []
+    return {"price_refresh": price_refresh, "repricer_rules": rules}
 
 
 @shared_task
@@ -109,10 +124,13 @@ def run_hourly_repricer():
 
     try:
         price_refresh = hourly_reprice_active_tokens()
-        rules = process_enabled_repricer_rules()
+        refreshed_token_ids = _successful_refresh_token_ids(price_refresh)
+        rules = process_enabled_repricer_rules(token_ids=refreshed_token_ids)
         deferred_token_ids = price_refresh.get("deferred_token_ids") or []
         if deferred_token_ids:
-            retry_deferred_wb_dom.apply_async(args=[deferred_token_ids])
+            refreshed_set = set(refreshed_token_ids)
+            pending_rule_ids = [token_id for token_id in deferred_token_ids if token_id not in refreshed_set]
+            retry_deferred_wb_dom.apply_async(args=[deferred_token_ids, pending_rule_ids])
         return {"price_refresh": price_refresh, "repricer_rules": rules}
     finally:
         release_hourly_repricer_lock(lock_id)

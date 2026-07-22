@@ -732,6 +732,14 @@ def run_repricer_rule(rule, *, dry_run=True, prepared=None, use_cached_prices=Fa
         decisions = list(prepared.get("decisions") or [])
         price_source = prepared.get("price_source") or "wb_dom"
         price_source_error = prepared.get("price_source_error") or ""
+        if prepared.get("status") == "skipped" or not decisions:
+            return {
+                "decisions": [],
+                "status": "skipped",
+                "external_error": prepared.get("external_error") or "Нет цен для применения",
+                "price_source": price_source,
+                "price_source_error": price_source_error,
+            }
     else:
         cached = get_cached_repricer_rows(rule.token) if use_cached_prices else None
         if cached:
@@ -811,7 +819,7 @@ def run_repricer_rule(rule, *, dry_run=True, prepared=None, use_cached_prices=Fa
     }
 
 
-def process_enabled_repricer_rules():
+def process_enabled_repricer_rules(token_ids=None):
     from workspaces.automation import AutomationBlocked, ensure_automation_allowed, policy_for_token, record_automation_run
 
     results = []
@@ -820,10 +828,22 @@ def process_enabled_repricer_rules():
         token__deleted_at__isnull=True,
         token__is_active=True,
     )
+    if token_ids is not None:
+        rules = rules.filter(token_id__in=list(token_ids))
     for rule in rules:
         try:
             policy = policy_for_token(rule.token, "repricer")
             preview = run_repricer_rule(rule, dry_run=True, use_cached_prices=True)
+            if preview.get("status") == "skipped" or not preview.get("decisions"):
+                results.append(
+                    {
+                        "rule_id": rule.id,
+                        "status": "skipped",
+                        "decisions": 0,
+                        "error": preview.get("external_error") or "Нет цен для применения",
+                    }
+                )
+                continue
             entity_changes = [
                 {
                     "entity_id": item.get("article_id"),

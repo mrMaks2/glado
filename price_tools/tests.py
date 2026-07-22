@@ -17,6 +17,7 @@ from workspaces.services import get_or_create_personal_workspace
 
 from .models import RepricerArticleRule, RepricerLog
 from .services import (
+    cache_repricer_rows,
     decide_reprice,
     fetch_dom_price_rows,
     fetch_price_rows,
@@ -29,7 +30,7 @@ from .services import (
     serialize_repricer_rule,
     update_repricer_rule,
 )
-from .tasks import execute_repricer_rollback, run_hourly_repricer, run_wb_dom_diagnostic
+from .tasks import execute_repricer_rollback, retry_deferred_wb_dom, run_hourly_repricer, run_wb_dom_diagnostic
 
 
 class RepricerPriceSourceTests(SimpleTestCase):
@@ -224,10 +225,14 @@ class RepricerPriceSourceTests(SimpleTestCase):
         cache_mock.assert_called_once()
 
     @patch("price_tools.tasks.retry_deferred_wb_dom.apply_async")
-    @patch("price_tools.tasks.process_enabled_repricer_rules", return_value={"processed": 0})
+    @patch("price_tools.tasks.process_enabled_repricer_rules", return_value=[])
     @patch(
         "price_tools.tasks.hourly_reprice_active_tokens",
-        return_value={"processed": 1, "deferred_token_ids": [7], "results": []},
+        return_value={
+            "processed": 1,
+            "deferred_token_ids": [7],
+            "results": [{"token_id": 7, "error": "DOM and API failed"}],
+        },
     )
     @patch("price_tools.tasks.release_hourly_repricer_lock")
     @patch("price_tools.tasks.acquire_hourly_repricer_lock", return_value="lock")
@@ -236,12 +241,69 @@ class RepricerPriceSourceTests(SimpleTestCase):
         _acquire_mock,
         _release_mock,
         _refresh_mock,
-        _rules_mock,
+        rules_mock,
         retry_mock,
     ):
         run_hourly_repricer.run()
 
-        retry_mock.assert_called_once_with(args=[[7]])
+        rules_mock.assert_called_once_with(token_ids=[])
+        retry_mock.assert_called_once_with(args=[[7], [7]])
+
+    @patch("price_tools.tasks.retry_deferred_wb_dom.apply_async")
+    @patch("price_tools.tasks.process_enabled_repricer_rules", return_value=[])
+    @patch(
+        "price_tools.tasks.hourly_reprice_active_tokens",
+        return_value={
+            "processed": 1,
+            "deferred_token_ids": [7],
+            "results": [{"token_id": 7, "rows": 1, "source": "wb_prices_api_fallback"}],
+        },
+    )
+    @patch("price_tools.tasks.release_hourly_repricer_lock")
+    @patch("price_tools.tasks.acquire_hourly_repricer_lock", return_value="lock")
+    def test_hourly_refresh_uses_fresh_fallback_without_duplicate_retry_application(
+        self,
+        _acquire_mock,
+        _release_mock,
+        _refresh_mock,
+        rules_mock,
+        retry_mock,
+    ):
+        run_hourly_repricer.run()
+
+        rules_mock.assert_called_once_with(token_ids=[7])
+        retry_mock.assert_called_once_with(args=[[7], []])
+
+    @patch("price_tools.tasks.process_enabled_repricer_rules", return_value=[{"rule_id": 3, "status": "sent"}])
+    @patch(
+        "price_tools.tasks.hourly_reprice_active_tokens",
+        return_value={
+            "processed": 1,
+            "deferred_token_ids": [],
+            "results": [{"token_id": 7, "rows": 2, "source": "wb_dom"}],
+        },
+    )
+    def test_deferred_retry_applies_rules_only_after_successful_refresh(self, refresh_mock, rules_mock):
+        result = retry_deferred_wb_dom.run([7], [7])
+
+        refresh_mock.assert_called_once_with(token_ids=[7])
+        rules_mock.assert_called_once_with(token_ids=[7])
+        self.assertEqual(result["repricer_rules"][0]["status"], "sent")
+
+    @patch("price_tools.tasks.process_enabled_repricer_rules")
+    @patch(
+        "price_tools.tasks.hourly_reprice_active_tokens",
+        return_value={
+            "processed": 1,
+            "deferred_token_ids": [],
+            "results": [{"token_id": 7, "rows": 2, "source": "wb_dom"}],
+        },
+    )
+    def test_deferred_retry_does_not_apply_a_rule_already_processed_by_fallback(self, _refresh_mock, rules_mock):
+        result = retry_deferred_wb_dom.run([7], [])
+
+        rules_mock.assert_not_called()
+        self.assertEqual(result["repricer_rules"], [])
 
 
 class WBDOMParserCompatibilityTests(SimpleTestCase):
@@ -786,6 +848,53 @@ class RepricerArticleRuleTests(TestCase):
         self.assertEqual(result["price_source"], "wb_dom")
         self.assertEqual(result["status"], "sent")
         fetch_mock.assert_not_called()
+
+    @patch("price_tools.services.fetch_price_rows")
+    def test_scheduled_preview_consumes_rows_cached_by_current_parser_batch(self, fetch_mock):
+        rule = get_or_create_repricer_rule(self.user, self.token)
+        cache_repricer_rows(
+            self.token,
+            [
+                {
+                    "article": "101",
+                    "product_name": "Товар",
+                    "price": 120,
+                    "discount": 10,
+                    "discounted_price": 108,
+                    "status": "WB DOM seller",
+                }
+            ],
+            source="wb_dom",
+        )
+
+        result = run_repricer_rule(rule, dry_run=True, use_cached_prices=True)
+
+        self.assertEqual(result["price_source"], "wb_dom")
+        self.assertEqual(result["decisions"][0]["article_id"], "101")
+        self.assertEqual(result["decisions"][0]["old_price"], 108.0)
+        fetch_mock.assert_not_called()
+
+    @patch("price_tools.services.upload_reprice_task")
+    def test_empty_or_skipped_parser_preview_is_never_marked_as_sent(self, upload_mock):
+        rule = get_or_create_repricer_rule(self.user, self.token)
+        rule.is_enabled = True
+        rule.save(update_fields=["is_enabled", "updated_at"])
+
+        result = run_repricer_rule(
+            rule,
+            dry_run=False,
+            prepared={
+                "decisions": [],
+                "status": "skipped",
+                "external_error": "Нет обновлённых цен после пакетного прохода",
+                "price_source": "wb_dom",
+                "price_source_error": "scheduled_price_cache_missing",
+            },
+        )
+
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(result["decisions"], [])
+        upload_mock.assert_not_called()
 
     def test_applied_demo_price_can_be_rolled_back_once(self):
         self.token.wb_api_token = "demo-wb-token-repricer-rollback"
