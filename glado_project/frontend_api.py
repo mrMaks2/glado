@@ -73,6 +73,7 @@ from common.wb_api import (
     get_user_wb_token,
     resolve_wb_seller_id_from_token_value,
     validate_glado_wb_token,
+    wb_token_access_profile,
     wb_request,
 )
 from workspaces.services import (
@@ -354,7 +355,12 @@ def serialize_user(user):
 
 def serialize_token(token):
     articles = normalized_article_ids(token)
-    gap = token_sync_gap(token) if token.is_active and token.deleted_at is None else None
+    access = wb_token_access_profile(token)
+    gap = (
+        token_sync_gap(token)
+        if token.is_active and token.deleted_at is None and access["data_sync_allowed"]
+        else None
+    )
     return json_safe(
         {
             "id": token.id,
@@ -378,6 +384,11 @@ def serialize_token(token):
             "read_only": token.token_read_only,
             "expires_at": token.token_expires_at,
             "last_auth_error": token.last_auth_error,
+            "full_access": access["full_access"],
+            "capabilities": access["capabilities"],
+            "missing_permissions": access["missing_categories"],
+            "feature_missing_permissions": access["missing_by_feature"],
+            "access_warning": access["warning"],
             "sync_gap": (
                 {
                     "last_synced_at": gap.last_synced_at,
@@ -456,12 +467,19 @@ def get_base_options(user):
                 "value": str(token.id),
                 "label": token.token_name,
                 "seller_id": token.seller_id,
+                "read_only": token.token_read_only,
+                "full_access": access["full_access"],
+                "capabilities": access["capabilities"],
+                "missing_permissions": access["missing_categories"],
+                "feature_missing_permissions": access["missing_by_feature"],
+                "access_warning": access["warning"],
                 "articul_numbers": [
                     int(article) if str(article).isdigit() else article
                     for article in normalized_article_ids(token)
                 ],
             }
             for token in get_accessible_wb_tokens(user).order_by("token_name")
+            for access in [wb_token_access_profile(token)]
         ]
 
     min_residual = 50
@@ -1086,7 +1104,7 @@ def tokens_api(request):
     token_name = form.cleaned_data.get("token_name") or "Основной токен"
     has_jem = bool(form.cleaned_data.get("has_jem"))
     try:
-        token_info = validate_glado_wb_token(api_token_wb)
+        token_info = validate_glado_wb_token(api_token_wb, require_full_access=False)
     except ValidationError as exc:
         return json_error(str(exc), status=400)
 
@@ -1108,7 +1126,10 @@ def tokens_api(request):
         deleted_token = None
 
     try:
-        articles, product_details = split_wb_catalog_result(get_all_wb_articles(api_token_wb, include_details=True))
+        if "Контент" in token_info["categories"]:
+            articles, product_details = split_wb_catalog_result(get_all_wb_articles(api_token_wb, include_details=True))
+        else:
+            articles, product_details = [], []
         seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
         with transaction.atomic():
             if deleted_token:
@@ -1141,7 +1162,15 @@ def tokens_api(request):
                 )
             sync_token_catalog(token, articles, product_details=product_details)
 
-        sync_task = schedule_token_initial_sync(token)
+        token_access = wb_token_access_profile(token)
+        if token_info["missing_categories"]:
+            token.initial_sync_status = "completed"
+            token.initial_sync_completed_at = timezone.now()
+            token.initial_sync_error = ""
+            token.save(update_fields=["initial_sync_status", "initial_sync_completed_at", "initial_sync_error", "updated_at"])
+            sync_task = None
+        else:
+            sync_task = schedule_token_initial_sync(token)
     except ValidationError as exc:
         return json_error(str(exc))
     except WBAPIError as exc:
@@ -1160,14 +1189,23 @@ def tokens_api(request):
             "tokens": serialize_tokens(user),
             "articles_count": len(token.articul_numbers or []),
             "initial_sync_scheduled": sync_task is not None,
+            "warning": token_access["warning"],
             "message": (
-                f"Токен добавлен. Загружено товаров: {len(token.articul_numbers or [])}. "
+                (
+                    f"Токен добавлен с ограниченными правами. {token_access['warning']} "
+                    if token_access["warning"]
+                    else f"Токен добавлен. Загружено товаров: {len(token.articul_numbers or [])}. "
+                )
                 + (
                     "Первичная синхронизация поставлена в очередь."
                     if sync_task is not None
-                    else "Товары загружены, но первичную синхронизацию не удалось поставить в очередь."
+                    else (
+                        ""
+                        if token_access["warning"]
+                        else "Товары загружены, но первичную синхронизацию не удалось поставить в очередь."
+                    )
                 )
-            ),
+            ).strip(),
         },
         status=201,
     )
@@ -1207,8 +1245,11 @@ def token_detail_api(request, token_id):
         return json_error("Токен слишком короткий. Проверьте правильность ввода.")
 
     try:
-        token_info = validate_glado_wb_token(api_token_wb)
-        articles, product_details = split_wb_catalog_result(get_all_wb_articles(api_token_wb, include_details=True))
+        token_info = validate_glado_wb_token(api_token_wb, require_full_access=False)
+        if "Контент" in token_info["categories"]:
+            articles, product_details = split_wb_catalog_result(get_all_wb_articles(api_token_wb, include_details=True))
+        else:
+            articles, product_details = [], []
         seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
     except ValidationError as exc:
         return json_error(str(exc), status=400)
@@ -1238,7 +1279,15 @@ def token_detail_api(request, token_id):
         token.save()
         sync_token_catalog(token, articles, product_details=product_details)
 
-    sync_task = schedule_token_initial_sync(token)
+    token_access = wb_token_access_profile(token)
+    if token_info["missing_categories"]:
+        token.initial_sync_status = "completed"
+        token.initial_sync_completed_at = timezone.now()
+        token.initial_sync_error = ""
+        token.save(update_fields=["initial_sync_status", "initial_sync_completed_at", "initial_sync_error", "updated_at"])
+        sync_task = None
+    else:
+        sync_task = schedule_token_initial_sync(token)
     return JsonResponse(
         {
             "success": True,
@@ -1246,14 +1295,23 @@ def token_detail_api(request, token_id):
             "tokens": serialize_tokens(user),
             "articles_count": len(token.articul_numbers or []),
             "initial_sync_scheduled": sync_task is not None,
+            "warning": token_access["warning"],
             "message": (
-                f"Токен обновлён. Перечитано товаров: {len(token.articul_numbers or [])}. "
+                (
+                    f"Токен обновлён с ограниченными правами. {token_access['warning']} "
+                    if token_access["warning"]
+                    else f"Токен обновлён. Перечитано товаров: {len(token.articul_numbers or [])}. "
+                )
                 + (
                     "Повторная первичная синхронизация поставлена в очередь."
                     if sync_task is not None
-                    else "Товары обновлены, но синхронизацию не удалось поставить в очередь."
+                    else (
+                        ""
+                        if token_access["warning"]
+                        else "Товары обновлены, но синхронизацию не удалось поставить в очередь."
+                    )
                 )
-            ),
+            ).strip(),
         }
     )
 

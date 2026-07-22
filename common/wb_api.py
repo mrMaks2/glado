@@ -25,6 +25,19 @@ WB_TOKEN_CATEGORY_BITS = {
     "Отзывы и вопросы": 7,
 }
 GLADO_REQUIRED_TOKEN_CATEGORIES = tuple(WB_TOKEN_CATEGORY_BITS)
+WB_FEATURE_TOKEN_REQUIREMENTS = {
+    "sales_funnel": {"Аналитика"},
+    "daily_analytics": {"Аналитика", "Статистика"},
+    "leftovers": {"Аналитика", "Статистика"},
+    "unit_economics": {"Статистика", "Продвижение"},
+    "search_seo": {"Аналитика"},
+    "product_cards": {"Контент"},
+    "auto_replies": {"Отзывы и вопросы"},
+    "repricer": {"Цены и скидки"},
+    "autobidder": {"Продвижение"},
+    "ab_tests": {"Контент", "Продвижение"},
+}
+WB_WRITE_FEATURES = {"product_cards", "auto_replies", "repricer", "autobidder", "ab_tests"}
 
 # Read-like WB endpoints that are commonly triggered from UI actions.
 # TTL equals the safe interval implied by the published rate window.
@@ -228,7 +241,7 @@ def inspect_wb_token_permissions(token_value):
     }
 
 
-def validate_glado_wb_token(token_value):
+def validate_glado_wb_token(token_value, *, require_full_access=True):
     info = inspect_wb_token_permissions(token_value)
     if not info["payload"]:
         raise ValidationError("WB API токен должен быть корректным JWT.")
@@ -236,18 +249,80 @@ def validate_glado_wb_token(token_value):
         raise ValidationError("Для GlaDO нужен Personal token, созданный для собственной интеграции.")
     if info["expired"]:
         raise ValidationError("Срок действия WB API токена истёк. Создайте новый Personal token.")
-    if info["missing_categories"]:
+    if require_full_access and info["missing_categories"]:
         raise ValidationError(
             "В WB API токене отсутствуют категории: "
             + ", ".join(info["missing_categories"])
             + "."
         )
-    if info["read_only"]:
+    if require_full_access and info["read_only"]:
         raise ValidationError(
             "WB API токен создан в режиме Read Only. Для карточек, A/B-тестов, "
             "автобиддера, репрайсера и автоответов требуется общий режим Read and Write."
         )
     return info
+
+
+def wb_token_access_profile(token_or_info):
+    """Return UI-safe per-feature access derived from WB JWT claims."""
+
+    if isinstance(token_or_info, dict):
+        categories = set(token_or_info.get("categories") or [])
+        read_only = bool(token_or_info.get("read_only"))
+        auth_error = str(token_or_info.get("last_auth_error") or "").strip()
+    else:
+        categories = set(getattr(token_or_info, "token_permissions", None) or [])
+        read_only = bool(getattr(token_or_info, "token_read_only", False))
+        auth_error = str(getattr(token_or_info, "last_auth_error", "") or "").strip()
+        if is_demo_token(token_or_info):
+            categories = set(GLADO_REQUIRED_TOKEN_CATEGORIES)
+            read_only = False
+        elif not categories and getattr(token_or_info, "wb_api_token", None):
+            decoded = inspect_wb_token_permissions(token_or_info.wb_api_token)
+            categories = set(decoded["categories"])
+            read_only = decoded["read_only"]
+
+    capabilities = []
+    missing_by_feature = {}
+    for feature, required_categories in WB_FEATURE_TOKEN_REQUIREMENTS.items():
+        missing = sorted(required_categories - categories)
+        if feature in WB_WRITE_FEATURES and read_only:
+            missing.append("Read and Write")
+        if auth_error:
+            missing.append("действующая авторизация WB")
+        if missing:
+            missing_by_feature[feature] = missing
+        else:
+            capabilities.append(feature)
+
+    missing_categories = [name for name in GLADO_REQUIRED_TOKEN_CATEGORIES if name not in categories]
+    full_access = not missing_categories and not read_only and not auth_error
+    warning_parts = []
+    if missing_categories:
+        warning_parts.append("не хватает категорий: " + ", ".join(missing_categories))
+    if read_only:
+        warning_parts.append("включён режим Read Only")
+    if auth_error:
+        warning_parts.append(auth_error)
+
+    return {
+        "full_access": full_access,
+        "data_sync_allowed": not missing_categories and not auth_error,
+        "capabilities": sorted(capabilities),
+        "missing_categories": missing_categories,
+        "missing_by_feature": missing_by_feature,
+        "warning": (
+            "У токена ограниченный доступ: " + "; ".join(warning_parts) + "."
+            if warning_parts
+            else ""
+        ),
+    }
+
+
+def wb_token_supports_feature(token, feature):
+    if feature not in WB_FEATURE_TOKEN_REQUIREMENTS:
+        return True
+    return feature in wb_token_access_profile(token)["capabilities"]
 
 
 def get_wb_token_seller_id(token_value):

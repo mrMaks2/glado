@@ -2,9 +2,12 @@ import json
 from datetime import date, datetime
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError
 from rest_framework.permissions import BasePermission
 
-from accounts.entitlements import has_entitlement
+from accounts.entitlements import get_entitlement_context, has_entitlement
+from accounts.plans import PLAN_DEFINITIONS
+from common.wb_api import WB_FEATURE_TOKEN_REQUIREMENTS, get_user_wb_token, wb_token_access_profile
 
 
 def json_safe(value):
@@ -60,7 +63,45 @@ class HasFeatureAccess(BasePermission):
     feature = None
 
     def has_permission(self, request, view):
-        return has_entitlement(request.user, self.feature)
+        entitlement = get_entitlement_context(request.user)
+        if not entitlement.active or self.feature not in entitlement.features:
+            plan_label = (
+                "Административный"
+                if entitlement.privileged
+                else PLAN_DEFINITIONS.get(entitlement.plan, {}).get("name", "Бесплатный")
+            )
+            self.message = f"Функция недоступна на текущем тарифе. Текущий тариф: {plan_label}."
+            return False
+
+        if self.feature not in WB_FEATURE_TOKEN_REQUIREMENTS:
+            return True
+
+        data = getattr(request, "data", {}) or {}
+        query = getattr(request, "query_params", {}) or {}
+        token_id = next(
+            (
+                source.get(key)
+                for source in (data, query)
+                for key in ("token_id", "token", "cabinet", "cab_num")
+                if source.get(key) not in (None, "")
+            ),
+            None,
+        )
+        if token_id is None:
+            return True
+
+        try:
+            token = get_user_wb_token(request.user, token_id)
+        except ValidationError:
+            return True
+        access = wb_token_access_profile(token)
+        if self.feature in access["capabilities"]:
+            return True
+
+        missing = access["missing_by_feature"].get(self.feature, [])
+        suffix = f" Не хватает: {', '.join(missing)}." if missing else ""
+        self.message = f"У токена «{token.token_name}» недостаточно прав для этого инструмента.{suffix}"
+        return False
 
 
 def feature_permission(feature):

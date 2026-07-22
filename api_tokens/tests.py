@@ -15,6 +15,7 @@ from common.wb_api import (
     resolve_wb_seller_id,
     resolve_wb_seller_id_from_token_value,
     validate_glado_wb_token,
+    wb_token_access_profile,
 )
 from glado_project.frontend_api import build_article_suggestions, get_all_wb_articles, get_base_options
 
@@ -63,6 +64,18 @@ class WBTokenPermissionTests(TestCase):
         self.assertIn("Цены и скидки", info["missing_categories"])
         with self.assertRaisesMessage(ValidationError, "отсутствуют категории"):
             validate_glado_wb_token(token)
+
+    def test_partial_personal_token_can_be_inspected_for_individual_tools(self):
+        info = validate_glado_wb_token(
+            make_wb_token(categories=["Аналитика"]),
+            require_full_access=False,
+        )
+
+        access = wb_token_access_profile(info)
+        self.assertFalse(access["full_access"])
+        self.assertIn("search_seo", access["capabilities"])
+        self.assertNotIn("autobidder", access["capabilities"])
+        self.assertIn("Продвижение", access["missing_categories"])
 
     @patch("common.wb_api.get_wb_seller_info", return_value={"sid": "seller-id-from-api"})
     def test_seller_id_is_parsed_from_wb_seller_info(self, seller_info_mock):
@@ -282,3 +295,53 @@ class TokenSellerIDPersistenceTests(TestCase):
         self.assertEqual(token.seller_id, "seller-uuid-from-wb")
         self.assertEqual(token.articul_numbers, [12345678])
         seller_id_mock.assert_called_once_with(token.wb_api_token)
+
+    @patch("glado_project.frontend_api.schedule_token_initial_sync")
+    @patch("glado_project.frontend_api.resolve_wb_seller_id_from_token_value", return_value="limited-seller")
+    @patch("glado_project.frontend_api.get_all_wb_articles")
+    @patch("glado_project.frontend_api.check_redis_connection", return_value=True)
+    def test_partial_token_is_saved_with_warning_and_without_full_sync(
+        self,
+        _redis_mock,
+        articles_mock,
+        _seller_id_mock,
+        sync_mock,
+    ):
+        response = self.client.post(
+            "/api/frontend/tokens/",
+            {
+                "api_token_wb": make_wb_token(categories=["Аналитика"]),
+                "token_name": "Ограниченный",
+                "has_jem": False,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertIn("ограниченными правами", response.json()["message"])
+        self.assertTrue(response.json()["warning"])
+        token = UserWBToken.objects.get(user=self.user, token_name="Ограниченный")
+        self.assertEqual(token.initial_sync_status, "completed")
+        self.assertIn("search_seo", response.json()["token"]["capabilities"])
+        self.assertNotIn("autobidder", response.json()["token"]["capabilities"])
+        self.assertEqual(
+            response.json()["token"]["feature_missing_permissions"]["autobidder"],
+            ["Продвижение"],
+        )
+        articles_mock.assert_not_called()
+        sync_mock.assert_not_called()
+
+    def test_selected_partial_token_is_rejected_by_the_tool_permission(self):
+        token = UserWBToken.objects.create(
+            user=self.user,
+            token_name="Только аналитика",
+            wb_api_token=make_wb_token(categories=["Аналитика"]),
+            token_permissions=["Аналитика"],
+        )
+
+        response = self.client.get(f"/api/frontend/tools/autobidder/rules/?token_id={token.id}")
+
+        self.assertEqual(response.status_code, 403)
+        message = response.json().get("detail") or response.json().get("error", "")
+        self.assertIn("недостаточно прав", message)
+        self.assertIn(token.token_name, message)
