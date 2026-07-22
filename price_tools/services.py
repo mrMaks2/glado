@@ -11,7 +11,12 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from common.wb_api import WBAPIError, get_accessible_wb_tokens, is_demo_token, number, resolve_wb_seller_id, wb_request
-from common.wb_dom_parser import DEFAULT_USER_AGENT, WBDOMParserError, parse_wb_dom_prices
+from common.wb_dom_parser import (
+    DEFAULT_USER_AGENT,
+    WBDOMParserError,
+    parse_wb_dom_prices,
+    parse_wb_dom_prices_batch,
+)
 from accounts.entitlements import plan_limit
 from catalog.services import normalized_article_ids
 from statistics_app.models import Statics
@@ -27,6 +32,7 @@ PUBLIC_CARD_DETAIL_URL = "https://card.wb.ru/cards/v4/detail"
 UPLOAD_PRICES_URL = "https://discounts-prices-api.wildberries.ru/api/v2/upload/task"
 PRICE_CACHE_TIMEOUT = int(os.getenv("WB_REPRICER_CACHE_TTL", "3600"))
 REPRICER_LOCK_KEY = "price_tools:hourly_repricer:lock"
+_DOM_ROWS_UNSET = object()
 
 
 def _int_env(name, default):
@@ -163,12 +169,7 @@ def resolve_cabinet_dom_seller_id(token):
     return Counter(seller_ids).most_common(1)[0][0] if seller_ids else ""
 
 
-def fetch_dom_price_rows(user, token):
-    seller_id = resolve_cabinet_dom_seller_id(token)
-    if not seller_id:
-        raise WBDOMParserError("cabinet_seller_not_found")
-
-    parsed_rows = parse_wb_dom_prices(seller_id=seller_id)
+def serialize_dom_price_rows(user, token, parsed_rows):
     names = product_names(user, token)
     rows = []
     for article, row in parsed_rows.items():
@@ -185,6 +186,15 @@ def fetch_dom_price_rows(user, token):
             }
         )
     return rows
+
+
+def fetch_dom_price_rows(user, token):
+    seller_id = resolve_cabinet_dom_seller_id(token)
+    if not seller_id:
+        raise WBDOMParserError("cabinet_seller_not_found")
+
+    parsed_rows = parse_wb_dom_prices(seller_id=seller_id)
+    return serialize_dom_price_rows(user, token, parsed_rows)
 
 
 def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None):
@@ -242,17 +252,26 @@ def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None):
     return rows
 
 
-def fetch_price_rows(user, token, payload=None, *, max_articles=None):
+def fetch_price_rows(
+    user,
+    token,
+    payload=None,
+    *,
+    max_articles=None,
+    dom_rows_override=_DOM_ROWS_UNSET,
+    dom_error_override=None,
+):
     article_ids = known_articles(user, token, payload, max_articles=max_articles)
     names = product_names(user, token)
-    dom_rows = []
-    dom_error = None
+    dom_rows = [] if dom_rows_override is _DOM_ROWS_UNSET else list(dom_rows_override or [])
+    dom_error = dom_error_override
 
-    try:
-        dom_rows = fetch_dom_price_rows(user, token)
-    except WBDOMParserError as exc:
-        dom_error = exc
-        logger.warning("WB DOM failed for token %s, using Prices API fallback: %s", token.id, exc)
+    if dom_rows_override is _DOM_ROWS_UNSET:
+        try:
+            dom_rows = fetch_dom_price_rows(user, token)
+        except WBDOMParserError as exc:
+            dom_error = exc
+            logger.warning("WB DOM failed for token %s, using Prices API fallback: %s", token.id, exc)
 
     dom_map = {str(row.get("article")): row for row in dom_rows}
     missing_articles = [article for article in article_ids if str(article) not in dom_map]
@@ -326,24 +345,68 @@ def release_hourly_repricer_lock(lock_id):
         cache.delete(REPRICER_LOCK_KEY)
 
 
-def hourly_reprice_active_tokens():
+def hourly_reprice_active_tokens(token_ids=None):
     from api_tokens.models import UserWBToken
 
     max_tokens = _int_env("WB_REPRICER_MAX_TOKENS", 0)
     max_articles = _int_env("WB_REPRICER_MAX_ARTICLES", 120)
 
     tokens = UserWBToken.objects.get_active_tokens().select_related("user").order_by("id")
+    if token_ids is not None:
+        tokens = tokens.filter(id__in=list(token_ids))
     if max_tokens > 0:
         tokens = tokens[:max_tokens]
 
+    tokens = list(tokens)
+    token_sellers = {}
+    seller_ids = []
+    for token in tokens:
+        if is_demo_token(token):
+            continue
+        seller_id = resolve_cabinet_dom_seller_id(token)
+        token_sellers[token.id] = seller_id
+        if seller_id and seller_id not in seller_ids:
+            seller_ids.append(seller_id)
+
+    batch_by_seller = {}
+    if seller_ids:
+        try:
+            batch = parse_wb_dom_prices_batch(seller_ids)
+            batch_by_seller = {item["seller_id"]: item for item in batch.get("results", [])}
+        except Exception as exc:
+            logger.exception("WB DOM cabinet batch failed; using Prices API fallback")
+            batch_by_seller = {
+                seller_id: {"status": "error", "error": str(exc), "rows": {}}
+                for seller_id in seller_ids
+            }
+
     results = []
+    deferred_token_ids = []
     for token in tokens:
         if is_demo_token(token):
             results.append({"token_id": token.id, "skipped": "demo"})
             continue
 
         try:
-            rows, source, api_error = fetch_price_rows(token.user, token, max_articles=max_articles)
+            seller_id = token_sellers.get(token.id, "")
+            batch_entry = batch_by_seller.get(seller_id, {})
+            raw_dom_rows = batch_entry.get("rows") or {}
+            dom_rows = serialize_dom_price_rows(token.user, token, raw_dom_rows)
+            dom_error = None
+            if not seller_id:
+                dom_error = WBDOMParserError("cabinet_seller_not_found")
+            elif batch_entry.get("status") in {"deferred", "error"}:
+                dom_error = WBDOMParserError(batch_entry.get("error") or batch_entry.get("state") or "wb_dom_failed")
+            if batch_entry.get("status") == "deferred":
+                deferred_token_ids.append(token.id)
+
+            rows, source, api_error = fetch_price_rows(
+                token.user,
+                token,
+                max_articles=max_articles,
+                dom_rows_override=dom_rows,
+                dom_error_override=dom_error,
+            )
             cache_repricer_rows(token, rows, source=source)
             result = {"token_id": token.id, "rows": len(rows), "source": source}
             if api_error:
@@ -358,6 +421,7 @@ def hourly_reprice_active_tokens():
 
     return {
         "processed": len(results),
+        "deferred_token_ids": deferred_token_ids,
         "results": results,
     }
 
@@ -654,7 +718,7 @@ def upload_reprice_task(rule, decisions):
     return wb_request("POST", UPLOAD_PRICES_URL, rule.token.wb_api_token, json=payload, timeout=40, expected=(200,))
 
 
-def run_repricer_rule(rule, *, dry_run=True, prepared=None):
+def run_repricer_rule(rule, *, dry_run=True, prepared=None, use_cached_prices=False):
     article_rules = [item for item in sync_repricer_article_rules(rule) if item.is_enabled]
     article_ids = [item.article_id for item in article_rules]
     if not article_rules:
@@ -669,11 +733,25 @@ def run_repricer_rule(rule, *, dry_run=True, prepared=None):
         price_source = prepared.get("price_source") or "wb_dom"
         price_source_error = prepared.get("price_source_error") or ""
     else:
-        rows, price_source, price_source_error = fetch_price_rows(
-            rule.user,
-            rule.token,
-            {"article_ids": article_ids},
-        )
+        cached = get_cached_repricer_rows(rule.token) if use_cached_prices else None
+        if cached:
+            rows = list(cached.get("rows") or [])
+            price_source = cached.get("source") or "wb_dom"
+            price_source_error = ""
+        elif use_cached_prices:
+            return {
+                "decisions": [],
+                "status": "skipped",
+                "external_error": "Нет обновлённых цен после пакетного прохода",
+                "price_source": "wb_dom",
+                "price_source_error": "scheduled_price_cache_missing",
+            }
+        else:
+            rows, price_source, price_source_error = fetch_price_rows(
+                rule.user,
+                rule.token,
+                {"article_ids": article_ids},
+            )
         row_map = {str(row.get("article")): row for row in rows}
         costs = cost_map_for_articles(rule.user, article_ids)
         decisions = []
@@ -745,7 +823,7 @@ def process_enabled_repricer_rules():
     for rule in rules:
         try:
             policy = policy_for_token(rule.token, "repricer")
-            preview = run_repricer_rule(rule, dry_run=True)
+            preview = run_repricer_rule(rule, dry_run=True, use_cached_prices=True)
             entity_changes = [
                 {
                     "entity_id": item.get("article_id"),

@@ -61,7 +61,8 @@ app.conf.update(
     task_annotations={
         'statistics_app.tasks.*': {'soft_time_limit': 1700, 'time_limit': 1800},
         'leftovers.tasks.*': {'soft_time_limit': 3500, 'time_limit': 3600},
-        'price_tools.tasks.*': {'soft_time_limit': 240, 'time_limit': 300},
+        # A 100-cabinet DOM batch is intentionally rate-limited to 10 navigations/minute.
+        'price_tools.tasks.*': {'soft_time_limit': 1100, 'time_limit': 1200},
         'promotion_tools.tasks.*': {'soft_time_limit': 240, 'time_limit': 300},
         'feedback_tools.tasks.*': {'soft_time_limit': 240, 'time_limit': 300},
         'ab_tests.tasks.*': {'soft_time_limit': 850, 'time_limit': 900},

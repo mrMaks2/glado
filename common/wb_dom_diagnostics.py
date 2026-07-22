@@ -1,28 +1,6 @@
 import time
-from contextlib import suppress
 
 from . import wb_dom_parser
-
-
-PRODUCT_CARD_SELECTORS = (
-    "xpath://article[contains(@class, 'product-card') and contains(@class, 'j-card-item')]",
-    "xpath://article[contains(@class, 'product-card')]",
-)
-BLOCK_PAGE_MARKERS = (
-    "подтвердите, что вы не робот",
-    "подозрительная активность",
-    "доступ ограничен",
-    "слишком много запросов",
-    "too many requests",
-)
-
-
-def _body_text(page, limit=1200):
-    with suppress(Exception):
-        body = page.ele("tag:body", timeout=2)
-        if body:
-            return str(body.text or "")[:limit]
-    return ""
 
 
 def page_dom_diagnostics(page):
@@ -33,35 +11,23 @@ def page_dom_diagnostics(page):
             "page_state": "browser_not_started",
         }
 
-    url = ""
-    title = ""
-    ready_state = ""
-    user_agent = ""
-    html_length = 0
-    product_card_count = 0
-    with suppress(Exception):
-        url = str(page.url or "")[:2000]
-    with suppress(Exception):
-        title = str(page.title or "")[:500]
-    with suppress(Exception):
-        ready_state = str(page.run_js("return document.readyState || ''") or "")[:30]
-    with suppress(Exception):
-        user_agent = str(page.run_js("return navigator.userAgent || ''") or "")[:1000]
-    with suppress(Exception):
-        html_length = int(page.run_js("return document.documentElement?.outerHTML?.length || 0") or 0)
-    for selector in PRODUCT_CARD_SELECTORS:
-        with suppress(Exception):
-            product_card_count = max(product_card_count, len(page.eles(selector, timeout=0.2) or []))
-        if product_card_count:
-            break
-
-    body_preview = " ".join(_body_text(page).split())
-    lowered_body = body_preview.lower()
-    if any(marker in lowered_body for marker in BLOCK_PAGE_MARKERS):
+    try:
+        snapshot = wb_dom_parser.dom_snapshot(page)
+    except Exception:
+        snapshot = {}
+    url = str(snapshot.get("url") or getattr(page, "url", "") or "")[:2000]
+    title = str(snapshot.get("title") or getattr(page, "title", "") or "")[:500]
+    ready_state = str(snapshot.get("readyState") or "")[:30]
+    user_agent = str(snapshot.get("userAgent") or getattr(page, "_glado_user_agent", "") or "")[:1000]
+    html_length = int(snapshot.get("htmlLength") or 0)
+    product_card_count = len(snapshot.get("cards") or [])
+    body_preview = " ".join(str(snapshot.get("bodyText") or "")[:1200].split())
+    state = wb_dom_parser.classify_dom_snapshot(snapshot)
+    if state == "blocked":
         page_state = "wb_block_page"
-    elif product_card_count:
+    elif state == "cards_found":
         page_state = "product_cards_found"
-    elif "загружаем" in lowered_body:
+    elif state == "loading":
         page_state = "wb_page_stuck_loading"
     elif ready_state or html_length or body_preview:
         page_state = "dom_open_no_cards"

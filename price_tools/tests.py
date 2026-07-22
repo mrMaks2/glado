@@ -22,13 +22,14 @@ from .services import (
     fetch_price_rows,
     fetch_wb_prices_api_rows,
     get_or_create_repricer_rule,
+    hourly_reprice_active_tokens,
     known_articles,
     resolve_cabinet_dom_seller_id,
     run_repricer_rule,
     serialize_repricer_rule,
     update_repricer_rule,
 )
-from .tasks import execute_repricer_rollback, run_wb_dom_diagnostic
+from .tasks import execute_repricer_rollback, run_hourly_repricer, run_wb_dom_diagnostic
 
 
 class RepricerPriceSourceTests(SimpleTestCase):
@@ -185,21 +186,103 @@ class RepricerPriceSourceTests(SimpleTestCase):
         self.assertEqual(result["new_price"], Decimal("123.45"))
         self.assertEqual(result["new_base_price"], Decimal("123.45"))
 
+    @patch("price_tools.services.cache_repricer_rows")
+    @patch("price_tools.services.product_names", return_value={})
+    @patch("price_tools.services.known_articles", return_value=["101"])
+    @patch("price_tools.services.resolve_cabinet_dom_seller_id", return_value="77")
+    @patch("price_tools.services.is_demo_token", return_value=False)
+    @patch("price_tools.services.parse_wb_dom_prices_batch")
+    @patch("api_tokens.models.UserWBToken.objects.get_active_tokens")
+    def test_hourly_refresh_parses_cabinets_in_one_browser_batch(
+        self,
+        active_tokens_mock,
+        batch_mock,
+        _demo_mock,
+        _seller_mock,
+        _articles_mock,
+        _names_mock,
+        cache_mock,
+    ):
+        token = SimpleNamespace(id=7, user=SimpleNamespace(), articul_numbers=[101], wb_api_token="token")
+        queryset = active_tokens_mock.return_value
+        queryset.select_related.return_value.order_by.return_value = [token]
+        batch_mock.return_value = {
+            "results": [
+                {
+                    "seller_id": "77",
+                    "status": "success",
+                    "rows": {"101": {"article": "101", "price": 100, "discounted_price": 100}},
+                }
+            ]
+        }
+
+        report = hourly_reprice_active_tokens()
+
+        batch_mock.assert_called_once_with(["77"])
+        self.assertEqual(report["processed"], 1)
+        self.assertEqual(report["deferred_token_ids"], [])
+        cache_mock.assert_called_once()
+
+    @patch("price_tools.tasks.retry_deferred_wb_dom.apply_async")
+    @patch("price_tools.tasks.process_enabled_repricer_rules", return_value={"processed": 0})
+    @patch(
+        "price_tools.tasks.hourly_reprice_active_tokens",
+        return_value={"processed": 1, "deferred_token_ids": [7], "results": []},
+    )
+    @patch("price_tools.tasks.release_hourly_repricer_lock")
+    @patch("price_tools.tasks.acquire_hourly_repricer_lock", return_value="lock")
+    def test_hourly_refresh_schedules_deferred_retry_after_main_flow(
+        self,
+        _acquire_mock,
+        _release_mock,
+        _refresh_mock,
+        _rules_mock,
+        retry_mock,
+    ):
+        run_hourly_repricer.run()
+
+        retry_mock.assert_called_once_with(args=[[7]])
+
 
 class WBDOMParserCompatibilityTests(SimpleTestCase):
-    @patch("common.wb_dom_parser.random.choice", side_effect=lambda values: values[0])
+    @patch("common.wb_dom_parser.browser_major_version", return_value=150)
     @patch("common.wb_dom_parser.UserAgent")
-    def test_restored_user_agent_rotation_configuration_is_preserved(self, user_agent_class_mock, _choice_mock):
-        user_agent_class_mock.return_value = SimpleNamespace(chrome="chrome-ua", edge="edge-ua")
+    def test_user_agent_rotation_matches_installed_chromium(self, user_agent_class_mock, _version_mock):
+        user_agent_class_mock.return_value = SimpleNamespace(
+            random=(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+            )
+        )
 
         user_agent = wb_dom_parser.get_user_agent()
 
-        self.assertEqual(user_agent, "chrome-ua")
+        self.assertIn("Chrome/150.0.0.0", user_agent)
         user_agent_class_mock.assert_called_once_with(
-            browsers=["chrome", "edge"],
-            os=["windows", "linux"],
-            platforms="pc",
+            browsers=["Chrome", "Edge"],
+            os=["Windows"],
+            platforms=["desktop"],
         )
+
+    @patch(
+        "common.wb_dom_parser.get_user_agent",
+        return_value=(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+        ),
+    )
+    def test_browser_sessions_never_repeat_the_same_user_agent(self, _user_agent_mock):
+        previous = wb_dom_parser._LAST_SESSION_USER_AGENT
+        wb_dom_parser._LAST_SESSION_USER_AGENT = ""
+        try:
+            first = wb_dom_parser.get_session_user_agent(150)
+            second = wb_dom_parser.get_session_user_agent(150)
+        finally:
+            wb_dom_parser._LAST_SESSION_USER_AGENT = previous
+
+        self.assertNotEqual(first, second)
+        self.assertIn("Chrome/150.0.0.0", first)
+        self.assertIn("Chrome/150.0.0.0", second)
 
     @patch("common.wb_dom_parser.parse_seller_page")
     @patch("common.wb_dom_parser.make_browser")
@@ -237,21 +320,153 @@ class WBDOMParserCompatibilityTests(SimpleTestCase):
 
     @patch("common.wb_dom_parser._reap_browser_processes")
     @patch("common.wb_dom_parser._expand_process_tree", return_value={101: 123.0})
-    def test_browser_cleanup_preserves_profile_and_reaps_tracked_processes(self, _expand_mock, reap_mock):
+    def test_browser_cleanup_deletes_temporary_profile_and_reaps_tracked_processes(self, _expand_mock, reap_mock):
         page = MagicMock()
         page._glado_browser_processes = {101: 123.0}
+        page._glado_delete_browser_data = True
+
+        wb_dom_parser.close_browser(page)
+
+        page.quit.assert_called_once_with(timeout=2.0, force=True, del_data=True)
+        reap_mock.assert_called_once_with({101: 123.0})
+
+    @patch("common.wb_dom_parser._reap_browser_processes")
+    @patch("common.wb_dom_parser._expand_process_tree", return_value={})
+    def test_browser_cleanup_preserves_explicit_profile(self, _expand_mock, _reap_mock):
+        page = MagicMock()
+        page._glado_delete_browser_data = False
 
         wb_dom_parser.close_browser(page)
 
         page.quit.assert_called_once_with(timeout=2.0, force=True, del_data=False)
-        reap_mock.assert_called_once_with({101: 123.0})
+
+    def test_seller_page_extracts_cards_with_single_dom_snapshot_per_poll(self):
+        page = MagicMock()
+        first = {
+            "bodyText": "Каталог продавца",
+            "height": 1000,
+            "cards": [
+                {
+                    "article": "101",
+                    "productName": "Первый",
+                    "priceText": "100 ₽",
+                    "fullText": "100 ₽",
+                }
+            ],
+        }
+        second = {
+            "bodyText": "Каталог продавца",
+            "height": 2000,
+            "cards": first["cards"]
+            + [
+                {
+                    "article": "102",
+                    "productName": "Второй",
+                    "priceText": "200 ₽",
+                    "fullText": "200 ₽",
+                }
+            ],
+        }
+        page.run_js.side_effect = [first, second, second]
+
+        with patch("common.wb_dom_parser.time.sleep"):
+            rows = wb_dom_parser.parse_seller_page(page, "77", max_scrolls=3)
+
+        self.assertEqual(set(rows), {"101", "102"})
+        page.get.assert_called_once_with(
+            "https://www.wildberries.ru/seller/77",
+            retry=0,
+            timeout=6.0,
+        )
+        self.assertEqual(page.run_js.call_count, 3)
+        page.eles.assert_not_called()
+
+    def test_blocked_page_is_deferred_without_immediate_retry(self):
+        page = MagicMock()
+        page.run_js.return_value = {
+            "bodyText": "Что-то не так... Подозрительная активность. captcha-support@wb.ru",
+            "cards": [],
+        }
+
+        with self.assertRaisesMessage(wb_dom_parser.WBDOMPageStateError, "wb_block_page"):
+            wb_dom_parser.parse_seller_page(page, "77", max_scrolls=0)
+
+        page.get.assert_called_once()
+        self.assertEqual(page.run_js.call_count, 1)
+
+    @patch("common.wb_dom_parser.NavigationRateLimiter.wait")
+    @patch("common.wb_dom_parser.parse_seller_page")
+    @patch("common.wb_dom_parser.close_browser")
+    @patch("common.wb_dom_parser.make_browser")
+    def test_batch_reuses_browser_for_fifteen_cabinets(
+        self,
+        make_browser_mock,
+        close_browser_mock,
+        parse_seller_mock,
+        _rate_wait_mock,
+    ):
+        pages = [MagicMock(), MagicMock()]
+        pages[0]._glado_user_agent = "ua-1"
+        pages[1]._glado_user_agent = "ua-2"
+        make_browser_mock.side_effect = pages
+        parse_seller_mock.return_value = {"101": {"article": "101"}}
+
+        report = wb_dom_parser.parse_wb_dom_prices_batch(
+            [str(index) for index in range(16)],
+            session_size=15,
+        )
+
+        self.assertEqual(report["processed"], 16)
+        self.assertEqual(report["sessions"], 2)
+        self.assertEqual(make_browser_mock.call_count, 2)
+        self.assertEqual([item["user_agent"] for item in report["results"][:15]], ["ua-1"] * 15)
+        self.assertEqual(report["results"][15]["user_agent"], "ua-2")
+        self.assertEqual(close_browser_mock.call_count, 2)
+
+    @patch("common.wb_dom_parser.NavigationRateLimiter.wait")
+    @patch(
+        "common.wb_dom_parser.parse_seller_page",
+        side_effect=wb_dom_parser.WBDOMPageStateError("wb_block_page"),
+    )
+    @patch("common.wb_dom_parser.close_browser")
+    @patch("common.wb_dom_parser.make_browser")
+    def test_batch_puts_blocked_page_into_deferred_queue(
+        self,
+        make_browser_mock,
+        close_browser_mock,
+        parse_seller_mock,
+        _rate_wait_mock,
+    ):
+        report = wb_dom_parser.parse_wb_dom_prices_batch(["77"], session_size=10)
+
+        self.assertEqual(report["deferred_seller_ids"], ["77"])
+        self.assertEqual(report["results"][0]["status"], "deferred")
+        parse_seller_mock.assert_called_once()
+        make_browser_mock.assert_called_once()
+        close_browser_mock.assert_called_once()
+
+    def test_navigation_rate_is_evenly_limited_to_ten_per_minute(self):
+        clock = [0.0]
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        limiter = wb_dom_parser.NavigationRateLimiter(10)
+        with patch("common.wb_dom_parser.time.monotonic", side_effect=lambda: clock[0]), patch(
+            "common.wb_dom_parser.time.sleep", side_effect=advance
+        ) as sleep_mock:
+            limiter.wait()
+            limiter.wait()
+            limiter.wait()
+
+        self.assertEqual([call.args[0] for call in sleep_mock.call_args_list], [6.0, 6.0])
 
     @patch("common.wb_dom_parser._reap_browser_processes")
     @patch(
         "common.wb_dom_parser._child_process_snapshot",
         side_effect=[{100: 1.0}, {100: 1.0, 101: 2.0}],
     )
-    @patch("common.wb_dom_parser.get_user_agent", return_value="test-ua")
+    @patch("common.wb_dom_parser.get_session_user_agent", return_value="test-ua")
     @patch("common.wb_dom_parser.get_chromium_options")
     @patch("common.wb_dom_parser.ChromiumPage", side_effect=RuntimeError("start failed"))
     def test_browser_process_is_reaped_when_chromium_start_fails(
@@ -273,9 +488,13 @@ class WBDOMDiagnosticTests(SimpleTestCase):
         page = MagicMock()
         page.url = "https://www.wildberries.ru/seller/77"
         page.title = "Wildberries"
-        page.run_js.side_effect = ["complete", "diagnostic-ua", 12000]
-        page.eles.return_value = [object()]
-        page.ele.return_value = SimpleNamespace(text="Загружаем товары")
+        page.run_js.return_value = {
+            "readyState": "complete",
+            "userAgent": "diagnostic-ua",
+            "htmlLength": 12000,
+            "bodyText": "Загружаем товары",
+            "cards": [{"article": "101"}],
+        }
 
         snapshot = page_dom_diagnostics(page)
 

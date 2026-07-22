@@ -97,6 +97,11 @@ def run_wb_dom_diagnostic(actor_id, *, token_id=None, seller_id="", request_id="
 
 
 @shared_task
+def retry_deferred_wb_dom(token_ids):
+    return hourly_reprice_active_tokens(token_ids=token_ids)
+
+
+@shared_task
 def run_hourly_repricer():
     lock_id = acquire_hourly_repricer_lock()
     if not lock_id:
@@ -105,6 +110,9 @@ def run_hourly_repricer():
     try:
         price_refresh = hourly_reprice_active_tokens()
         rules = process_enabled_repricer_rules()
+        deferred_token_ids = price_refresh.get("deferred_token_ids") or []
+        if deferred_token_ids:
+            retry_deferred_wb_dom.apply_async(args=[deferred_token_ids])
         return {"price_refresh": price_refresh, "repricer_rules": rules}
     finally:
         release_hourly_repricer_lock(lock_id)

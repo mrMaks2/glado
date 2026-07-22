@@ -1,9 +1,14 @@
 import logging
 import os
-import random
 import re
+import shutil
+import subprocess
+import tempfile
+import threading
 import time
 from contextlib import suppress
+from functools import lru_cache
+from pathlib import Path
 
 try:
     from DrissionPage import ChromiumOptions, ChromiumPage
@@ -30,6 +35,74 @@ DEFAULT_USER_AGENT = (
     "Chrome/126.0.0.0 Safari/537.36"
 )
 
+DEFAULT_SESSION_SIZE = 15
+DEFAULT_MAX_TRANSITIONS_PER_MINUTE = 10
+DEFAULT_PAGE_TIMEOUT = 6.0
+DEFAULT_SCROLL_PAUSE = 0.25
+
+BLOCK_PAGE_MARKERS = (
+    "подтвердите, что вы не робот",
+    "подозрительная активность",
+    "доступ ограничен",
+    "слишком много запросов",
+    "captcha-support@wb.ru",
+    "too many requests",
+)
+EMPTY_PAGE_MARKERS = (
+    "у продавца пока нет товаров",
+    "товаров пока нет",
+    "ничего не найдено",
+    "ничего не нашлось",
+)
+LOADING_PAGE_MARKERS = (
+    "загружаем товары",
+    "идёт загрузка",
+    "идет загрузка",
+)
+
+DOM_SNAPSHOT_SCRIPT = r"""
+const selectors = [
+    'article.product-card.j-card-item[data-nm-id]',
+    'article.product-card[data-nm-id]',
+    'article[data-nm-id]'
+];
+const nodes = [];
+const seenNodes = new Set();
+for (const selector of selectors) {
+    for (const node of document.querySelectorAll(selector)) {
+        if (!seenNodes.has(node)) {
+            seenNodes.add(node);
+            nodes.push(node);
+        }
+    }
+}
+const cards = nodes.map((card) => {
+    const priceNode = card.querySelector(
+        'ins.price__lower-price.wallet-price, ' +
+        '[class*="wallet-price"], ' +
+        '[class*="price__lower-price"], ' +
+        '[class*="product-card__price"]'
+    );
+    const nameNode = card.querySelector('[class*="product-card__name"]');
+    return {
+        article: String(card.getAttribute('data-nm-id') || '').trim(),
+        productName: String(nameNode?.textContent || '').trim(),
+        priceText: String(priceNode?.textContent || '').trim(),
+        fullText: String(card.innerText || card.textContent || '').trim()
+    };
+});
+return {
+    readyState: String(document.readyState || ''),
+    title: String(document.title || ''),
+    url: String(location.href || ''),
+    userAgent: String(navigator.userAgent || ''),
+    htmlLength: Number(document.documentElement?.outerHTML?.length || 0),
+    bodyText: String(document.body?.innerText || '').slice(0, 5000),
+    height: Number(document.documentElement?.scrollHeight || 0),
+    cards: cards
+};
+"""
+
 DEFAULT_CHROME_PATHS = (
     "/usr/bin/chromium",
     "/usr/bin/chromium-browser",
@@ -43,6 +116,16 @@ DISCOUNT_RE = re.compile(r"[−-]\s*(\d{1,3})\s*%")
 
 class WBDOMParserError(Exception):
     pass
+
+
+class WBDOMPageStateError(WBDOMParserError):
+    def __init__(self, state):
+        self.state = str(state or "wb_dom_not_ready")
+        super().__init__(self.state)
+
+
+_USER_AGENT_LOCK = threading.Lock()
+_LAST_SESSION_USER_AGENT = ""
 
 
 def find_browser_path():
@@ -64,15 +147,71 @@ def browser_profile_path():
     return f"/tmp/glado-wb-browser-profile-{os.getpid()}"
 
 
-def get_user_agent():
-    if UserAgent is None:
-        return DEFAULT_USER_AGENT
+@lru_cache(maxsize=4)
+def browser_major_version(browser_path=""):
+    path = browser_path or find_browser_path()
+    if not path:
+        return 0
     try:
-        ua = UserAgent(browsers=["chrome", "edge"], os=["windows", "linux"], platforms="pc")
-        return random.choice([ua.chrome, ua.edge])
+        completed = subprocess.run(
+            [path, "--version"],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=3,
+        )
+        match = re.search(r"\b(\d{2,3})\.\d+", f"{completed.stdout} {completed.stderr}")
+        return int(match.group(1)) if match else 0
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0
+
+
+def _compatible_user_agent(value, browser_major=0):
+    user_agent = " ".join(str(value or "").split())
+    if not user_agent:
+        user_agent = DEFAULT_USER_AGENT
+    if browser_major:
+        version = f"{int(browser_major)}.0.0.0"
+        user_agent = re.sub(r"Chrome/\d+(?:\.\d+){1,3}", f"Chrome/{version}", user_agent)
+        user_agent = re.sub(r"Edg/\d+(?:\.\d+){1,3}", f"Edg/{version}", user_agent)
+    return user_agent
+
+
+def get_user_agent(browser_major=None):
+    major = browser_major_version() if browser_major is None else int(browser_major or 0)
+    if UserAgent is None:
+        return _compatible_user_agent(DEFAULT_USER_AGENT, major)
+    try:
+        ua = UserAgent(
+            browsers=["Chrome", "Edge"],
+            os=["Windows"],
+            platforms=["desktop"],
+        )
+        return _compatible_user_agent(ua.random, major)
     except Exception as exc:
         logger.info("fake_useragent fallback: %s", exc)
-        return DEFAULT_USER_AGENT
+        return _compatible_user_agent(DEFAULT_USER_AGENT, major)
+
+
+def get_session_user_agent(browser_major=None):
+    global _LAST_SESSION_USER_AGENT
+
+    major = browser_major_version() if browser_major is None else int(browser_major or 0)
+    with _USER_AGENT_LOCK:
+        candidate = ""
+        for _ in range(8):
+            candidate = get_user_agent(major)
+            if candidate != _LAST_SESSION_USER_AGENT:
+                break
+        if candidate == _LAST_SESSION_USER_AGENT:
+            edge_pattern = r"\s+Edg/\d+(?:\.\d+){1,3}"
+            if re.search(edge_pattern, candidate):
+                candidate = re.sub(edge_pattern, "", candidate)
+            else:
+                version = f"{major or 126}.0.0.0"
+                candidate = f"{candidate} Edg/{version}"
+        _LAST_SESSION_USER_AGENT = candidate
+        return candidate
 
 
 def get_chromium_options():
@@ -84,9 +223,10 @@ def get_chromium_options():
     if browser_path:
         options.set_browser_path(browser_path)
 
-    profile_path = browser_profile_path()
-    os.makedirs(profile_path, exist_ok=True)
-    options.set_argument(f"--user-data-dir={profile_path}")
+    configured_profile = os.getenv("CHROME_USER_DATA_DIR") or os.getenv("WB_BROWSER_PROFILE_DIR")
+    if configured_profile:
+        os.makedirs(configured_profile, exist_ok=True)
+        options.set_argument(f"--user-data-dir={configured_profile}")
 
     for argument in (
         "--headless=new",
@@ -167,16 +307,6 @@ def parse_price_text(text):
     }
 
 
-def first_text(element, selectors):
-    for selector in selectors:
-        with suppress(Exception):
-            found = element.ele(selector, timeout=2)
-            text = found.text.strip() if found else ""
-            if text:
-                return text
-    return ""
-
-
 def _browser_exit_timeout():
     try:
         return max(0.1, float(os.getenv("WB_DOM_BROWSER_EXIT_TIMEOUT", "2")))
@@ -246,7 +376,7 @@ def make_browser():
     if ChromiumPage is None:
         raise WBDOMParserError("DrissionPage is not installed")
     options = get_chromium_options()
-    user_agent = get_user_agent()
+    user_agent = get_session_user_agent(browser_major_version(find_browser_path()))
     options.set_argument(f"--user-agent={user_agent}")
     processes_before = _child_process_snapshot()
     try:
@@ -268,6 +398,12 @@ def make_browser():
             pid: created_at for pid, created_at in processes_after.items() if processes_before.get(pid) != created_at
         }
     with suppress(Exception):
+        page._glado_delete_browser_data = not bool(
+            os.getenv("CHROME_USER_DATA_DIR") or os.getenv("WB_BROWSER_PROFILE_DIR")
+        )
+        page._glado_user_agent = user_agent
+        page._glado_browser_profile_path = str(page.browser.user_data_path or "")
+    with suppress(Exception):
         page.set.user_agent(user_agent)
     setup_browser_properties(page)
     return page
@@ -278,8 +414,15 @@ def close_browser(page):
         return
 
     processes = _expand_process_tree(getattr(page, "_glado_browser_processes", {}))
+    delete_browser_data = bool(getattr(page, "_glado_delete_browser_data", True))
+    raw_profile_path = getattr(page, "_glado_browser_profile_path", "")
+    profile_path = os.fspath(raw_profile_path) if isinstance(raw_profile_path, (str, Path)) else ""
     try:
-        page.quit(timeout=_browser_exit_timeout(), force=True, del_data=False)
+        page.quit(
+            timeout=_browser_exit_timeout(),
+            force=True,
+            del_data=delete_browser_data,
+        )
     except TypeError:
         with suppress(Exception):
             page.quit()
@@ -288,18 +431,144 @@ def close_browser(page):
     finally:
         with suppress(Exception):
             _reap_browser_processes(processes)
+        if delete_browser_data:
+            _remove_temporary_profile(profile_path)
 
 
-def gradual_scroll(page, scroll_pixels=1800, pause=0.8, max_scrolls=12):
-    last_height = None
-    for _ in range(max_scrolls):
+def _remove_temporary_profile(profile_path):
+    if not profile_path:
+        return
+    try:
+        path = Path(profile_path).resolve()
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        relative = path.relative_to(temp_root)
+    except (OSError, ValueError):
+        logger.warning("Refusing to remove browser profile outside the temporary directory: %s", profile_path)
+        return
+
+    lowered_parts = {part.lower() for part in relative.parts}
+    safe_profile = (
+        {"drissionpage", "autoportdata"}.issubset(lowered_parts)
+        or path.name.lower().startswith("glado-wb-browser-profile-")
+    )
+    if not safe_profile:
+        logger.warning("Refusing to remove an unrecognized browser profile: %s", path)
+        return
+
+    for _ in range(3):
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(0.05)
+    logger.warning("Could not remove temporary browser profile: %s", path)
+
+
+def cleanup_stale_temporary_profiles():
+    if os.getenv("CHROME_USER_DATA_DIR") or os.getenv("WB_BROWSER_PROFILE_DIR"):
+        return
+    root = Path(tempfile.gettempdir(), "DrissionPage", "autoPortData")
+    if not root.is_dir():
+        return
+
+    active_profiles = set()
+    if psutil is not None:
+        for process in psutil.process_iter(["cmdline"]):
+            try:
+                for argument in process.info.get("cmdline") or []:
+                    if argument.startswith("--user-data-dir="):
+                        active_profiles.add(Path(argument.split("=", 1)[1]).resolve())
+            except (psutil.Error, OSError):
+                continue
+
+    for profile in root.iterdir():
+        try:
+            resolved = profile.resolve()
+        except OSError:
+            continue
+        if profile.is_dir() and resolved not in active_profiles:
+            _remove_temporary_profile(resolved)
+
+
+def _float_env(name, default):
+    try:
+        return float(os.getenv(name, default))
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _int_env(name, default):
+    try:
+        return int(os.getenv(name, default))
+    except (TypeError, ValueError):
+        return int(default)
+
+
+def dom_snapshot(page):
+    snapshot = page.run_js(DOM_SNAPSHOT_SCRIPT, timeout=1.5)
+    return snapshot if isinstance(snapshot, dict) else {}
+
+
+def classify_dom_snapshot(snapshot):
+    cards = snapshot.get("cards") or []
+    body_text = str(snapshot.get("bodyText") or "").lower()
+    if any(marker in body_text for marker in BLOCK_PAGE_MARKERS):
+        return "blocked"
+    if cards:
+        return "cards_found"
+    if any(marker in body_text for marker in EMPTY_PAGE_MARKERS):
+        return "empty"
+    if any(marker in body_text for marker in LOADING_PAGE_MARKERS):
+        return "loading"
+    return "pending"
+
+
+def wait_for_seller_dom(page, deadline):
+    snapshot = {}
+    state = "pending"
+    while True:
         with suppress(Exception):
-            height = page.run_js("return document.documentElement.scrollHeight")
-            if height == last_height:
+            snapshot = dom_snapshot(page)
+            state = classify_dom_snapshot(snapshot)
+        if state in {"cards_found", "empty", "blocked"}:
+            return snapshot, state
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return snapshot, state
+        time.sleep(min(0.2, remaining))
+
+
+def gradual_scroll(page, snapshot, *, target_ids=None, scroll_pixels=1800, pause=None, max_scrolls=12):
+    pause = max(0.2, min(_float_env("WB_DOM_SCROLL_PAUSE", DEFAULT_SCROLL_PAUSE) if pause is None else pause, 0.3))
+    current = snapshot or {}
+    current_count = len(current.get("cards") or [])
+    target_ids = set(target_ids or [])
+    for _ in range(max(0, int(max_scrolls))):
+        if target_ids:
+            found_ids = {
+                str(card.get("article") or "").strip()
+                for card in current.get("cards") or []
+                if isinstance(card, dict)
+            }
+            if target_ids.issubset(found_ids):
                 break
-            last_height = height
         page.scroll.down(scroll_pixels)
         time.sleep(pause)
+        try:
+            updated = dom_snapshot(page)
+        except Exception:
+            break
+        state = classify_dom_snapshot(updated)
+        if state == "blocked":
+            raise WBDOMPageStateError("wb_block_page")
+        updated_count = len(updated.get("cards") or [])
+        current = updated
+        if updated_count <= current_count:
+            break
+        current_count = updated_count
+    return current
 
 
 def serialize_price(article, price_data, *, source, product_name=""):
@@ -317,103 +586,63 @@ def serialize_price(article, price_data, *, source, product_name=""):
     }
 
 
-def parse_seller_page(page, seller_id, article_ids=None, max_scrolls=12):
-    target_ids = {str(item) for item in (article_ids or []) if str(item).strip()}
-    page.get(f"https://www.wildberries.ru/seller/{seller_id}")
-    time.sleep(float(os.getenv("WB_DOM_INITIAL_WAIT", "5")))
-    gradual_scroll(page, max_scrolls=max_scrolls)
-
-    block_selectors = (
-        "xpath://article[contains(@class, 'product-card') and contains(@class, 'j-card-item')]",
-        "xpath://article[contains(@class, 'product-card')]",
-    )
-    blocks = []
-    for selector in block_selectors:
-        with suppress(Exception):
-            page.wait.ele_displayed(selector, timeout=12)
-            blocks = page.eles(selector, timeout=10)
-            if blocks:
-                break
-
+def rows_from_snapshot(snapshot, article_ids=None):
+    target_ids = {str(item).strip() for item in (article_ids or []) if str(item).strip()}
     rows = {}
-    for block in blocks or []:
-        article = ""
-        with suppress(Exception):
-            article = str(block.attr("data-nm-id") or "").strip()
+    for card in snapshot.get("cards") or []:
+        if not isinstance(card, dict):
+            continue
+        article = str(card.get("article") or "").strip()
         if not article or (target_ids and article not in target_ids):
             continue
-
-        price_text = first_text(
-            block,
-            (
-                "xpath:.//ins[contains(@class, 'price__lower-price') and contains(@class, 'wallet-price')]",
-                "xpath:.//*[contains(@class, 'wallet-price')]",
-                "xpath:.//*[contains(@class, 'price__lower-price')]",
-                "xpath:.//*[contains(@class, 'product-card__price')]",
-            ),
+        price_data = parse_price_text(f"{card.get('priceText', '')} {card.get('fullText', '')}")
+        row = serialize_price(
+            article,
+            price_data,
+            source="WB DOM seller",
+            product_name=str(card.get("productName") or "").strip(),
         )
-        full_text = ""
-        with suppress(Exception):
-            full_text = block.text
-        price_data = parse_price_text(f"{price_text} {full_text}")
-        product_name = first_text(block, ("xpath:.//*[contains(@class, 'product-card__name')]",))
-        row = serialize_price(article, price_data, source="WB DOM seller", product_name=product_name)
         if row:
             rows[article] = row
     return rows
 
 
-def parse_detail_page(page, article):
-    page.get(f"https://www.wildberries.ru/catalog/{article}/detail.aspx?targetUrl=MI")
-    time.sleep(float(os.getenv("WB_DOM_DETAIL_WAIT", "4")))
-    price_text = first_text(
-        page,
-        (
-            "xpath://*[contains(@class, 'priceBlockWalletPrice')]",
-            "xpath://*[contains(@class, 'priceBlockPriceGroup')]",
-            "xpath://*[contains(@class, 'priceBlockFinalPrice')]",
-            "xpath://ins[contains(@class, 'price__lower-price') and contains(@class, 'wallet-price')]",
-            "xpath://*[contains(@class, 'wallet-price')]",
-        ),
+def parse_seller_page(page, seller_id, article_ids=None, max_scrolls=12):
+    target_ids = {str(item).strip() for item in (article_ids or []) if str(item).strip()}
+    page_timeout = max(1.0, min(_float_env("WB_DOM_PAGE_TIMEOUT", DEFAULT_PAGE_TIMEOUT), 6.0))
+    page.get(
+        f"https://www.wildberries.ru/seller/{seller_id}",
+        retry=0,
+        timeout=page_timeout,
     )
-    body_text = ""
-    with suppress(Exception):
-        body = page.ele("tag:body", timeout=4)
-        body_text = body.text if body else ""
-    price_data = parse_price_text(f"{price_text} {body_text[:2000]}")
-    product_name = first_text(
+    deadline = time.monotonic() + page_timeout
+    snapshot, state = wait_for_seller_dom(page, deadline)
+    if state == "blocked":
+        raise WBDOMPageStateError("wb_block_page")
+    if state == "empty":
+        return {}
+    if state != "cards_found":
+        reason = "wb_page_stuck_loading" if state == "loading" else "wb_dom_not_ready"
+        raise WBDOMPageStateError(reason)
+
+    snapshot = gradual_scroll(
         page,
-        (
-            "xpath://h1",
-            "xpath://*[contains(@class, 'product-page__title')]",
-            "xpath://*[contains(@class, 'productTitle')]",
-        ),
+        snapshot,
+        target_ids=target_ids,
+        max_scrolls=max_scrolls,
     )
-    return serialize_price(article, price_data, source="WB DOM detail", product_name=product_name)
+    return rows_from_snapshot(snapshot, article_ids=target_ids)
 
 
 def parse_wb_dom_prices(*, seller_id=None, article_ids=None, max_scrolls=12):
-    if not seller_id and not article_ids:
-        raise WBDOMParserError("seller_id or article_ids is required for WB DOM parsing")
+    if not seller_id:
+        raise WBDOMParserError("seller_id is required for WB DOM parsing")
 
     page = None
     rows = {}
     try:
         page = make_browser()
-        if seller_id:
-            rows.update(parse_seller_page(page, seller_id, article_ids=article_ids, max_scrolls=max_scrolls))
-
-        missing_articles = []
-        if article_ids:
-            for article in article_ids:
-                article_text = str(article).strip()
-                if article_text and article_text not in rows:
-                    missing_articles.append(article_text)
-
-        for article in missing_articles[: int(os.getenv("WB_DOM_DETAIL_LIMIT", "120"))]:
-            row = parse_detail_page(page, article)
-            if row:
-                rows[str(article)] = row
+        rows.update(parse_seller_page(page, seller_id, article_ids=article_ids, max_scrolls=max_scrolls))
 
         return rows
     except Exception as exc:
@@ -422,3 +651,135 @@ def parse_wb_dom_prices(*, seller_id=None, article_ids=None, max_scrolls=12):
         raise WBDOMParserError(str(exc)) from exc
     finally:
         close_browser(page)
+        cleanup_stale_temporary_profiles()
+
+
+class NavigationRateLimiter:
+    def __init__(self, max_per_minute=DEFAULT_MAX_TRANSITIONS_PER_MINUTE):
+        max_per_minute = max(1, int(max_per_minute))
+        self.interval = 60.0 / max_per_minute
+        self.next_transition_at = 0.0
+
+    def wait(self):
+        now = time.monotonic()
+        delay = self.next_transition_at - now
+        if delay > 0:
+            time.sleep(delay)
+            now = time.monotonic()
+        self.next_transition_at = max(now, self.next_transition_at) + self.interval
+
+
+def parse_wb_dom_prices_batch(
+    seller_ids,
+    *,
+    max_scrolls=12,
+    session_size=None,
+    max_transitions_per_minute=None,
+):
+    """Parse cabinets sequentially while reusing Chromium and deferring blocked pages."""
+
+    normalized_ids = [str(item or "").strip() for item in seller_ids]
+    normalized_ids = [item for item in normalized_ids if item]
+    session_size = max(
+        10,
+        min(
+            int(session_size or _int_env("WB_DOM_SESSION_SIZE", DEFAULT_SESSION_SIZE)),
+            20,
+        ),
+    )
+    transitions_per_minute = max(
+        1,
+        min(
+            int(
+                max_transitions_per_minute
+                or _int_env("WB_DOM_MAX_TRANSITIONS_PER_MINUTE", DEFAULT_MAX_TRANSITIONS_PER_MINUTE)
+            ),
+            DEFAULT_MAX_TRANSITIONS_PER_MINUTE,
+        ),
+    )
+    limiter = NavigationRateLimiter(transitions_per_minute)
+    results = []
+    deferred = []
+    page = None
+    session_uses = 0
+    session_number = 0
+
+    try:
+        total = len(normalized_ids)
+        for index, seller_id in enumerate(normalized_ids, start=1):
+            if page is None or session_uses >= session_size:
+                if page is not None:
+                    close_browser(page)
+                page = make_browser()
+                session_uses = 0
+                session_number += 1
+
+            limiter.wait()
+            started_at = time.monotonic()
+            entry = {
+                "seller_id": seller_id,
+                "session": session_number,
+                "user_agent": str(getattr(page, "_glado_user_agent", "")),
+            }
+            try:
+                rows = parse_seller_page(page, seller_id, max_scrolls=max_scrolls)
+                entry.update(
+                    {
+                        "status": "success" if rows else "empty",
+                        "rows": rows,
+                        "rows_count": len(rows),
+                    }
+                )
+            except WBDOMPageStateError as exc:
+                entry.update(
+                    {
+                        "status": "deferred",
+                        "state": exc.state,
+                        "error": str(exc),
+                        "rows": {},
+                        "rows_count": 0,
+                    }
+                )
+                deferred.append(seller_id)
+                if exc.state == "wb_block_page":
+                    close_browser(page)
+                    page = None
+                    session_uses = 0
+            except Exception as exc:
+                entry.update(
+                    {
+                        "status": "error",
+                        "error": str(exc),
+                        "rows": {},
+                        "rows_count": 0,
+                    }
+                )
+                close_browser(page)
+                page = None
+                session_uses = 0
+            finally:
+                entry["duration_seconds"] = round(time.monotonic() - started_at, 3)
+                results.append(entry)
+                logger.info(
+                    "WB DOM batch progress %s/%s: seller=%s status=%s rows=%s duration=%.3fs session=%s",
+                    index,
+                    total,
+                    seller_id,
+                    entry.get("status"),
+                    entry.get("rows_count", 0),
+                    entry["duration_seconds"],
+                    entry.get("session"),
+                )
+                if page is not None:
+                    session_uses += 1
+    finally:
+        if page is not None:
+            close_browser(page)
+        cleanup_stale_temporary_profiles()
+
+    return {
+        "processed": len(results),
+        "sessions": session_number,
+        "deferred_seller_ids": deferred,
+        "results": results,
+    }
