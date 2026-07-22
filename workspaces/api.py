@@ -28,6 +28,7 @@ from .models import AuditEvent, AutomationPolicy, AutomationRun, Membership, Not
 from .services import (
     ACTIVE_WORKSPACE_SESSION_KEY,
     activate_request_workspace,
+    create_workspace_for_user,
     get_or_create_personal_workspace,
     workspace_switcher_context,
 )
@@ -157,6 +158,30 @@ def workspace_switcher_api(request):
         activate_request_workspace(request, request.user, create=True)
 
     return JsonResponse({"success": True, "workspaces": workspace_switcher_context(request, create=True)})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def workspace_create_api(request):
+    data = parse_payload(request)
+    try:
+        workspace = create_workspace_for_user(request.user, data.get("name"))
+    except ValidationError as exc:
+        return JsonResponse(
+            {"success": False, "error": exc.messages[0], "code": "validation_error"},
+            status=400,
+        )
+
+    request.session[ACTIVE_WORKSPACE_SESSION_KEY] = workspace.id
+    request.user._glado_active_workspace_id = workspace.id
+    return JsonResponse(
+        {
+            "success": True,
+            "workspace": {"id": workspace.id, "name": workspace.name},
+            "workspaces": workspace_switcher_context(request, create=True),
+        },
+        status=201,
+    )
 
 
 def _serialize_task(task):

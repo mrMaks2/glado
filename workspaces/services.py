@@ -1,4 +1,4 @@
-from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Case, IntegerField, Value, When
 from django.utils import timezone
@@ -177,6 +177,54 @@ def workspace_switcher_context(request, *, create=False):
         "items": items,
         "can_switch": len(items) > 1,
     }
+
+
+@transaction.atomic
+def create_workspace_for_user(user, name):
+    normalized_name = " ".join(str(name or "").split())
+    if len(normalized_name) < 2:
+        raise ValidationError("Укажите название рабочего стола")
+    if len(normalized_name) > 180:
+        raise ValidationError("Название рабочего стола не должно превышать 180 символов")
+
+    active_membership = get_primary_workspace_membership(user)
+    organization = None
+    if active_membership and active_membership.workspace.organization.owner_id == user.id:
+        organization = active_membership.workspace.organization
+    if organization is None:
+        organization = Organization.objects.filter(owner=user).order_by("id").first()
+    if organization is None:
+        organization = Organization.objects.create(
+            owner=user,
+            name=(user.get_full_name() or user.email or user.username or f"Пользователь {user.pk}")[:180],
+        )
+
+    if Workspace.objects.filter(organization=organization, name__iexact=normalized_name).exists():
+        raise ValidationError("Рабочий стол с таким названием уже существует")
+
+    base_slug = slugify(normalized_name)[:160] or "workspace"
+    slug = base_slug
+    suffix = 2
+    while Workspace.objects.filter(organization=organization, slug=slug).exists():
+        suffix_text = f"-{suffix}"
+        slug = f"{base_slug[: 180 - len(suffix_text)]}{suffix_text}"
+        suffix += 1
+
+    workspace = Workspace.objects.create(
+        organization=organization,
+        name=normalized_name,
+        slug=slug,
+    )
+    Membership.objects.create(workspace=workspace, user=user, role="owner")
+    AuditEvent.objects.create(
+        workspace=workspace,
+        actor=user,
+        action="workspace_created",
+        entity_type="workspace",
+        entity_id=str(workspace.id),
+        reason=f"Создан рабочий стол «{normalized_name}»",
+    )
+    return workspace
 
 
 def get_or_create_personal_workspace(user):
