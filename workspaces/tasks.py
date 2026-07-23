@@ -3,12 +3,13 @@ import logging
 import requests
 from celery import shared_task
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from common.mail import send_branded_email
 
 from .alerts import MANAGED_OPERATIONAL_ALERT_PREFIXES, collect_operational_alert_specs
-from .models import Notification, NotificationDelivery
+from .models import Notification, NotificationDelivery, WorkspaceInvitation
 
 
 logger = logging.getLogger(__name__)
@@ -19,19 +20,36 @@ def _send_delivery(delivery):
     if not delivery.destination:
         return "skipped", "Не задан адрес назначения"
     if delivery.channel == "email":
+        metadata = notification.metadata or {}
+        if notification.kind == "workspace_invitation_email":
+            invitation = WorkspaceInvitation.objects.filter(
+                pk=metadata.get("invitation_id"),
+                is_active=True,
+                accepted_at__isnull=True,
+            ).first()
+            if not invitation:
+                return "skipped", "Приглашение уже неактивно"
+            if invitation.role != metadata.get("invitation_role"):
+                return "skipped", "Роль приглашения была изменена"
+
         action_url = (
             f"{settings.FRONTEND_URL.rstrip('/')}{notification.action_url}"
             if notification.action_url
             else settings.FRONTEND_URL
         )
+        paragraphs = metadata.get("email_paragraphs") or [notification.message]
         send_branded_email(
-            subject=f"GlaDO: {notification.title}",
+            subject=metadata.get("email_subject") or f"GlaDO: {notification.title}",
             recipients=[delivery.destination],
-            text_body=f"{notification.title}\n\n{notification.message}\n\n{action_url}",
+            text_body="\n\n".join(
+                [notification.title, *paragraphs, action_url]
+            ),
             title=notification.title,
-            paragraphs=[notification.message],
-            action_label="Открыть в GlaDO",
+            greeting=metadata.get("email_greeting", ""),
+            paragraphs=paragraphs,
+            action_label=metadata.get("email_action_label") or "Открыть в GlaDO",
             action_url=action_url,
+            note=metadata.get("email_note", ""),
             preheader=notification.message,
         )
         return "sent", ""
@@ -53,28 +71,46 @@ def _send_delivery(delivery):
 
 
 @shared_task
-def send_pending_notification_deliveries(batch_size=50):
-    ids = list(
-        NotificationDelivery.objects.filter(status__in=["queued", "error"], attempts__lt=5)
-        .order_by("created_at")
-        .values_list("id", flat=True)[:batch_size]
+def send_pending_notification_deliveries(batch_size=50, delivery_ids=None):
+    deliveries = NotificationDelivery.objects.filter(
+        status__in=["queued", "error"],
+        attempts__lt=5,
     )
+    if delivery_ids is not None:
+        deliveries = deliveries.filter(id__in=delivery_ids)
+    ids = list(deliveries.order_by("created_at").values_list("id", flat=True)[:batch_size])
     sent = 0
-    for delivery in NotificationDelivery.objects.select_related("notification").filter(id__in=ids):
-        delivery.attempts += 1
-        try:
-            delivery.status, delivery.last_error = _send_delivery(delivery)
-        except (requests.RequestException, OSError, ValueError) as exc:
-            delivery.status = "error"
-            delivery.last_error = str(exc)[:2000]
-            logger.warning("Notification delivery %s failed: %s", delivery.id, exc)
-        if delivery.status == "sent":
-            delivery.delivered_at = timezone.now()
-            sent += 1
-        delivery.save(
-            update_fields=["attempts", "status", "last_error", "delivered_at", "updated_at"]
-        )
-    return {"processed": len(ids), "sent": sent}
+    processed = 0
+    for delivery_id in ids:
+        with transaction.atomic():
+            delivery = (
+                NotificationDelivery.objects.select_for_update(skip_locked=True)
+                .select_related("notification")
+                .filter(
+                    id=delivery_id,
+                    status__in=["queued", "error"],
+                    attempts__lt=5,
+                )
+                .first()
+            )
+            if not delivery:
+                continue
+
+            processed += 1
+            delivery.attempts += 1
+            try:
+                delivery.status, delivery.last_error = _send_delivery(delivery)
+            except Exception as exc:
+                delivery.status = "error"
+                delivery.last_error = str(exc)[:2000]
+                logger.exception("Notification delivery %s failed: %s", delivery.id, exc)
+            if delivery.status == "sent":
+                delivery.delivered_at = timezone.now()
+                sent += 1
+            delivery.save(
+                update_fields=["attempts", "status", "last_error", "delivered_at", "updated_at"]
+            )
+    return {"processed": processed, "sent": sent}
 
 
 def _create_open_alert(*, workspace, kind, title, message, severity, action_url, metadata):

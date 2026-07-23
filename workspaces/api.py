@@ -29,6 +29,7 @@ from .services import (
     ACTIVE_WORKSPACE_SESSION_KEY,
     activate_request_workspace,
     get_or_create_personal_workspace,
+    queue_workspace_invitation_email,
     workspace_switcher_context,
 )
 
@@ -699,8 +700,13 @@ def workspace_api(request):
                 result = {
                     "status": "pending",
                     "email": email,
-                    "message": "Приглашение сохранено. После регистрации и подтверждения этого email сотрудник автоматически получит доступ к кабинету.",
+                    "email_queued": True,
+                    "message": (
+                        "Приглашение отправлено. После регистрации и подтверждения этого "
+                        "email сотрудник автоматически получит доступ к кабинету."
+                    ),
                 }
+                queue_workspace_invitation_email(invitation)
             AuditEvent.objects.create(
                 workspace=workspace,
                 actor=request.user,
@@ -796,6 +802,7 @@ def workspace_invitation_detail_api(request, invitation_id):
             return JsonResponse({"success": False, "error": "Администратора может назначить только владелец", "code": "forbidden"}, status=403)
         invitation.role = role
         invitation.save(update_fields=["role", "updated_at"])
+        queue_workspace_invitation_email(invitation)
         action = "invitation_changed"
         reason = f"Для приглашения {invitation.email} назначена роль {invitation.get_role_display()}"
 

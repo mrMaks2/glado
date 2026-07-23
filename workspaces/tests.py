@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core import mail
@@ -143,6 +144,34 @@ class NotificationTests(TestCase):
         self.assertIn("Сообщение", html_body)
         self.assertIn("Открыть в GlaDO", html_body)
         self.assertIn("/brand/glado-symbol.png", html_body)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+    @patch("workspaces.tasks.send_branded_email", side_effect=OSError("mail unavailable"))
+    def test_failed_email_delivery_is_retried(self, send_mock):
+        notification = Notification.objects.create(
+            workspace=self.workspace,
+            user=self.user,
+            kind="email-retry-test",
+            title="Повторная отправка",
+            message="Сообщение",
+            channels=["email"],
+        )
+        delivery = notification.deliveries.get(channel="email")
+
+        first = send_pending_notification_deliveries(delivery_ids=[delivery.id])
+        delivery.refresh_from_db()
+
+        self.assertEqual(first["sent"], 0)
+        self.assertEqual(delivery.status, "error")
+        self.assertEqual(delivery.attempts, 1)
+
+        send_mock.side_effect = None
+        second = send_pending_notification_deliveries(delivery_ids=[delivery.id])
+        delivery.refresh_from_db()
+
+        self.assertEqual(second["sent"], 1)
+        self.assertEqual(delivery.status, "sent")
+        self.assertEqual(delivery.attempts, 2)
 
 
 class OperationalSafetyTests(TestCase):
@@ -426,6 +455,93 @@ class WorkspaceManagementApiTests(TestCase):
         self.assertEqual(response.json()["invitation_result"]["status"], "pending")
         self.assertEqual(response.json()["pending_invitations"][0]["email"], invitation.email)
         self.assertEqual(response.json()["permissions"]["pending_invitations_count"], 1)
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        FRONTEND_URL="https://frontend.example.test",
+    )
+    @patch("workspaces.tasks.send_pending_notification_deliveries.delay")
+    def test_pending_invitation_queues_and_sends_branded_email(self, dispatch_mock):
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                "/api/frontend/workspace/",
+                {"email": "invitee@example.test", "role": "content_manager"},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["invitation_result"]["email_queued"])
+        invitation = WorkspaceInvitation.objects.get(email="invitee@example.test")
+        delivery = NotificationDelivery.objects.get(
+            notification__kind="workspace_invitation_email",
+            destination=invitation.email,
+        )
+        dispatch_mock.assert_called_once_with(delivery_ids=[delivery.id])
+
+        result = send_pending_notification_deliveries(delivery_ids=[delivery.id])
+
+        delivery.refresh_from_db()
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(delivery.status, "sent")
+        self.assertEqual(len(mail.outbox), 1)
+        message = mail.outbox[0]
+        self.assertIn(self.workspace.name, message.subject)
+        self.assertEqual(message.to, ["invitee@example.test"])
+        self.assertIn(
+            "https://frontend.example.test/register?email=invitee%40example.test",
+            message.body,
+        )
+        html_body = message.alternatives[0].content
+        self.assertIn("Вас пригласили в GlaDO", html_body)
+        self.assertIn("Принять приглашение", html_body)
+        self.assertIn("Контент-менеджер", html_body)
+        self.assertIn("/brand/glado-symbol.png", html_body)
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        FRONTEND_URL="https://frontend.example.test",
+    )
+    def test_reinviting_replaces_an_unsent_email_with_the_current_role(self):
+        first = self.client.post(
+            "/api/frontend/workspace/",
+            {"email": "repeat@example.test", "role": "viewer"},
+            format="json",
+        )
+        second = self.client.post(
+            "/api/frontend/workspace/",
+            {"email": "repeat@example.test", "role": "ads_manager"},
+            format="json",
+        )
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        deliveries = list(
+            NotificationDelivery.objects.filter(destination="repeat@example.test").order_by("id")
+        )
+        self.assertEqual([item.status for item in deliveries], ["skipped", "queued"])
+
+        result = send_pending_notification_deliveries()
+
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Менеджер рекламы", mail.outbox[0].alternatives[0].content)
+
+    @patch(
+        "workspaces.tasks.send_pending_notification_deliveries.delay",
+        side_effect=RuntimeError("broker unavailable"),
+    )
+    def test_invitation_stays_queued_when_immediate_dispatch_is_unavailable(self, _dispatch_mock):
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                "/api/frontend/workspace/",
+                {"email": "queued@example.test", "role": "viewer"},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        delivery = NotificationDelivery.objects.get(destination="queued@example.test")
+        self.assertEqual(delivery.status, "queued")
+        self.assertEqual(delivery.attempts, 0)
 
     def test_registered_user_is_redirected_from_empty_personal_workspace_to_invited_team(self):
         user = User.objects.create_user(

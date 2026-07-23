@@ -1,13 +1,99 @@
+import logging
+from urllib.parse import urlencode
+
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.db import transaction
 from django.db.models import Case, IntegerField, Value, When
 from django.utils import timezone
 from django.utils.text import slugify
 
-from .models import AuditEvent, Membership, Organization, Workspace, WorkspaceInvitation
+from .models import (
+    AuditEvent,
+    Membership,
+    Notification,
+    NotificationDelivery,
+    Organization,
+    Workspace,
+    WorkspaceInvitation,
+)
 
 
 ACTIVE_WORKSPACE_SESSION_KEY = "glado_active_workspace_id"
+logger = logging.getLogger(__name__)
+
+
+def _dispatch_invitation_delivery(delivery_id):
+    """Wake the delivery worker without losing the durable queued row on broker errors."""
+    try:
+        from .tasks import send_pending_notification_deliveries
+
+        send_pending_notification_deliveries.delay(delivery_ids=[delivery_id])
+    except Exception:
+        logger.exception(
+            "Could not dispatch workspace invitation delivery %s; beat will retry it",
+            delivery_id,
+        )
+
+
+def queue_workspace_invitation_email(invitation):
+    """Persist and dispatch a branded invitation email after the surrounding transaction commits."""
+    inviter = invitation.invited_by
+    inviter_name = (
+        inviter.get_full_name() or inviter.email or inviter.username
+        if inviter
+        else "Команда GlaDO"
+    )
+    workspace_name = invitation.workspace.name
+    role_name = invitation.get_role_display()
+    action_url = f"/register?{urlencode({'email': invitation.email})}"
+
+    NotificationDelivery.objects.filter(
+        notification__kind="workspace_invitation_email",
+        notification__metadata__invitation_id=invitation.id,
+        status__in=("queued", "error"),
+    ).update(status="skipped", last_error="Заменено новым приглашением", updated_at=timezone.now())
+
+    notification = Notification.objects.create(
+        workspace=invitation.workspace,
+        user=None,
+        kind="workspace_invitation_email",
+        title="Вас пригласили в GlaDO",
+        message=(
+            f"{inviter_name} приглашает вас в рабочий стол «{workspace_name}» "
+            f"с ролью «{role_name}»."
+        ),
+        status="resolved",
+        action_url=action_url,
+        channels=[],
+        metadata={
+            "invitation_id": invitation.id,
+            "invitation_role": invitation.role,
+            "email_subject": f"Приглашение в команду «{workspace_name}» — GlaDO",
+            "email_greeting": "Здравствуйте!",
+            "email_paragraphs": [
+                (
+                    f"{inviter_name} приглашает вас присоединиться к рабочему столу "
+                    f"«{workspace_name}» в GlaDO."
+                ),
+                f"Вам назначена роль «{role_name}».",
+                (
+                    "Зарегистрируйтесь с этим email и подтвердите его — доступ к рабочему "
+                    "столу появится автоматически."
+                ),
+            ],
+            "email_action_label": "Принять приглашение",
+            "email_note": "Если вы не ожидали это приглашение, просто проигнорируйте письмо.",
+        },
+    )
+    delivery = NotificationDelivery.objects.create(
+        notification=notification,
+        channel="email",
+        destination=invitation.email,
+    )
+    transaction.on_commit(
+        lambda delivery_id=delivery.id: _dispatch_invitation_delivery(delivery_id)
+    )
+    return delivery
 
 
 def user_has_verified_email(user):
