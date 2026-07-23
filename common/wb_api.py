@@ -25,6 +25,7 @@ WB_TOKEN_CATEGORY_BITS = {
     "Отзывы и вопросы": 7,
 }
 GLADO_REQUIRED_TOKEN_CATEGORIES = tuple(WB_TOKEN_CATEGORY_BITS)
+WB_DATA_SYNC_CATEGORIES = {"Аналитика", "Статистика", "Продвижение"}
 WB_FEATURE_TOKEN_REQUIREMENTS = {
     "sales_funnel": {"Аналитика"},
     "daily_analytics": {"Аналитика", "Статистика"},
@@ -307,7 +308,7 @@ def wb_token_access_profile(token_or_info):
 
     return {
         "full_access": full_access,
-        "data_sync_allowed": not missing_categories and not auth_error,
+        "data_sync_allowed": bool(categories & WB_DATA_SYNC_CATEGORIES) and not auth_error,
         "capabilities": sorted(capabilities),
         "missing_categories": missing_categories,
         "missing_by_feature": missing_by_feature,

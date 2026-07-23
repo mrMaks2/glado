@@ -63,6 +63,9 @@ class HasFeatureAccess(BasePermission):
     feature = None
 
     def has_permission(self, request, view):
+        if getattr(request.user, "is_superuser", False):
+            return True
+
         entitlement = get_entitlement_context(request.user)
         if not entitlement.active or self.feature not in entitlement.features:
             plan_label = (

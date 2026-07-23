@@ -18,7 +18,12 @@ from celery.exceptions import MaxRetriesExceededError
 import time
 from django.core.cache import cache
 from django.utils import timezone
-from common.wb_api import get_wb_cached_response, set_wb_cached_response, wb_cache_ttl
+from common.wb_api import (
+    get_wb_cached_response,
+    inspect_wb_token_permissions,
+    set_wb_cached_response,
+    wb_cache_ttl,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.tasks')
@@ -539,6 +544,7 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
 
         wb_api_token = token.wb_api_token
         has_jem = getattr(token, 'has_jem', False)
+        token_permissions = token.token_permissions or inspect_wb_token_permissions(wb_api_token)["categories"]
         
         logger.info(f"Обработка токена {token.token_name} для пользователя {user.username}")
         
@@ -563,6 +569,7 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
                     token.token_name,
                     interval,
                     has_jem,
+                    token_permissions=token_permissions,
                     date_from=date_from,
                     date_to=date_to,
                 )
@@ -591,6 +598,7 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
                         token.token_name,
                         interval,
                         has_jem,
+                        token_permissions=token_permissions,
                         date_from=date_from,
                         date_to=date_to,
                     )
@@ -770,6 +778,7 @@ async def process_user_advertising_data_async(
     interval=1,
     has_jem=True,
     *,
+    token_permissions=None,
     date_from=None,
     date_to=None,
 ):
@@ -780,6 +789,11 @@ async def process_user_advertising_data_async(
             return True
         
         headers_advertisings = {'Authorization': wb_api_token}
+        permissions = set(token_permissions or [])
+        can_read_analytics = "Аналитика" in permissions
+        can_read_statistics = "Статистика" in permissions
+        can_read_promotion = "Продвижение" in permissions
+        can_read_content = "Контент" in permissions
         
         date_start_str, date_end_str = resolve_sync_period(
             interval,
@@ -790,11 +804,38 @@ async def process_user_advertising_data_async(
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
             try:
                 # Параллельное выполнение независимых запросов с повторными попытками
-                orders_task = get_orders_data_async_with_retry(date_start_str, headers_advertisings, session)
-                sales_task = get_sales_data_async_with_retry(date_start_str, headers_advertisings, session)
-                expenses_task = get_advert_data_async_with_retry(date_start_str, date_end_str, headers_advertisings, session)
-
-                campaigns_task = make_async_request(session, url_all_campaigns, headers_advertisings, None, 'GET', max_retries=3)
+                orders_task = (
+                    get_orders_data_async_with_retry(date_start_str, headers_advertisings, session)
+                    if can_read_statistics
+                    else asyncio.sleep(0, result=[])
+                )
+                sales_task = (
+                    get_sales_data_async_with_retry(date_start_str, headers_advertisings, session)
+                    if can_read_statistics
+                    else asyncio.sleep(0, result=[])
+                )
+                expenses_task = (
+                    get_advert_data_async_with_retry(
+                        date_start_str,
+                        date_end_str,
+                        headers_advertisings,
+                        session,
+                    )
+                    if can_read_promotion
+                    else asyncio.sleep(0, result=[])
+                )
+                campaigns_task = (
+                    make_async_request(
+                        session,
+                        url_all_campaigns,
+                        headers_advertisings,
+                        None,
+                        'GET',
+                        max_retries=3,
+                    )
+                    if can_read_promotion
+                    else asyncio.sleep(0, result={"adverts": []})
+                )
                 
                 orders_data, sales_data, all_campaigns_response, expenses_data = await asyncio.gather(
                     orders_task, sales_task, campaigns_task, expenses_task,
@@ -856,21 +897,54 @@ async def process_user_advertising_data_async(
                     pass
                 
                 # Параллельно получаем остальные данные с обработкой исключений
-                stats_task = get_campaigns_stats_async_with_retry(
-                    search_advertIds, rack_advertIds, date_start_str, date_end_str, headers_advertisings, session
+                stats_task = (
+                    get_campaigns_stats_async_with_retry(
+                        search_advertIds,
+                        rack_advertIds,
+                        date_start_str,
+                        date_end_str,
+                        headers_advertisings,
+                        session,
+                    )
+                    if can_read_promotion
+                    else asyncio.sleep(0, result=[])
                 )
-                search_task = make_batched_requests_async_with_retry(url_info_campaign_nmID, search_advertIds, headers_advertisings, session)
-                rack_task = make_batched_requests_async_with_retry(url_info_campaign_nmID, rack_advertIds, headers_advertisings, session)
-                cart_task = get_product_cart_list_async_with_retry(headers_advertisings, session)
+                search_task = (
+                    make_batched_requests_async_with_retry(
+                        url_info_campaign_nmID,
+                        search_advertIds,
+                        headers_advertisings,
+                        session,
+                    )
+                    if can_read_promotion
+                    else asyncio.sleep(0, result=[])
+                )
+                rack_task = (
+                    make_batched_requests_async_with_retry(
+                        url_info_campaign_nmID,
+                        rack_advertIds,
+                        headers_advertisings,
+                        session,
+                    )
+                    if can_read_promotion
+                    else asyncio.sleep(0, result=[])
+                )
+                cart_task = (
+                    get_product_cart_list_async_with_retry(headers_advertisings, session)
+                    if can_read_content
+                    else asyncio.sleep(0, result={})
+                )
 
-                if has_jem:
+                if can_read_analytics and has_jem:
                 # Используем официальный отчет для подписчиков "Джем"
                     report_task = create_and_get_report_async_with_retry(date_start_str, date_end_str, headers_advertisings, session)
-                else:
+                elif can_read_analytics:
                     # Используем альтернативный метод для пользователей без "Джем"
                     report_task = asyncio.create_task(
                         get_sales_funnel_alternative_async(user_articles, date_start_str, date_end_str, headers_advertisings, session)
                     )
+                else:
+                    report_task = asyncio.sleep(0, result=[])
                 
                 campaign_stats, search_campaign, rack_campaign, report_data, product_cart_list = await asyncio.gather(
                     stats_task, search_task, rack_task, report_task, cart_task,
@@ -905,7 +979,8 @@ async def process_user_advertising_data_async(
                     (campaign_stats and len(campaign_stats) > 0) or
                     (report_data and len(report_data) > 0) or
                     (orders_data and len(orders_data) > 0) or
-                    (sales_data and len(sales_data) > 0)
+                    (sales_data and len(sales_data) > 0) or
+                    (expenses_data and len(expenses_data) > 0)
                 )
                 
                 if not has_any_data_for_saving:

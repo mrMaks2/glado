@@ -69,6 +69,8 @@ from payments.views import TBankPayment
 from common.frontend_api import feature_permission
 from common.wb_api import (
     WBAPIError,
+    GLADO_REQUIRED_TOKEN_CATEGORIES,
+    WB_FEATURE_TOKEN_REQUIREMENTS,
     get_accessible_wb_tokens,
     get_user_wb_token,
     resolve_wb_seller_id_from_token_value,
@@ -444,12 +446,24 @@ def serialize_user(user):
     )
 
 
-def serialize_token(token):
-    articles = normalized_article_ids(token)
+def token_access_for_user(user, token):
     access = wb_token_access_profile(token)
+    if getattr(user, "is_superuser", False):
+        return {
+            **access,
+            "capabilities": sorted(WB_FEATURE_TOKEN_REQUIREMENTS),
+            "permission_bypass": True,
+        }
+    return {**access, "permission_bypass": False}
+
+
+def serialize_token(token, *, user=None):
+    articles = normalized_article_ids(token)
+    access = token_access_for_user(user, token) if user else wb_token_access_profile(token)
+    sync_available = access["data_sync_allowed"] and bool(articles)
     gap = (
         token_sync_gap(token)
-        if token.is_active and token.deleted_at is None and access["data_sync_allowed"]
+        if token.is_active and token.deleted_at is None and sync_available
         else None
     )
     return json_safe(
@@ -476,6 +490,8 @@ def serialize_token(token):
             "expires_at": token.token_expires_at,
             "last_auth_error": token.last_auth_error,
             "full_access": access["full_access"],
+            "permission_bypass": access.get("permission_bypass", False),
+            "sync_available": sync_available,
             "capabilities": access["capabilities"],
             "missing_permissions": access["missing_categories"],
             "feature_missing_permissions": access["missing_by_feature"],
@@ -517,8 +533,8 @@ def serialize_tokens(user):
     if active_workspace_id:
         deleted = deleted.filter(Q(cabinet__workspace_id=active_workspace_id) | Q(cabinet__isnull=True))
     return {
-        "active": [serialize_token(token) for token in active],
-        "deleted": [serialize_token(token) for token in deleted],
+        "active": [serialize_token(token, user=user) for token in active],
+        "deleted": [serialize_token(token, user=user) for token in deleted],
         "active_count": active.count(),
         "max_tokens": plan_limit(user, "wb_cabinets", default=0),
         "can_manage": can_manage_workspace_tokens(user),
@@ -570,7 +586,7 @@ def get_base_options(user):
                 ],
             }
             for token in get_accessible_wb_tokens(user).order_by("token_name")
-            for access in [wb_token_access_profile(token)]
+            for access in [token_access_for_user(user, token)]
         ]
 
     min_residual = 50
@@ -1357,6 +1373,56 @@ def profile_password_api(request):
     return response
 
 
+def inspect_token_connection(
+    api_token_wb,
+    token_info,
+    *,
+    fallback_articles=(),
+    fallback_seller_id="",
+):
+    """Read what the token allows without preventing the token itself from being saved."""
+    token_info = {**token_info, "categories": list(token_info["categories"])}
+    articles = list(fallback_articles or [])
+    product_details = []
+    seller_id = str(fallback_seller_id or "")
+    auth_error = ""
+    warnings = []
+
+    if "Контент" in token_info["categories"]:
+        try:
+            articles, product_details = split_wb_catalog_result(
+                get_all_wb_articles(api_token_wb, include_details=True)
+            )
+        except WBAPIError as exc:
+            if exc.status_code == 401:
+                auth_error = "WB отклонил авторизацию токена"
+            elif exc.status_code == 403:
+                token_info["categories"].remove("Контент")
+                warnings.append("WB не подтвердил доступ к категории «Контент»")
+            else:
+                warnings.append("список товаров временно не удалось обновить")
+
+    try:
+        seller_id = resolve_wb_seller_id_from_token_value(api_token_wb) or seller_id
+    except WBAPIError as exc:
+        if exc.status_code == 401:
+            auth_error = "WB отклонил авторизацию токена"
+        else:
+            warnings.append("ID кабинета временно не удалось проверить")
+
+    token_info["missing_categories"] = [
+        category
+        for category in GLADO_REQUIRED_TOKEN_CATEGORIES
+        if category not in token_info["categories"]
+    ]
+    return token_info, articles, product_details, seller_id, auth_error, warnings
+
+
+def token_response_warning(token_access, connection_warnings):
+    parts = [token_access["warning"], *connection_warnings]
+    return " ".join(part.strip() for part in parts if part and part.strip())
+
+
 @api_view(["GET", "POST"])
 @permission_classes([HasDashboardAccess])
 def tokens_api(request):
@@ -1410,11 +1476,14 @@ def tokens_api(request):
         deleted_token = None
 
     try:
-        if "Контент" in token_info["categories"]:
-            articles, product_details = split_wb_catalog_result(get_all_wb_articles(api_token_wb, include_details=True))
-        else:
-            articles, product_details = [], []
-        seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
+        (
+            token_info,
+            articles,
+            product_details,
+            seller_id,
+            auth_error,
+            connection_warnings,
+        ) = inspect_token_connection(api_token_wb, token_info)
         with transaction.atomic():
             if deleted_token:
                 deleted_token.token_name = token_name
@@ -1426,7 +1495,7 @@ def tokens_api(request):
                 deleted_token.token_permissions = token_info["categories"]
                 deleted_token.token_read_only = token_info["read_only"]
                 deleted_token.token_expires_at = datetime.fromtimestamp(token_info["expires_at"], tz=timezone.get_current_timezone()) if token_info["expires_at"] else None
-                deleted_token.last_auth_error = ""
+                deleted_token.last_auth_error = auth_error
                 deleted_token.is_active = True
                 deleted_token.deleted_at = None
                 deleted_token.save()
@@ -1443,18 +1512,19 @@ def tokens_api(request):
                     token_permissions=token_info["categories"],
                     token_read_only=token_info["read_only"],
                     token_expires_at=datetime.fromtimestamp(token_info["expires_at"], tz=timezone.get_current_timezone()) if token_info["expires_at"] else None,
+                    last_auth_error=auth_error,
                 )
             sync_token_catalog(token, articles, product_details=product_details)
 
         token_access = wb_token_access_profile(token)
-        if token_info["missing_categories"]:
-            token.initial_sync_status = "completed"
+        if token_access["data_sync_allowed"] and token.articul_numbers:
+            sync_task = schedule_token_initial_sync(token)
+        else:
+            token.initial_sync_status = "failed" if auth_error else "completed"
             token.initial_sync_completed_at = timezone.now()
-            token.initial_sync_error = ""
+            token.initial_sync_error = auth_error
             token.save(update_fields=["initial_sync_status", "initial_sync_completed_at", "initial_sync_error", "updated_at"])
             sync_task = None
-        else:
-            sync_task = schedule_token_initial_sync(token)
     except ValidationError as exc:
         return json_error(str(exc))
     except WBAPIError as exc:
@@ -1466,18 +1536,19 @@ def tokens_api(request):
         logger.exception("Unexpected token registration error")
         return json_error(f"Произошла непредвиденная ошибка: {exc}", status=500)
 
+    warning = token_response_warning(token_access, connection_warnings)
     return JsonResponse(
         {
             "success": True,
-            "token": serialize_token(token),
+            "token": serialize_token(token, user=user),
             "tokens": serialize_tokens(user),
             "articles_count": len(token.articul_numbers or []),
             "initial_sync_scheduled": sync_task is not None,
-            "warning": token_access["warning"],
+            "warning": warning,
             "message": (
                 (
-                    f"Токен добавлен с ограниченными правами. {token_access['warning']} "
-                    if token_access["warning"]
+                    f"Токен добавлен с ограниченными правами. {warning} "
+                    if warning
                     else f"Токен добавлен. Загружено товаров: {len(token.articul_numbers or [])}. "
                 )
                 + (
@@ -1485,7 +1556,7 @@ def tokens_api(request):
                     if sync_task is not None
                     else (
                         ""
-                        if token_access["warning"]
+                        if warning
                         else "Товары загружены, но первичную синхронизацию не удалось поставить в очередь."
                     )
                 )
@@ -1530,11 +1601,19 @@ def token_detail_api(request, token_id):
 
     try:
         token_info = validate_glado_wb_token(api_token_wb, require_full_access=False)
-        if "Контент" in token_info["categories"]:
-            articles, product_details = split_wb_catalog_result(get_all_wb_articles(api_token_wb, include_details=True))
-        else:
-            articles, product_details = [], []
-        seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
+        (
+            token_info,
+            articles,
+            product_details,
+            seller_id,
+            auth_error,
+            connection_warnings,
+        ) = inspect_token_connection(
+            api_token_wb,
+            token_info,
+            fallback_articles=normalized_article_ids(token),
+            fallback_seller_id=token.seller_id,
+        )
     except ValidationError as exc:
         return json_error(str(exc), status=400)
     except WBAPIError as exc:
@@ -1559,31 +1638,32 @@ def token_detail_api(request, token_id):
         token.token_permissions = token_info["categories"]
         token.token_read_only = token_info["read_only"]
         token.token_expires_at = datetime.fromtimestamp(token_info["expires_at"], tz=timezone.get_current_timezone()) if token_info["expires_at"] else None
-        token.last_auth_error = ""
+        token.last_auth_error = auth_error
         token.save()
         sync_token_catalog(token, articles, product_details=product_details)
 
     token_access = wb_token_access_profile(token)
-    if token_info["missing_categories"]:
-        token.initial_sync_status = "completed"
+    if token_access["data_sync_allowed"] and token.articul_numbers:
+        sync_task = schedule_token_initial_sync(token)
+    else:
+        token.initial_sync_status = "failed" if auth_error else "completed"
         token.initial_sync_completed_at = timezone.now()
-        token.initial_sync_error = ""
+        token.initial_sync_error = auth_error
         token.save(update_fields=["initial_sync_status", "initial_sync_completed_at", "initial_sync_error", "updated_at"])
         sync_task = None
-    else:
-        sync_task = schedule_token_initial_sync(token)
+    warning = token_response_warning(token_access, connection_warnings)
     return JsonResponse(
         {
             "success": True,
-            "token": serialize_token(token),
+            "token": serialize_token(token, user=user),
             "tokens": serialize_tokens(user),
             "articles_count": len(token.articul_numbers or []),
             "initial_sync_scheduled": sync_task is not None,
-            "warning": token_access["warning"],
+            "warning": warning,
             "message": (
                 (
-                    f"Токен обновлён с ограниченными правами. {token_access['warning']} "
-                    if token_access["warning"]
+                    f"Токен обновлён с ограниченными правами. {warning} "
+                    if warning
                     else f"Токен обновлён. Перечитано товаров: {len(token.articul_numbers or [])}. "
                 )
                 + (
@@ -1591,7 +1671,7 @@ def token_detail_api(request, token_id):
                     if sync_task is not None
                     else (
                         ""
-                        if token_access["warning"]
+                        if warning
                         else "Товары обновлены, но синхронизацию не удалось поставить в очередь."
                     )
                 )
@@ -1633,7 +1713,7 @@ def token_sync_missing_api(request, token_id):
         {
             "success": True,
             "task_id": sync_task.id,
-            "token": serialize_token(token),
+            "token": serialize_token(token, user=request.user),
             "tokens": serialize_tokens(request.user),
             "missing_days": gap.missing_days,
             "date_from": gap.date_from,
