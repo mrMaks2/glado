@@ -229,9 +229,17 @@ def activate_request_workspace(request, user, *, create=False):
 
 
 def workspace_switcher_context(request, *, create=False):
+    from .access import workspace_access_context
+
     membership = activate_request_workspace(request, request.user, create=create)
     if membership is None:
-        return {"active_id": None, "active": None, "items": [], "can_switch": False}
+        return {
+            "active_id": None,
+            "active": None,
+            "items": [],
+            "can_switch": False,
+            "access": workspace_access_context(request.user),
+        }
 
     memberships = list(
         Membership.objects.filter(
@@ -253,6 +261,7 @@ def workspace_switcher_context(request, *, create=False):
             "role_label": item.get_role_display(),
             "is_owner": item.role == "owner" and workspace.organization.owner_id == request.user.id,
             "is_active": workspace.id == membership.workspace_id,
+            "access": workspace_access_context(request.user, membership=item),
         }
 
     items = [serialize(item) for item in memberships]
@@ -262,6 +271,7 @@ def workspace_switcher_context(request, *, create=False):
         "active": active,
         "items": items,
         "can_switch": len(items) > 1,
+        "access": workspace_access_context(request.user, membership=membership),
     }
 
 
@@ -285,16 +295,6 @@ def get_or_create_personal_workspace(user):
     return workspace
 
 
-AUTOMATION_ROLES = {
-    "repricer": {"owner", "admin", "ads_manager"},
-    "autobidder": {"owner", "admin", "ads_manager"},
-    "auto_replies": {"owner", "admin", "content_manager"},
-    "ab_tests": {"owner", "admin", "ads_manager", "content_manager"},
-    "product_cards": {"owner", "admin", "content_manager"},
-    "search_seo": {"owner", "admin", "analyst", "content_manager"},
-}
-
-
 def token_membership_role(user, token):
     if user.is_staff or user.is_superuser:
         return "owner"
@@ -313,7 +313,9 @@ def token_membership_role(user, token):
 
 
 def ensure_token_role(user, token, capability):
+    from .access import roles_for_capability
+
     role = token_membership_role(user, token)
-    if role not in AUTOMATION_ROLES.get(capability, {"owner", "admin"}):
+    if role not in roles_for_capability(capability):
         raise PermissionDenied("Недостаточно прав для изменения этого кабинета")
     return role

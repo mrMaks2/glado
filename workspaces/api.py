@@ -16,7 +16,13 @@ from rest_framework.permissions import IsAuthenticated
 from accounts.entitlements import has_entitlement, plan_limit
 from accounts.identity import user_avatar_initial, user_display_name
 from catalog.models import CabinetProduct, MarketplaceCabinet, ProductSnapshot
-from common.frontend_api import HasDashboardAccess, json_safe, parse_payload
+from common.frontend_api import (
+    HasAlertManagementAccess,
+    HasDashboardAccess,
+    HasTaskManagementAccess,
+    json_safe,
+    parse_payload,
+)
 from statistics_app.models import Statics
 from unit_economics.models import ProductCost
 
@@ -25,6 +31,7 @@ from .alerts import (
     collect_operational_alert_specs,
     operational_attention_items,
 )
+from .access import user_has_workspace_capability
 from .models import AuditEvent, AutomationPolicy, AutomationRun, Membership, Notification, WorkspaceInvitation, WorkspaceTask
 from .services import (
     ACTIVE_WORKSPACE_SESSION_KEY,
@@ -595,12 +602,49 @@ def product_detail_api(request, article_id):
                 ],
                 "timeline": sorted(timeline, key=lambda item: str(item["date"]), reverse=True)[:50],
                 "actions": [
-                    {"label": "Воронка", "url": _product_action_url("/statistics", article_id)},
-                    {"label": "SEO", "url": _product_action_url("/search-seo", article_id, action_token_id)},
-                    {"label": "A/B-тест", "url": _product_action_url("/ab-tests", article_id, action_token_id)},
-                    {"label": "Карточка", "url": _product_action_url("/product-cards", article_id, action_token_id)},
-                    {"label": "Репрайсер", "url": _product_action_url("/repricer", article_id, action_token_id)},
-                    {"label": "Автобиддер", "url": _product_action_url("/autobidder", article_id, action_token_id)},
+                    action
+                    for capability, action in (
+                        (
+                            "sales_funnel",
+                            {"label": "Воронка", "url": _product_action_url("/statistics", article_id)},
+                        ),
+                        (
+                            "search_seo",
+                            {
+                                "label": "SEO",
+                                "url": _product_action_url("/search-seo", article_id, action_token_id),
+                            },
+                        ),
+                        (
+                            "ab_tests",
+                            {
+                                "label": "A/B-тест",
+                                "url": _product_action_url("/ab-tests", article_id, action_token_id),
+                            },
+                        ),
+                        (
+                            "product_cards",
+                            {
+                                "label": "Карточка",
+                                "url": _product_action_url("/product-cards", article_id, action_token_id),
+                            },
+                        ),
+                        (
+                            "repricer",
+                            {
+                                "label": "Репрайсер",
+                                "url": _product_action_url("/repricer", article_id, action_token_id),
+                            },
+                        ),
+                        (
+                            "autobidder",
+                            {
+                                "label": "Автобиддер",
+                                "url": _product_action_url("/autobidder", article_id, action_token_id),
+                            },
+                        ),
+                    )
+                    if user_has_workspace_capability(request.user, capability)
                 ],
             }
         )
@@ -820,7 +864,7 @@ def workspace_invitation_detail_api(request, invitation_id):
 
 
 @api_view(["POST"])
-@permission_classes([HasDashboardAccess])
+@permission_classes([HasDashboardAccess, HasTaskManagementAccess])
 def workspace_tasks_api(request):
     workspace = get_or_create_personal_workspace(request.user)
     membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)
@@ -867,7 +911,7 @@ def workspace_tasks_api(request):
 
 
 @api_view(["PATCH", "DELETE"])
-@permission_classes([HasDashboardAccess])
+@permission_classes([HasDashboardAccess, HasTaskManagementAccess])
 def workspace_task_detail_api(request, task_id):
     workspace = get_or_create_personal_workspace(request.user)
     membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)
@@ -953,7 +997,7 @@ def workspace_task_detail_api(request, task_id):
 
 
 @api_view(["PATCH"])
-@permission_classes([HasDashboardAccess])
+@permission_classes([HasDashboardAccess, HasAlertManagementAccess])
 def workspace_alert_detail_api(request, notification_id):
     workspace = get_or_create_personal_workspace(request.user)
     membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)

@@ -67,7 +67,7 @@ from payments.models import Payment as PaymentModel
 from payments.models import SubscriptionChange
 from payments.services import payment_quote, schedule_downgrade
 from payments.views import TBankPayment
-from common.frontend_api import feature_permission
+from common.frontend_api import HasBillingAccess, HasTaskManagementAccess, feature_permission
 from common.wb_api import (
     WBAPIError,
     GLADO_REQUIRED_TOKEN_CATEGORIES,
@@ -81,9 +81,9 @@ from common.wb_api import (
 )
 from workspaces.services import (
     claim_pending_workspace_invitations,
-    get_primary_workspace_membership,
     workspace_switcher_context,
 )
+from workspaces.access import user_has_workspace_capability, workspace_billing_user
 from product_cards.services import (
     ProductCardAPIError,
     fetch_product_card,
@@ -518,12 +518,7 @@ def serialize_token(token, *, user=None):
 
 
 def can_manage_workspace_tokens(user):
-    if not user or not getattr(user, "is_authenticated", False):
-        return False
-    primary_membership = get_primary_workspace_membership(user)
-    return primary_membership is None or (
-        primary_membership.role == "owner" and primary_membership.workspace.organization.owner_id == user.id
-    )
+    return user_has_workspace_capability(user, "manage_tokens")
 
 
 def serialize_tokens(user):
@@ -1435,11 +1430,12 @@ def tokens_api(request):
 
     if not can_manage_workspace_tokens(user):
         return json_error(
-            "Подключать новые кабинеты WB может только владелец рабочего пространства.",
+            "Подключать новые кабинеты WB могут только владелец и администратор организации.",
             status=403,
         )
 
-    active_tokens_count = UserWBToken.objects.get_active_tokens(user=user).count()
+    accessible_tokens = get_accessible_wb_tokens(user)
+    active_tokens_count = accessible_tokens.count()
     allowed_tokens = plan_limit(user, "wb_cabinets", default=0)
     if allowed_tokens is not None and active_tokens_count >= allowed_tokens:
         return json_error(f"Лимит кабинетов для текущего тарифа: {allowed_tokens}.", status=400)
@@ -1463,7 +1459,7 @@ def tokens_api(request):
 
     token_hash = hashlib.sha256(api_token_wb.encode()).hexdigest()
 
-    existing_active = UserWBToken.objects.filter(user=user, deleted_at__isnull=True)
+    existing_active = accessible_tokens
     if existing_active.filter(token_hash=token_hash).exists():
         return json_error("Токен с таким значением уже существует среди ваших активных токенов.")
     if existing_active.filter(token_name=token_name).exists():
@@ -1573,7 +1569,7 @@ def tokens_api(request):
 @permission_classes([HasDashboardAccess])
 def token_detail_api(request, token_id):
     user = request.user
-    token = get_object_or_404(UserWBToken, id=token_id, user=user)
+    token = get_object_or_404(get_accessible_wb_tokens(user), id=token_id)
     active_workspace_id = getattr(user, "_glado_active_workspace_id", None)
     try:
         token_workspace_id = token.cabinet.workspace_id
@@ -1582,7 +1578,10 @@ def token_detail_api(request, token_id):
     if active_workspace_id and token_workspace_id not in {None, active_workspace_id}:
         return json_error("Кабинет WB не найден в выбранном рабочем столе", status=404)
     if not can_manage_workspace_tokens(user):
-        return json_error("Изменять кабинеты WB может только владелец рабочего пространства.", status=403)
+        return json_error(
+            "Изменять кабинеты WB могут только владелец и администратор организации.",
+            status=403,
+        )
 
     if request.method == "DELETE":
         token_name = token.token_name
@@ -1623,11 +1622,7 @@ def token_detail_api(request, token_id):
         return json_error(f"WB API returned error {exc.status_code or ''}", status=502, errors=exc.payload)
 
     token_hash = hashlib.sha256(api_token_wb.encode()).hexdigest()
-    duplicate = UserWBToken.objects.filter(
-        user=user,
-        deleted_at__isnull=True,
-        token_hash=token_hash,
-    ).exclude(id=token.id)
+    duplicate = get_accessible_wb_tokens(user).filter(token_hash=token_hash).exclude(id=token.id)
     if duplicate.exists():
         return json_error("Токен с таким значением уже существует среди ваших активных токенов.")
 
@@ -1880,7 +1875,7 @@ def rabochka_api(request):
 
 
 @api_view(["POST", "DELETE"])
-@permission_classes([HasDailyAnalyticsAccess])
+@permission_classes([HasDailyAnalyticsAccess, HasTaskManagementAccess])
 def rabochka_comment_api(request):
     user = request.user
     data = parse_payload(request)
@@ -2166,16 +2161,16 @@ def product_card_reorder_api(request):
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([HasBillingAccess])
 def payments_profile_api(request):
-    user = request.user
-    payments = user.payments.all()[:10]
-    changes = SubscriptionChange.objects.filter(user=user).select_related("payment")[:20]
+    billing_user = workspace_billing_user(request.user)
+    payments = billing_user.payments.all()[:10]
+    changes = SubscriptionChange.objects.filter(user=billing_user).select_related("payment")[:20]
     return JsonResponse(
         json_safe(
             {
                 "success": True,
-                "subscription": serialize_subscription(user),
+                "subscription": serialize_subscription(billing_user),
                 "payments": [serialize_payment(payment) for payment in payments],
                 "changes": [
                     {
@@ -2197,8 +2192,9 @@ def payments_profile_api(request):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([HasBillingAccess])
 def create_payment_api(request):
+    billing_user = workspace_billing_user(request.user)
     data = parse_payload(request)
     plan_type = data.get("plan_type")
     if plan_type not in PaymentModel.SUBSCRIPTION_PLANS:
@@ -2206,13 +2202,13 @@ def create_payment_api(request):
 
     plan = PaymentModel.SUBSCRIPTION_PLANS[plan_type]
     try:
-        quote = payment_quote(request.user, plan_type)
+        quote = payment_quote(billing_user, plan_type)
     except ValueError as exc:
         return json_error(str(exc))
     if quote["action"] == "downgrade":
         return json_error("Понижение тарифа планируется отдельно и не требует оплаты")
     payment = PaymentModel.objects.create(
-        user=request.user,
+        user=billing_user,
         amount=quote["amount"],
         subscription_plan=plan_type,
         action=quote["action"],
@@ -2228,11 +2224,11 @@ def create_payment_api(request):
         amount=quote["amount"],
         order_id=order_id,
         description=f"{payment.get_action_display()}: тариф {plan['name']}",
-        customer_key=str(request.user.id),
+        customer_key=str(billing_user.id),
         success_url=request.build_absolute_uri(reverse("payments:payment_return", kwargs={"payment_id": payment.id})),
         fail_url=request.build_absolute_uri(reverse("payments:payment_return", kwargs={"payment_id": payment.id})),
         notification_url=request.build_absolute_uri(reverse("payments:tbank_webhook")),
-        user_email=request.user.email,
+        user_email=billing_user.email,
     )
 
     if not payment_data or not payment_data.get("Success"):
@@ -2251,15 +2247,16 @@ def create_payment_api(request):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([HasBillingAccess])
 def change_plan_api(request):
+    billing_user = workspace_billing_user(request.user)
     data = parse_payload(request)
     plan_type = data.get("plan_type")
     try:
-        quote = payment_quote(request.user, plan_type)
+        quote = payment_quote(billing_user, plan_type)
         if quote["action"] != "downgrade":
             return json_error("Этот переход выполняется через оплату")
-        subscription = schedule_downgrade(request.user, plan_type)
+        subscription = schedule_downgrade(billing_user, plan_type)
     except ValueError as exc:
         return json_error(str(exc))
     return JsonResponse(
@@ -2267,7 +2264,7 @@ def change_plan_api(request):
             {
                 "success": True,
                 "message": f"Тариф изменится на {subscription.get_next_plan_display()} после окончания периода.",
-                "subscription": serialize_subscription(request.user),
+                "subscription": serialize_subscription(billing_user),
             }
         )
     )
@@ -2318,9 +2315,13 @@ def realtime_traffic_frontend_api(request):
 
 
 @api_view(["DELETE", "POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([HasBillingAccess])
 def delete_payment_api(request, payment_id):
-    payment = get_object_or_404(PaymentModel, id=payment_id, user=request.user)
+    payment = get_object_or_404(
+        PaymentModel,
+        id=payment_id,
+        user=workspace_billing_user(request.user),
+    )
     if not payment.can_be_deleted():
         return json_error("Невозможно удалить этот платеж. Возможно, он уже оплачен.")
 

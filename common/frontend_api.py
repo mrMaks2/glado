@@ -76,6 +76,15 @@ class HasFeatureAccess(BasePermission):
             self.message = f"Функция недоступна на текущем тарифе. Текущий тариф: {plan_label}."
             return False
 
+        from workspaces.access import user_has_workspace_capability
+
+        if not getattr(request.user, "is_staff", False) and not user_has_workspace_capability(
+            request.user,
+            self.feature,
+        ):
+            self.message = "Ваша роль в организации не даёт доступа к этому инструменту."
+            return False
+
         if self.feature not in WB_FEATURE_TOKEN_REQUIREMENTS:
             return True
 
@@ -107,6 +116,16 @@ class HasFeatureAccess(BasePermission):
         return False
 
 
+class HasWorkspaceCapability(BasePermission):
+    capability = None
+    message = "Ваша роль в организации не разрешает это действие."
+
+    def has_permission(self, request, view):
+        from workspaces.access import user_has_workspace_capability
+
+        return user_has_workspace_capability(request.user, self.capability)
+
+
 def feature_permission(feature):
     """Build a named permission class suitable for ``permission_classes``."""
 
@@ -117,6 +136,18 @@ def feature_permission(feature):
         {
             "feature": feature,
             "message": f"Функция «{feature}» недоступна на текущем тарифе",
+            "__module__": __name__,
+        },
+    )
+
+
+def workspace_capability_permission(capability):
+    class_name = "HasWorkspace" + "".join(part.title() for part in capability.split("_")) + "Access"
+    return type(
+        class_name,
+        (HasWorkspaceCapability,),
+        {
+            "capability": capability,
             "__module__": __name__,
         },
     )
@@ -134,4 +165,7 @@ HasRepricerAccess = feature_permission("repricer")
 HasAutobidderAccess = feature_permission("autobidder")
 HasAbTestsAccess = feature_permission("ab_tests")
 HasTeamRolesAccess = feature_permission("team_roles")
+HasBillingAccess = workspace_capability_permission("billing")
+HasTaskManagementAccess = workspace_capability_permission("manage_tasks")
+HasAlertManagementAccess = workspace_capability_permission("manage_alerts")
 
