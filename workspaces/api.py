@@ -14,6 +14,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 
 from accounts.entitlements import has_entitlement, plan_limit
+from accounts.identity import user_avatar_initial, user_display_name
 from catalog.models import CabinetProduct, MarketplaceCabinet, ProductSnapshot
 from common.frontend_api import HasDashboardAccess, json_safe, parse_payload
 from statistics_app.models import Statics
@@ -240,7 +241,8 @@ def _workspace_payload(workspace, membership):
                 {
                     "id": item.id,
                     "user_id": item.user_id,
-                    "name": item.user.get_full_name() or item.user.username,
+                    "name": user_display_name(item.user),
+                    "avatar_initial": user_avatar_initial(item.user),
                     "email": item.user.email,
                     "role": item.role,
                     "role_label": item.get_role_display(),

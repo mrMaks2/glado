@@ -29,6 +29,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.forms import UserLoginForm, UserRegistrationForm
 from accounts.entitlements import get_entitlement_context, has_entitlement, plan_limit
+from accounts.identity import user_avatar_initial, user_display_name
 from accounts.models import Subscription, UserProfile
 from accounts.plans import PLAN_DEFINITIONS, public_plan_catalog
 from accounts.services import (
@@ -286,12 +287,12 @@ def _account_plan_label(user):
 
 
 def serialize_connected_account(user, *, active=False):
-    display_name = user.get_full_name().strip() or user.username
     return {
         "id": user.id,
         "username": user.username,
         "email": user.email,
-        "display_name": display_name,
+        "display_name": user_display_name(user),
+        "avatar_initial": user_avatar_initial(user),
         "plan_label": _account_plan_label(user),
         "is_active": bool(active),
     }
@@ -419,6 +420,8 @@ def serialize_user(user):
             "email": user.email,
             "first_name": user.first_name,
             "last_name": user.last_name,
+            "display_name": user_display_name(user),
+            "avatar_initial": user_avatar_initial(user),
             "is_staff": user.is_staff,
             "is_superuser": user.is_superuser,
             "can_access_premium": is_premium_user(user),

@@ -8,7 +8,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from accounts.models import UserProfile
+from accounts.models import Subscription, UserProfile
 from api_tokens.models import UserWBToken
 from catalog.services import sync_token_catalog
 
@@ -72,6 +72,29 @@ class WorkspaceSwitcherTests(TestCase):
         self.assertEqual(len(payload["workspaces"]["items"]), 2)
         self.assertEqual(payload["workspaces"]["active_id"], self.team_workspace.id)
         self.assertEqual([item["token_name"] for item in payload["tokens"]["active"]], ["Командный кабинет"])
+
+    def test_bootstrap_exposes_the_active_organization_plan_for_an_invited_member(self):
+        Subscription.objects.create(
+            user=self.user,
+            plan="trial",
+            is_active=True,
+            end_date=timezone.now() + timedelta(days=7),
+        )
+        Subscription.objects.create(
+            user=self.team_owner,
+            plan="advanced",
+            is_active=True,
+            end_date=timezone.now() + timedelta(days=30),
+        )
+
+        response = self.client.get("/api/frontend/bootstrap/")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["workspaces"]["active_id"], self.team_workspace.id)
+        self.assertEqual(payload["user"]["subscription"]["plan"], "trial")
+        self.assertEqual(payload["user"]["entitlements"]["plan"], "advanced")
+        self.assertEqual(payload["user"]["entitlements"]["reason"], "workspace_subscription")
 
     def test_switch_persists_in_session_and_changes_visible_tokens(self):
         switched = self.client.post(
@@ -438,6 +461,21 @@ class WorkspaceManagementApiTests(TestCase):
         self.assertEqual(removed.status_code, 200)
         self.member_membership.refresh_from_db()
         self.assertFalse(self.member_membership.is_active)
+
+    def test_registered_member_has_a_non_empty_name_and_matching_automatic_avatar(self):
+        self.member.username = ""
+        self.member.first_name = ""
+        self.member.last_name = ""
+        self.member.save(update_fields=["username", "first_name", "last_name"])
+
+        response = self.client.get("/api/frontend/workspace/")
+
+        self.assertEqual(response.status_code, 200)
+        member = next(
+            item for item in response.json()["members"] if item["user_id"] == self.member.id
+        )
+        self.assertEqual(member["name"], "member-team")
+        self.assertEqual(member["avatar_initial"], "U")
 
     def test_unknown_email_creates_pending_invitation_instead_of_error(self):
         response = self.client.post(
