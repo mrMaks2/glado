@@ -39,6 +39,11 @@ urlpatterns = [
     path("auth/token/verify/", TokenVerifyView.as_view(), name="token_verify"),
     path("theme/", frontend_api.theme_api, name="theme"),
     path("profile/", frontend_api.profile_api, name="profile"),
+    path(
+        "profile/email/verification/",
+        frontend_api.profile_email_verification_api,
+        name="profile_email_verification",
+    ),
     path("profile/password/", frontend_api.profile_password_api, name="profile_password"),
     path("tokens/", frontend_api.tokens_api, name="tokens"),
     path("tokens/<int:token_id>/", frontend_api.token_detail_api, name="token_detail"),

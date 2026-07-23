@@ -1240,6 +1240,73 @@ def profile_api(request):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+def profile_email_verification_api(request):
+    user = request.user
+    profile, _created = UserProfile.objects.get_or_create(user=user)
+    if profile.email_verified_at and not profile.pending_email:
+        return JsonResponse(
+            {
+                "success": True,
+                "already_verified": True,
+                "message": "Email уже подтверждён.",
+                "user": serialize_user(user),
+            }
+        )
+
+    recipient = normalize_email(profile.pending_email or user.email)
+    try:
+        validate_email(recipient)
+    except ValidationError:
+        return json_error(
+            "Сначала укажите корректный email и сохраните профиль.",
+            status=400,
+            code="email_required",
+        )
+
+    if not email_action_allowed("verify", recipient, request):
+        return json_error(
+            "Письмо уже отправлялось недавно. Повторите попытку через минуту.",
+            status=429,
+            code="email_rate_limited",
+        )
+
+    try:
+        with transaction.atomic():
+            locked_user = AuthUser.objects.select_for_update().get(pk=user.pk)
+            locked_profile, _created = UserProfile.objects.select_for_update().get_or_create(user=locked_user)
+            if locked_profile.email_verified_at and not locked_profile.pending_email:
+                return JsonResponse(
+                    {
+                        "success": True,
+                        "already_verified": True,
+                        "message": "Email уже подтверждён.",
+                        "user": serialize_user(locked_user),
+                    }
+                )
+            if not locked_profile.email_verification_pending:
+                locked_profile.email_verification_pending = True
+                locked_profile.save(update_fields=["email_verification_pending"])
+            send_email_verification(locked_user)
+    except Exception:
+        logger.exception("Profile verification email delivery failed for user %s", user.pk)
+        return json_error(
+            "Не удалось отправить письмо. Повторите попытку позже.",
+            status=503,
+            code="email_delivery_failed",
+        )
+
+    locked_user.refresh_from_db()
+    return JsonResponse(
+        {
+            "success": True,
+            "message": f"Письмо с подтверждением отправлено на {recipient}.",
+            "user": serialize_user(locked_user),
+        }
+    )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
 def profile_password_api(request):
     data = parse_payload(request)
     user = request.user
