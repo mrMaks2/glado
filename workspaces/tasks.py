@@ -3,8 +3,9 @@ import logging
 import requests
 from celery import shared_task
 from django.conf import settings
-from django.core.mail import send_mail
 from django.utils import timezone
+
+from common.mail import send_branded_email
 
 from .alerts import MANAGED_OPERATIONAL_ALERT_PREFIXES, collect_operational_alert_specs
 from .models import Notification, NotificationDelivery
@@ -23,12 +24,15 @@ def _send_delivery(delivery):
             if notification.action_url
             else settings.FRONTEND_URL
         )
-        send_mail(
+        send_branded_email(
             subject=f"GlaDO: {notification.title}",
-            message=f"{notification.message}\n\n{action_url}",
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[delivery.destination],
-            fail_silently=False,
+            recipients=[delivery.destination],
+            text_body=f"{notification.title}\n\n{notification.message}\n\n{action_url}",
+            title=notification.title,
+            paragraphs=[notification.message],
+            action_label="Открыть в GlaDO",
+            action_url=action_url,
+            preheader=notification.message,
         )
         return "sent", ""
     if delivery.channel == "telegram":

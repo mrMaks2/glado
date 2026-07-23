@@ -1,16 +1,16 @@
 import hashlib
 import logging
-from html import escape
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
-from django.core.mail import EmailMultiAlternatives
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+
+from common.mail import send_branded_email
 
 from .tokens import email_verification_token_generator
 
@@ -47,17 +47,6 @@ def _frontend_url(path, **query):
     return f"{base_url}{path}?{urlencode(query)}"
 
 
-def _send_action_email(*, subject, recipient, text_body, html_body):
-    message = EmailMultiAlternatives(
-        subject=subject,
-        body=text_body,
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        to=[recipient],
-    )
-    message.attach_alternative(html_body, "text/html")
-    return message.send(fail_silently=False)
-
-
 def send_email_verification(user):
     pending_email = getattr(getattr(user, "profile", None), "pending_email", "")
     recipient = normalize_email(pending_email or user.email)
@@ -66,25 +55,26 @@ def send_email_verification(user):
         uid=encode_user_id(user),
         token=email_verification_token_generator.make_token(user),
     )
-    display_name = escape(user.first_name or user.username)
-    safe_link = escape(link, quote=True)
+    display_name = user.first_name or user.username
     text_body = (
-        f"Здравствуйте, {user.first_name or user.username}!\n\n"
+        f"Здравствуйте, {display_name}!\n\n"
         "Подтвердите email, чтобы активировать аккаунт GlaDO System:\n"
         f"{link}\n\n"
         "Если вы не регистрировались в GlaDO System, просто проигнорируйте это письмо."
     )
-    html_body = (
-        f"<p>Здравствуйте, {display_name}!</p>"
-        "<p>Подтвердите email, чтобы активировать аккаунт GlaDO System.</p>"
-        f'<p><a href="{safe_link}">Подтвердить email</a></p>'
-        "<p>Если вы не регистрировались в GlaDO System, просто проигнорируйте это письмо.</p>"
-    )
-    _send_action_email(
+    send_branded_email(
         subject="Подтверждение email — GlaDO System",
-        recipient=recipient,
+        recipients=[recipient],
         text_body=text_body,
-        html_body=html_body,
+        title="Подтвердите ваш email",
+        greeting=f"Здравствуйте, {display_name}!",
+        paragraphs=[
+            "Подтвердите адрес электронной почты, чтобы активировать аккаунт и начать работу в GlaDO System."
+        ],
+        action_label="Подтвердить email",
+        action_url=link,
+        note="Если вы не регистрировались в GlaDO System, просто проигнорируйте это письмо.",
+        preheader="Завершите регистрацию в GlaDO System",
     )
     return link
 
@@ -95,25 +85,24 @@ def send_password_reset(user):
         uid=encode_user_id(user),
         token=default_token_generator.make_token(user),
     )
-    display_name = escape(user.first_name or user.username)
-    safe_link = escape(link, quote=True)
+    display_name = user.first_name or user.username
     text_body = (
-        f"Здравствуйте, {user.first_name or user.username}!\n\n"
+        f"Здравствуйте, {display_name}!\n\n"
         "Для вашего аккаунта GlaDO System запросили восстановление пароля.\n"
         f"Установить новый пароль: {link}\n\n"
         "Если это были не вы, ничего делать не нужно. Пароль останется прежним."
     )
-    html_body = (
-        f"<p>Здравствуйте, {display_name}!</p>"
-        "<p>Для вашего аккаунта GlaDO System запросили восстановление пароля.</p>"
-        f'<p><a href="{safe_link}">Установить новый пароль</a></p>'
-        "<p>Если это были не вы, ничего делать не нужно. Пароль останется прежним.</p>"
-    )
-    _send_action_email(
+    send_branded_email(
         subject="Восстановление пароля — GlaDO System",
-        recipient=user.email,
+        recipients=[user.email],
         text_body=text_body,
-        html_body=html_body,
+        title="Восстановление пароля",
+        greeting=f"Здравствуйте, {display_name}!",
+        paragraphs=["Для вашего аккаунта GlaDO System был запрошен новый пароль."],
+        action_label="Установить новый пароль",
+        action_url=link,
+        note="Если это были не вы, ничего делать не нужно. Текущий пароль останется прежним.",
+        preheader="Ссылка для восстановления пароля GlaDO System",
     )
     return link
 

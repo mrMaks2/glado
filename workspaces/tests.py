@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -136,6 +137,12 @@ class NotificationTests(TestCase):
         self.assertEqual(delivery.status, "sent")
         self.assertEqual(first["sent"], 1)
         self.assertEqual(second["processed"], 0)
+        self.assertEqual(len(mail.outbox), 1)
+        html_body = mail.outbox[0].alternatives[0].content
+        self.assertIn("Проверка email", html_body)
+        self.assertIn("Сообщение", html_body)
+        self.assertIn("Открыть в GlaDO", html_body)
+        self.assertIn("/brand/glado-symbol.png", html_body)
 
 
 class OperationalSafetyTests(TestCase):

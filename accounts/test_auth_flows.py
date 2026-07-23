@@ -84,6 +84,11 @@ class EmailAuthFlowTests(TestCase):
         self.assertNotIn("auth", response.json())
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn("/verify-email?", mail.outbox[0].body)
+        html_body = mail.outbox[0].alternatives[0].content
+        self.assertIn("Подтвердите ваш email", html_body)
+        self.assertIn("GlaDO", html_body)
+        self.assertIn("/brand/glado-symbol.png", html_body)
+        self.assertIn("#ff8fda", html_body)
 
     def test_email_verification_activates_user_and_allows_login(self):
         user, _response = self.register_user()
