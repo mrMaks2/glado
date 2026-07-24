@@ -26,6 +26,7 @@ urlpatterns = [
     path("workspace/tasks/<int:task_id>/", workspace_views.workspace_task_detail_api, name="workspace_task_detail"),
     path("workspace/alerts/<int:notification_id>/", workspace_views.workspace_alert_detail_api, name="workspace_alert_detail"),
     path("support/conversations/", support_views.conversations_api, name="support_conversations"),
+    path("support/unread/", support_views.unread_summary_api, name="support_unread_summary"),
     path(
         "support/conversations/<int:conversation_id>/",
         support_views.conversation_detail_api,

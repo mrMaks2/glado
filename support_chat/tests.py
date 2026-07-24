@@ -157,6 +157,56 @@ class SupportChatApiTests(TestCase):
             ).exists()
         )
 
+    def test_unread_summary_tracks_support_messages_for_customer(self):
+        conversation = SupportConversation.objects.create(
+            requester=self.user,
+            subject="Unread reply",
+            status="waiting_user",
+            last_message_at="2026-07-24T12:00:00Z",
+        )
+        SupportMessage.objects.create(
+            conversation=conversation,
+            sender=self.superuser,
+            author_role="support",
+            body="Support reply",
+        )
+        self.authenticate(self.user)
+
+        unread = self.client.get("/api/frontend/support/unread/")
+        self.client.get(
+            f"/api/frontend/support/conversations/{conversation.id}/messages/"
+        )
+        read = self.client.get("/api/frontend/support/unread/")
+
+        self.assertEqual(unread.status_code, 200)
+        self.assertTrue(unread.json()["has_unread"])
+        self.assertEqual(read.status_code, 200)
+        self.assertFalse(read.json()["has_unread"])
+
+    def test_unread_summary_tracks_customer_messages_for_each_superuser(self):
+        conversation = SupportConversation.objects.create(
+            requester=self.user,
+            subject="Unread customer message",
+            status="waiting_support",
+            last_message_at="2026-07-24T12:00:00Z",
+        )
+        SupportMessage.objects.create(
+            conversation=conversation,
+            sender=self.user,
+            author_role="customer",
+            body="Customer message",
+        )
+        self.authenticate(self.superuser)
+
+        unread = self.client.get("/api/frontend/support/unread/")
+        self.client.get(
+            f"/api/frontend/support/conversations/{conversation.id}/messages/"
+        )
+        read = self.client.get("/api/frontend/support/unread/")
+
+        self.assertTrue(unread.json()["has_unread"])
+        self.assertFalse(read.json()["has_unread"])
+
     def test_customer_cannot_resolve_conversation(self):
         conversation = SupportConversation.objects.create(
             requester=self.user,
@@ -219,4 +269,3 @@ class SupportTelegramTaskTests(TestCase):
             payload["reply_markup"]["inline_keyboard"][0][0]["url"],
             f"https://stg.glado.systems/support?conversation={conversation.id}",
         )
-

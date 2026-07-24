@@ -100,6 +100,28 @@ def _unread_count(conversation, user):
     ).count()
 
 
+def _with_unread_counts(queryset, user):
+    unread_role = "customer" if _is_support(user) else "support"
+    read_message_subquery = SupportReadState.objects.filter(
+        conversation_id=OuterRef("pk"),
+        user=user,
+    ).values("last_read_message_id")[:1]
+    return queryset.annotate(
+        _read_message_id=Coalesce(
+            Subquery(read_message_subquery, output_field=IntegerField()),
+            Value(0),
+        )
+    ).annotate(
+        _unread_count_value=Count(
+            "messages",
+            filter=Q(
+                messages__author_role=unread_role,
+                messages__id__gt=F("_read_message_id"),
+            ),
+        )
+    )
+
+
 def _serialize_message(message):
     sender = message.sender
     return {
@@ -191,25 +213,7 @@ def conversations_api(request):
                 | Q(requester__first_name__icontains=query)
                 | Q(requester__last_name__icontains=query)
             )
-        unread_role = "customer" if _is_support(request.user) else "support"
-        read_message_subquery = SupportReadState.objects.filter(
-            conversation_id=OuterRef("pk"),
-            user=request.user,
-        ).values("last_read_message_id")[:1]
-        queryset = queryset.annotate(
-            _read_message_id=Coalesce(
-                Subquery(read_message_subquery, output_field=IntegerField()),
-                Value(0),
-            )
-        ).annotate(
-            _unread_count_value=Count(
-                "messages",
-                filter=Q(
-                    messages__author_role=unread_role,
-                    messages__id__gt=F("_read_message_id"),
-                ),
-            )
-        )
+        queryset = _with_unread_counts(queryset, request.user)
         conversations = list(queryset[:100])
         conversation_ids = [conversation.id for conversation in conversations]
         latest_messages = {
@@ -283,6 +287,21 @@ def conversations_api(request):
             "conversation": _serialize_conversation(conversation, request.user),
         },
         status=201,
+    )
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def unread_summary_api(request):
+    queryset = _with_unread_counts(
+        _conversation_queryset(request.user),
+        request.user,
+    )
+    return Response(
+        {
+            "success": True,
+            "has_unread": queryset.filter(_unread_count_value__gt=0).exists(),
+        }
     )
 
 
