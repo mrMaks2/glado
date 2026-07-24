@@ -122,6 +122,23 @@ def _with_unread_counts(queryset, user):
     )
 
 
+def _has_unread_messages(user):
+    unread_role = "customer" if _is_support(user) else "support"
+    read_message_subquery = SupportReadState.objects.filter(
+        conversation_id=OuterRef("conversation_id"),
+        user=user,
+    ).values("last_read_message_id")[:1]
+    queryset = SupportMessage.objects.filter(author_role=unread_role)
+    if not _is_support(user):
+        queryset = queryset.filter(conversation__requester=user)
+    return queryset.annotate(
+        _read_message_id=Coalesce(
+            Subquery(read_message_subquery, output_field=IntegerField()),
+            Value(0),
+        )
+    ).filter(id__gt=F("_read_message_id")).exists()
+
+
 def _serialize_message(message):
     sender = message.sender
     return {
@@ -293,14 +310,10 @@ def conversations_api(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def unread_summary_api(request):
-    queryset = _with_unread_counts(
-        _conversation_queryset(request.user),
-        request.user,
-    )
     return Response(
         {
             "success": True,
-            "has_unread": queryset.filter(_unread_count_value__gt=0).exists(),
+            "has_unread": _has_unread_messages(request.user),
         }
     )
 
