@@ -1,4 +1,5 @@
 import re
+from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
@@ -11,7 +12,7 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from accounts.models import UserProfile
+from accounts.models import Subscription, UserProfile
 from workspaces.models import Membership, Organization, WorkspaceInvitation
 from workspaces.services import get_or_create_personal_workspace
 
@@ -125,6 +126,12 @@ class EmailAuthFlowTests(TestCase):
             password=STRONG_PASSWORD,
         )
         UserProfile.objects.create(user=owner, email_verified_at=timezone.now())
+        Subscription.objects.create(
+            user=owner,
+            plan="advanced",
+            end_date=timezone.now() + timedelta(days=30),
+            is_active=True,
+        )
         owner_workspace = get_or_create_personal_workspace(owner)
         WorkspaceInvitation.objects.create(
             workspace=owner_workspace,

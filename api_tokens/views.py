@@ -14,7 +14,12 @@ from django.contrib.auth.decorators import login_required
 from statistics_app.models import User
 from api_tokens.forms import UserWbAPITokenEditForm
 from common.decorators import subscription_required
-from common.wb_api import WBAPIError, resolve_wb_seller_id_from_token_value, wb_request
+from common.wb_api import (
+    WBAPIError,
+    resolve_wb_seller_id_from_token_value,
+    validate_glado_wb_token,
+    wb_request,
+)
 from catalog.services import sync_token_catalog
 
 logging.basicConfig(level=logging.INFO)
@@ -56,6 +61,13 @@ def api_token_wb_register(request):
             api_token_wb = form.cleaned_data.get('api_token_wb')
             token_name = form.cleaned_data.get('token_name') or 'Основной токен'
             has_jem = bool(form.cleaned_data.get('has_jem'))
+            try:
+                token_info = validate_glado_wb_token(api_token_wb, require_full_access=False)
+            except ValidationError as exc:
+                return render(request, 'api_tokens/api_token_register.html', {
+                    'form': form,
+                    'error': str(exc),
+                })
 
             # Проверяем существование активного токена с таким же значением
             existing_active_token = UserWBToken.objects.filter(
@@ -171,6 +183,9 @@ def api_token_wb_register(request):
                     token_to_update.articul_numbers = results
                     token_to_update.has_jem = has_jem
                     token_to_update.seller_id = seller_id
+                    token_to_update.token_permissions = token_info["categories"]
+                    token_to_update.token_read_only = token_info["read_only"]
+                    token_to_update.token_type = token_info["token_type"]
                     token_to_update.is_active = True
                     token_to_update.deleted_at = None
                     token_to_update.save()
@@ -182,7 +197,10 @@ def api_token_wb_register(request):
                         token_name=token_name,
                         articul_numbers=results,
                         has_jem=has_jem,
-                        seller_id=seller_id
+                        seller_id=seller_id,
+                        token_permissions=token_info["categories"],
+                        token_read_only=token_info["read_only"],
+                        token_type=token_info["token_type"],
                     )
                     logger.info(f"Создан новый токен {token_name}")
 
@@ -308,11 +326,16 @@ def update_token(request, token_id):
                 })
             
             try:
+                token_info = validate_glado_wb_token(api_token_wb, require_full_access=False)
 
                 # Обновляем только значение токена
                 token.wb_api_token = api_token_wb
+                token.token_hash = hashlib.sha256(api_token_wb.encode()).hexdigest()
                 token.has_jem = has_jem
                 token.seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
+                token.token_permissions = token_info["categories"]
+                token.token_read_only = token_info["read_only"]
+                token.token_type = token_info["token_type"]
                 token.save()
                 
                 logger.info(f"Токен {token.token_name} обновлен. Статистические данные сохранены.")

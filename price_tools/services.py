@@ -203,12 +203,29 @@ def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None):
     seen = set()
     page_limit = 1000
 
-    for page in range(1000):
+    if requested:
+        numeric_articles = sorted(
+            int(article)
+            for article in requested
+            if str(article).isdigit() and int(article) > 0
+        )
+        requests_to_make = [
+            ("POST", None, {"nmList": numeric_articles[offset : offset + page_limit]})
+            for offset in range(0, len(numeric_articles), page_limit)
+        ]
+    else:
+        requests_to_make = [
+            ("GET", {"limit": page_limit, "offset": page * page_limit}, None)
+            for page in range(1000)
+        ]
+
+    for method, params, json_body in requests_to_make:
         response = wb_request(
-            "GET",
+            method,
             GOODS_PRICES_URL,
             token.wb_api_token,
-            params={"limit": page_limit, "offset": page * page_limit},
+            params=params,
+            json=json_body,
         )
         data_block = response.get("data", {}) if isinstance(response, dict) else {}
         goods = data_block.get("listGoods") or data_block.get("goods") or []
@@ -242,9 +259,11 @@ def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None):
             break
         if requested and requested.issubset(seen):
             break
-        if len(goods) < page_limit:
+        if not requested and len(goods) < page_limit:
             break
     else:
+        if requested:
+            return rows[: int(max_articles)] if max_articles else rows
         raise WBAPIError("Превышен безопасный лимит страниц WB Prices API.")
 
     if max_articles:

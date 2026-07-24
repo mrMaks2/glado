@@ -6,14 +6,13 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import Max
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 
-from accounts.entitlements import has_entitlement, plan_limit
+from accounts.entitlements import has_entitlement
 from accounts.identity import user_avatar_initial, user_display_name
 from catalog.models import CabinetProduct, MarketplaceCabinet, ProductSnapshot
 from common.frontend_api import (
@@ -32,12 +31,14 @@ from .alerts import (
     operational_attention_items,
 )
 from .access import user_has_workspace_capability
-from .models import AuditEvent, AutomationPolicy, AutomationRun, Membership, Notification, WorkspaceInvitation, WorkspaceTask
+from .models import AuditEvent, AutomationPolicy, Membership, Notification, Workspace, WorkspaceInvitation, WorkspaceTask
 from .services import (
     ACTIVE_WORKSPACE_SESSION_KEY,
     activate_request_workspace,
     get_or_create_personal_workspace,
     queue_workspace_invitation_email,
+    workspace_team_limit,
+    workspace_team_usage,
     workspace_switcher_context,
 )
 
@@ -215,7 +216,7 @@ def _workspace_payload(workspace, membership):
     billing_user = workspace.organization.owner
     team_roles_enabled = has_entitlement(billing_user, "team_roles")
     can_manage_team = membership.role in {"owner", "admin"} and team_roles_enabled
-    members_limit = plan_limit(billing_user, "team_members", default=1)
+    members_limit = workspace_team_limit(workspace)
     stored_alerts = Notification.objects.filter(workspace=workspace).exclude(status="resolved")
     for prefix in MANAGED_OPERATIONAL_ALERT_PREFIXES:
         stored_alerts = stored_alerts.exclude(kind__startswith=prefix)
@@ -684,37 +685,57 @@ def workspace_api(request):
             .order_by("id")
             .first()
         )
-        target_membership = Membership.objects.filter(workspace=workspace, user=user).first()
-        if target_membership and target_membership.role == "owner":
-            return JsonResponse({"success": False, "error": "Роль владельца нельзя изменить", "code": "forbidden"}, status=403)
-        members_limit = plan_limit(billing_user, "team_members", default=1)
-        existing_members = Membership.objects.filter(workspace=workspace, is_active=True).count()
-        pending_invitations = WorkspaceInvitation.objects.filter(
-            workspace=workspace,
-            is_active=True,
-            accepted_at__isnull=True,
-        )
-        existing_invitation = pending_invitations.filter(email__iexact=email).first()
-        already_member = bool(user and Membership.objects.filter(workspace=workspace, user=user, is_active=True).exists())
-        seats_used = existing_members + pending_invitations.count()
-        if members_limit is not None and not already_member and not existing_invitation and seats_used >= members_limit:
-            return JsonResponse(
-                {
-                    "success": False,
-                    "error": f"Тариф разрешает не более {members_limit} участников рабочего пространства",
-                    "code": "plan_limit",
-                },
-                status=409,
-            )
         with transaction.atomic():
+            # Lock one stable parent row so two simultaneous invitations cannot
+            # both observe the same free seat.
+            locked_workspace = (
+                Workspace.objects.select_for_update()
+                .select_related("organization__owner")
+                .get(pk=workspace.pk)
+            )
+            target_membership = Membership.objects.filter(
+                workspace=locked_workspace,
+                user=user,
+            ).first()
+            if target_membership and target_membership.role == "owner":
+                return JsonResponse(
+                    {
+                        "success": False,
+                        "error": "Роль владельца нельзя изменить",
+                        "code": "forbidden",
+                    },
+                    status=403,
+                )
+            existing_invitation = WorkspaceInvitation.objects.filter(
+                workspace=locked_workspace,
+                email__iexact=email,
+                is_active=True,
+                accepted_at__isnull=True,
+            ).first()
+            already_member = bool(target_membership and target_membership.is_active)
+            usage = workspace_team_usage(locked_workspace)
+            if not already_member and not existing_invitation and usage["used"] >= usage["limit"]:
+                return JsonResponse(
+                    {
+                        "success": False,
+                        "error": (
+                            f"Достигнут лимит команды: {usage['limit']} участников "
+                            "включая владельца и ожидающие приглашения"
+                        ),
+                        "code": "team_members_limit",
+                        "team_seats_used": usage["used"],
+                        "team_members_limit": usage["limit"],
+                    },
+                    status=409,
+                )
             if user:
                 target_membership, created = Membership.objects.update_or_create(
-                    workspace=workspace,
+                    workspace=locked_workspace,
                     user=user,
                     defaults={"role": role, "is_active": True, "invited_by": request.user},
                 )
                 WorkspaceInvitation.objects.filter(
-                    workspace=workspace,
+                    workspace=locked_workspace,
                     email__iexact=email,
                     is_active=True,
                 ).update(is_active=False, accepted_by=user, accepted_at=timezone.now())
@@ -729,7 +750,7 @@ def workspace_api(request):
                 }
             else:
                 invitation, created = WorkspaceInvitation.objects.update_or_create(
-                    workspace=workspace,
+                    workspace=locked_workspace,
                     email=email,
                     defaults={
                         "role": role,

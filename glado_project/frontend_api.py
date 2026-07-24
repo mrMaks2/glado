@@ -492,6 +492,7 @@ def serialize_token(token, *, user=None):
             "initial_sync_completed_at": token.initial_sync_completed_at,
             "permissions": token.token_permissions,
             "read_only": token.token_read_only,
+            "token_type": token.token_type,
             "expires_at": token.token_expires_at,
             "last_auth_error": token.last_auth_error,
             "full_access": access["full_access"],
@@ -1495,6 +1496,7 @@ def tokens_api(request):
                 deleted_token.articles_synced_at = timezone.now()
                 deleted_token.token_permissions = token_info["categories"]
                 deleted_token.token_read_only = token_info["read_only"]
+                deleted_token.token_type = token_info["token_type"]
                 deleted_token.token_expires_at = datetime.fromtimestamp(token_info["expires_at"], tz=timezone.get_current_timezone()) if token_info["expires_at"] else None
                 deleted_token.last_auth_error = auth_error
                 deleted_token.is_active = True
@@ -1512,6 +1514,7 @@ def tokens_api(request):
                     articles_synced_at=timezone.now(),
                     token_permissions=token_info["categories"],
                     token_read_only=token_info["read_only"],
+                    token_type=token_info["token_type"],
                     token_expires_at=datetime.fromtimestamp(token_info["expires_at"], tz=timezone.get_current_timezone()) if token_info["expires_at"] else None,
                     last_auth_error=auth_error,
                 )
@@ -1637,6 +1640,7 @@ def token_detail_api(request, token_id):
         token.articles_synced_at = timezone.now()
         token.token_permissions = token_info["categories"]
         token.token_read_only = token_info["read_only"]
+        token.token_type = token_info["token_type"]
         token.token_expires_at = datetime.fromtimestamp(token_info["expires_at"], tz=timezone.get_current_timezone()) if token_info["expires_at"] else None
         token.last_auth_error = auth_error
         token.save()

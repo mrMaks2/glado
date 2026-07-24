@@ -5,7 +5,6 @@ import json
 import math
 import mimetypes
 import socket
-import time as time_module
 from datetime import datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
@@ -22,7 +21,15 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from accounts.entitlements import plan_limit
-from common.wb_api import get_user_wb_token, is_demo_token, number
+from common.wb_api import (
+    get_user_wb_token,
+    is_demo_token,
+    number,
+    observe_wb_api_response,
+    reserve_wb_api_slot,
+    wb_authorization_headers,
+    wb_retry_after,
+)
 
 from .models import ABStatSnapshot, ABTest, ABTestInterval, ABTestLog, ABTestVariant
 
@@ -114,57 +121,21 @@ def stable_hash(value):
 
 
 def retry_after_from_headers(headers):
-    for key in ("X-Ratelimit-Retry", "Retry-After", "X-Ratelimit-Reset"):
-        raw = headers.get(key)
-        if raw in (None, ""):
-            continue
-        try:
-            value = int(float(raw))
-        except (TypeError, ValueError):
-            continue
-        if key == "X-Ratelimit-Reset" and value > 3600:
-            continue
-        if value > 0:
-            return value
-    return 30
-
-
-def api_rate_group(endpoint):
-    if endpoint == PROMOTION_STATS_URL:
-        return "promotion_stats", 20
-    if endpoint == PROMOTION_CAMPAIGNS_URL:
-        return "promotion_campaigns", 1
-    if endpoint == CONTENT_CARDS_URL:
-        return "content_cards", 1
-    if endpoint == CONTENT_MEDIA_SAVE_URL:
-        return "content_media", 1
-    if endpoint.startswith("https://content-api.wildberries.ru/"):
-        return "content_other", 1
-    return "other", 1
+    return wb_retry_after(headers, default=30)
 
 
 def acquire_api_slot(token_value, endpoint, timeout):
-    group, interval = api_rate_group(endpoint)
-    token_hash = hashlib.sha256(str(token_value).encode("utf-8")).hexdigest()
-    prefix = f"ab_tests:wb_slot:{token_hash}:{group}"
-    next_allowed = cache.get(f"{prefix}:next")
-    now = time_module.time()
-    if next_allowed and float(next_allowed) > now:
+    wait = reserve_wb_api_slot(endpoint, token_value)
+    if wait > 0:
         raise ABTestRetryLater(
             "Ожидание безопасного интервала между запросами Wildberries",
-            retry_after=math.ceil(float(next_allowed) - now),
+            retry_after=math.ceil(wait),
         )
-    lock_id = stable_hash({"time": now, "endpoint": endpoint})
-    if not cache.add(f"{prefix}:lock", lock_id, timeout=max(5, int(timeout) + 5)):
-        raise ABTestRetryLater("Запрос этого типа уже выполняется", retry_after=1)
-    return prefix, lock_id, interval
+    return endpoint, token_value
 
 
 def release_api_slot(slot):
-    prefix, lock_id, interval = slot
-    cache.set(f"{prefix}:next", time_module.time() + interval, timeout=interval + 5)
-    if cache.get(f"{prefix}:lock") == lock_id:
-        cache.delete(f"{prefix}:lock")
+    return None
 
 
 def log_event(test, action, message, *, level="info", details=None, **fields):
@@ -201,8 +172,7 @@ def wb_request_logged(
             if isinstance(item, tuple) and len(item) >= 2
         ]
     slot = acquire_api_slot(token_value, endpoint, timeout)
-    request_headers = {"Authorization": token_value}
-    request_headers.update(headers or {})
+    request_headers = wb_authorization_headers(token_value, headers)
     try:
         response = requests.request(
             method,
@@ -231,6 +201,7 @@ def wb_request_logged(
         )
         raise ABTestAPIError(f"WB API недоступен: {exc}") from exc
     release_api_slot(slot)
+    observe_wb_api_response(endpoint, token_value, response.headers, response.status_code)
 
     response_time = timezone.now()
     try:

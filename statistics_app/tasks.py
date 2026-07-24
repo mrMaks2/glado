@@ -8,6 +8,7 @@ import logging
 import uuid
 from collections import defaultdict
 from contextvars import ContextVar
+from functools import wraps
 from io import BytesIO
 import pandas as pd
 import zipfile
@@ -20,10 +21,14 @@ import time
 from django.core.cache import cache
 from django.utils import timezone
 from common.wb_api import (
+    acquire_wb_api_slot_async,
     get_wb_cached_response,
     inspect_wb_token_permissions,
     is_demo_token,
+    observe_wb_api_response,
     set_wb_cached_response,
+    wb_authorization_headers,
+    wb_retry_after,
     wb_token_access_profile,
     wb_cache_ttl,
 )
@@ -82,7 +87,7 @@ def _raise_for_wb_sync_failures():
     )
     if statuses & {401, 403}:
         raise WBSyncAuthorizationError(
-            "WB отклонил авторизацию токена. Проверьте, что Personal token не отозван "
+            "WB отклонил авторизацию токена. Проверьте, что Basic Token не отозван "
             "и содержит нужные категории доступа."
         )
     if statuses & {400, 404, 405, 422}:
@@ -127,6 +132,7 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
     Улучшенная версия с повторными попытками для временных ошибок
     """
     token_value = (headers or {}).get('Authorization', '')
+    request_headers = wb_authorization_headers(token_value, headers)
     cache_ttl = wb_cache_ttl(method, url)
     if cache_ttl > 0:
         cached = get_wb_cached_response(
@@ -142,9 +148,22 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
 
     for attempt in range(max_retries):
         try:
+            await acquire_wb_api_slot_async(url, token_value)
+            if cache_ttl > 0:
+                cached = get_wb_cached_response(
+                    method,
+                    url,
+                    token_value,
+                    params=params,
+                    json_body=data,
+                    expect_json=expect_json,
+                )
+                if cached is not None:
+                    return cached
             if method.upper() == 'POST':
-                async with session.post(url, headers=headers, json=data, timeout=aiohttp.ClientTimeout(total=30)) as response:
+                async with session.post(url, headers=request_headers, json=data, timeout=aiohttp.ClientTimeout(total=30)) as response:
                     response_status = response.status
+                    response_headers = dict(response.headers)
                     if expect_json:
                         try:
                             result = await response.json(content_type=None)
@@ -153,8 +172,9 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
                     else:
                         result = await response.read()
             else:
-                async with session.get(url, headers=headers, params=params, timeout=aiohttp.ClientTimeout(total=30)) as response:
+                async with session.get(url, headers=request_headers, params=params, timeout=aiohttp.ClientTimeout(total=30)) as response:
                     response_status = response.status
+                    response_headers = dict(response.headers)
                     if expect_json:
                         try:
                             result = await response.json(content_type=None)
@@ -163,6 +183,8 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
                     else:
                         result = await response.read()
             
+            observe_wb_api_response(url, token_value, response_headers, response_status)
+
             # Проверяем на наличие ошибок в ответе
             error_msg = _extract_wb_error_message(result, response_status)
             if error_msg:
@@ -181,7 +203,11 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
                         return stale
                 if should_retry_for_error(error_msg):
                     if attempt < max_retries - 1:
-                        wait_time = min(2 ** attempt, 30)  # Экспоненциальная задержка с верхней границей
+                        wait_time = (
+                            wb_retry_after(response_headers)
+                            if response_status == 429
+                            else min(2 ** attempt, 30)
+                        )
                         logger.warning(f"WB API retry {attempt + 1}/{max_retries} for {url}: {error_msg}")
                         await asyncio.sleep(wait_time)
                         continue
@@ -214,7 +240,7 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
                     params=params,
                     json_body=data,
                     expect_json=expect_json,
-                    response_headers=response.headers,
+                    response_headers=response_headers,
                 )
             return result
             
@@ -617,7 +643,27 @@ def mark_initial_sync_failed(token, error):
     token.initial_sync_status = "failed"
 
 
+def exclusive_token_sync(func):
+    """Do not let manual, daily and retry jobs query WB for one token together."""
+
+    @wraps(func)
+    def wrapped(task, token_id, *args, **kwargs):
+        lock_key = f"wb_sync:token:{token_id}"
+        owner = str(uuid.uuid4())
+        if not cache.add(lock_key, owner, timeout=30 * 60):
+            logger.info("WB sync for token %s is already running; duplicate task skipped", token_id)
+            return f"Already running for token {token_id}"
+        try:
+            return func(task, token_id, *args, **kwargs)
+        finally:
+            if cache.get(lock_key) == owner:
+                cache.delete(lock_key)
+
+    return wrapped
+
+
 @shared_task(bind=True, max_retries=5, default_retry_delay=3600)
+@exclusive_token_sync
 def process_single_user_token(self, token_id, interval, date_from=None, date_to=None):
     """
     Обрабатывает статистику для одного токена пользователя с повторными попытками
@@ -647,10 +693,12 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
         UserWBToken.objects.filter(id=token.id).update(
             token_permissions=token_permissions,
             token_read_only=permission_info["read_only"],
+            token_type=permission_info["token_type"],
             token_expires_at=token_expires_at,
         )
         token.token_permissions = token_permissions
         token.token_read_only = permission_info["read_only"]
+        token.token_type = permission_info["token_type"]
         token.token_expires_at = token_expires_at
         
         logger.info(f"Обработка токена {token.token_name} для пользователя {user.username}")
@@ -1593,9 +1641,6 @@ async def get_campaigns_stats_async(search_advertIds, rack_advertIds, date_start
     batch_size = 50
     
     for i in range(0, len(all_advert_ids), batch_size):
-        if i > 0:
-            await asyncio.sleep(60)  # Асинхронный sleep между батчами
-            
         batch = all_advert_ids[i:i + batch_size]
         batch_ids = [str(advert_id) for advert_id in batch]
         

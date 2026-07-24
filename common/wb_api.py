@@ -2,10 +2,15 @@ import logging
 import base64
 import hashlib
 import json as json_lib
+import math
+import random
+import threading
+import time
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
 import requests
+from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db.models import Q
@@ -16,6 +21,15 @@ logger = logging.getLogger("wb_api")
 
 SELLER_INFO_URL = "https://common-api.wildberries.ru/api/v1/seller-info"
 WB_API_STALE_CACHE_TTL = 60 * 60
+WB_BASIC_RATE_LIMIT_FACTOR = max(
+    1.0,
+    float(getattr(settings, "WB_BASIC_RATE_LIMIT_FACTOR", 2.0)),
+)
+WB_RATE_LIMIT_LOCK_TTL = 5
+WB_RATE_LIMIT_MAX_SLEEP = max(
+    10,
+    int(getattr(settings, "WB_API_RATE_LIMIT_MAX_SLEEP", 180)),
+)
 WB_TOKEN_CATEGORY_BITS = {
     "Контент": 1,
     "Аналитика": 2,
@@ -46,6 +60,7 @@ WB_API_CACHE_TTLS = (
     ("GET", "https://common-api.wildberries.ru/api/v1/seller-info", 60),
     ("POST", "https://content-api.wildberries.ru/content/v2/get/cards/list", 1),
     ("GET", "https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter", 6),
+    ("POST", "https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter", 6),
     ("GET", "https://feedbacks-api.wildberries.ru/api/v1/feedbacks", 1),
     ("GET", "https://advert-api.wildberries.ru/adv/v1/promotion/count", 5),
     ("GET", "https://advert-api.wildberries.ru/api/advert/v2/adverts", 1),
@@ -61,6 +76,38 @@ WB_API_CACHE_TTLS = (
     ("GET", "https://seller-analytics-api.wildberries.ru/api/v2/nm-report/downloads/file/", 20),
 )
 
+# WB publishes limits per seller account and endpoint/category. The values
+# below are the regular-token intervals from the method documentation.
+# Basic/Test tokens are throttled twice as conservatively because their
+# published request quota is reduced. Response X-RateLimit headers can extend
+# the wait dynamically.
+WB_API_RATE_LIMIT_RULES = (
+    ("https://common-api.wildberries.ru/api/v1/seller-info", "common:seller-info", 60.0),
+    ("https://content-api.wildberries.ru/", "content", 0.6),
+    ("https://discounts-prices-api.wildberries.ru/", "prices", 0.6),
+    ("https://statistics-api.wildberries.ru/api/v1/supplier/orders", "statistics:orders", 60.0),
+    ("https://statistics-api.wildberries.ru/api/v1/supplier/sales", "statistics:sales", 60.0),
+    ("https://statistics-api.wildberries.ru/api/v1/supplier/stocks", "statistics:stocks", 60.0),
+    ("https://advert-api.wildberries.ru/adv/v3/fullstats", "promotion:fullstats", 20.0),
+    ("https://advert-api.wildberries.ru/adv/v1/upd", "promotion:expenses", 60.0),
+    ("https://advert-api.wildberries.ru/adv/v1/promotion/count", "promotion:campaign-count", 5.0),
+    ("https://advert-api.wildberries.ru/api/advert/v2/adverts", "promotion:campaigns", 1.0),
+    ("https://advert-api.wildberries.ru/", "promotion:write", 0.5),
+    ("https://seller-analytics-api.wildberries.ru/", "analytics", 20.0),
+    ("https://feedbacks-api.wildberries.ru/", "feedbacks", 1.0),
+    ("https://buyer-chat-api.wildberries.ru/", "buyer-chat", 1.0),
+    ("https://marketplace-api.wildberries.ru/", "marketplace", 0.2),
+    ("https://supplies-api.wildberries.ru/", "supplies", 1.0),
+    ("https://returns-api.wildberries.ru/", "returns", 1.0),
+    ("https://documents-api.wildberries.ru/", "documents", 1.0),
+    ("https://finance-api.wildberries.ru/", "finance", 1.0),
+    ("https://common-api.wildberries.ru/", "common", 1.0),
+)
+
+_local_rate_limit_lock = threading.Lock()
+_local_rate_limit_next = {}
+_local_rate_limit_blocked = {}
+
 
 class WBAPIError(Exception):
     def __init__(self, message, status_code=None, payload=None):
@@ -72,6 +119,25 @@ class WBAPIError(Exception):
 def _normalized_url(url):
     parsed = urlparse(str(url))
     return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+
+
+def normalize_wb_token_value(token_value):
+    value = str(token_value or "").strip()
+    if value.lower().startswith("bearer "):
+        value = value[7:].strip()
+    return value
+
+
+def wb_authorization_headers(token_value, extra_headers=None):
+    """Build headers for token auth. Basic Token never uses X-Client-Secret."""
+
+    headers = {
+        str(key): value
+        for key, value in dict(extra_headers or {}).items()
+        if str(key).lower() != "x-client-secret"
+    }
+    headers["Authorization"] = f"Bearer {normalize_wb_token_value(token_value)}"
+    return headers
 
 
 def _stable_json(value):
@@ -111,7 +177,7 @@ def wb_cache_ttl_from_headers(headers, fallback_ttl=0):
 
 
 def wb_cache_key(method, url, token_value, *, params=None, json_body=None, expect_json=True):
-    token_hash = hashlib.sha256(str(token_value or "").encode("utf-8")).hexdigest()
+    token_hash = hashlib.sha256(normalize_wb_token_value(token_value).encode("utf-8")).hexdigest()
     payload = {
         "method": str(method or "GET").upper(),
         "url": _normalized_url(url),
@@ -198,6 +264,7 @@ def is_demo_token(token):
 
 
 def decode_wb_token_payload(token_value):
+    token_value = normalize_wb_token_value(token_value)
     try:
         payload_part = str(token_value).split(".")[1]
     except IndexError:
@@ -233,6 +300,7 @@ def inspect_wb_token_permissions(token_value):
     return {
         "payload": payload,
         "token_type": token_type,
+        "is_basic": token_type == "basic" and payload.get("t") is False,
         "is_personal": token_type == "personal" and payload.get("for") == "self" and payload.get("t") is False,
         "read_only": bool(scope & (1 << 30)),
         "categories": categories,
@@ -246,10 +314,13 @@ def validate_glado_wb_token(token_value, *, require_full_access=True):
     info = inspect_wb_token_permissions(token_value)
     if not info["payload"]:
         raise ValidationError("WB API токен должен быть корректным JWT.")
-    if not info["is_personal"]:
-        raise ValidationError("Для GlaDO нужен Personal token, созданный для собственной интеграции.")
+    if not info["is_basic"]:
+        raise ValidationError(
+            "Для облачной версии GlaDO нужен Basic Token WB API. "
+            "Сервисный секрет для этого способа подключения не требуется."
+        )
     if info["expired"]:
-        raise ValidationError("Срок действия WB API токена истёк. Создайте новый Personal token.")
+        raise ValidationError("Срок действия WB API токена истёк. Создайте новый Basic Token.")
     if require_full_access and info["missing_categories"]:
         raise ValidationError(
             "В WB API токене отсутствуют категории: "
@@ -336,7 +407,7 @@ def get_wb_token_seller_id(token_value):
 
 
 def get_wb_seller_info(token_value):
-    cache_key = "wb:seller-info:" + hashlib.sha256(str(token_value).encode("utf-8")).hexdigest()
+    cache_key = "wb:seller-info:" + hashlib.sha256(normalize_wb_token_value(token_value).encode("utf-8")).hexdigest()
     cached = cache.get(cache_key)
     if cached:
         return cached
@@ -392,7 +463,186 @@ def parse_date_pair(data, default_days=14):
     return date_from, date_to
 
 
-def wb_request(method, url, token_value, *, params=None, json=None, timeout=40, expected=(200,), cache_ttl=None, use_cache=None):
+def _rate_limit_rule(url):
+    normalized = _normalized_url(url)
+    for prefix, group, interval in WB_API_RATE_LIMIT_RULES:
+        if normalized.startswith(prefix):
+            return group, float(interval)
+    parsed = urlparse(normalized)
+    return f"host:{parsed.netloc or 'unknown'}", 1.0
+
+
+def wb_rate_limit_context(url, token_value):
+    raw_token = normalize_wb_token_value(token_value)
+    info = inspect_wb_token_permissions(raw_token)
+    token_type = info["token_type"]
+    seller_id = get_wb_token_seller_id(raw_token)
+    account_scope = seller_id or hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    group, interval = _rate_limit_rule(url)
+    if token_type in {"basic", "test", "unknown"}:
+        interval *= WB_BASIC_RATE_LIMIT_FACTOR
+    scope_digest = hashlib.sha256(
+        f"{account_scope}:{token_type}:{group}".encode("utf-8")
+    ).hexdigest()
+    return {
+        "key": f"wb_api:rate:{scope_digest}",
+        "group": group,
+        "token_type": token_type,
+        "interval": max(0.05, float(interval)),
+    }
+
+
+def _shared_float(key):
+    value = cache.get(key)
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _reserve_local_rate_limit_slot(context):
+    now = time.time()
+    key = context["key"]
+    with _local_rate_limit_lock:
+        wait = max(
+            0.0,
+            float(_local_rate_limit_next.get(key, 0)) - now,
+            float(_local_rate_limit_blocked.get(key, 0)) - now,
+        )
+        if wait <= 0:
+            _local_rate_limit_next[key] = now + context["interval"]
+        return wait
+
+
+def reserve_wb_api_slot(url, token_value, *, lock_timeout=2.0):
+    """Reserve one distributed request slot and return seconds to wait."""
+
+    context = wb_rate_limit_context(url, token_value)
+    lock_key = f"{context['key']}:lock"
+    next_key = f"{context['key']}:next"
+    blocked_key = f"{context['key']}:blocked"
+    owner = f"{threading.get_ident()}:{time.monotonic_ns()}"
+    deadline = time.monotonic() + max(0.1, float(lock_timeout))
+
+    while time.monotonic() < deadline:
+        if cache.add(lock_key, owner, timeout=WB_RATE_LIMIT_LOCK_TTL):
+            try:
+                now = time.time()
+                wait = max(
+                    0.0,
+                    _shared_float(next_key) - now,
+                    _shared_float(blocked_key) - now,
+                )
+                if wait <= 0:
+                    cache.set(
+                        next_key,
+                        now + context["interval"],
+                        timeout=max(5, math.ceil(context["interval"] * 4)),
+                    )
+                return wait
+            finally:
+                if cache.get(lock_key) == owner:
+                    cache.delete(lock_key)
+        time.sleep(0.025)
+
+    # Keep the API available if Redis is temporarily unavailable. Production
+    # normally uses the shared cache; this fallback still protects one worker.
+    logger.warning("WB API shared rate limiter unavailable for group %s; using local limiter", context["group"])
+    return _reserve_local_rate_limit_slot(context)
+
+
+def acquire_wb_api_slot(url, token_value, *, max_wait=WB_RATE_LIMIT_MAX_SLEEP):
+    deadline = time.monotonic() + max(0.1, float(max_wait))
+    while True:
+        wait = reserve_wb_api_slot(url, token_value)
+        if wait <= 0:
+            return
+        remaining = deadline - time.monotonic()
+        if wait > remaining:
+            raise WBAPIError(
+                "Безопасный лимит запросов WB API временно исчерпан. Повторите операцию позже.",
+                status_code=429,
+                payload={"retry_after": max(1, math.ceil(wait))},
+            )
+        time.sleep(min(wait + random.uniform(0.01, 0.08), remaining))
+
+
+async def acquire_wb_api_slot_async(url, token_value, *, max_wait=WB_RATE_LIMIT_MAX_SLEEP):
+    import asyncio
+
+    deadline = time.monotonic() + max(0.1, float(max_wait))
+    while True:
+        wait = reserve_wb_api_slot(url, token_value)
+        if wait <= 0:
+            return
+        remaining = deadline - time.monotonic()
+        if wait > remaining:
+            raise WBAPIError(
+                "Безопасный лимит запросов WB API временно исчерпан. Повторите операцию позже.",
+                status_code=429,
+                payload={"retry_after": max(1, math.ceil(wait))},
+            )
+        await asyncio.sleep(min(wait + random.uniform(0.01, 0.08), remaining))
+
+
+def wb_retry_after(response_headers, default=1):
+    headers = response_headers or {}
+    retry_after = _positive_int(
+        headers.get("X-Ratelimit-Retry")
+        or headers.get("Retry-After")
+        or headers.get("x-ratelimit-retry")
+        or headers.get("retry-after")
+    )
+    reset_after = _positive_int(
+        headers.get("X-Ratelimit-Reset") or headers.get("x-ratelimit-reset")
+    )
+    if reset_after > 3600:
+        reset_after = 0
+    return max(1, retry_after or reset_after or int(default or 1))
+
+
+def observe_wb_api_response(url, token_value, response_headers, status_code):
+    """Apply WB's adaptive rate-limit headers to all workers."""
+
+    context = wb_rate_limit_context(url, token_value)
+    headers = response_headers or {}
+    remaining_raw = headers.get("X-Ratelimit-Remaining") or headers.get("x-ratelimit-remaining")
+    try:
+        remaining = int(float(remaining_raw)) if remaining_raw not in (None, "") else None
+    except (TypeError, ValueError):
+        remaining = None
+
+    if int(status_code or 0) == 429:
+        wait = wb_retry_after(headers, default=math.ceil(context["interval"]))
+    elif remaining is not None and remaining <= 0:
+        wait = wb_retry_after(headers, default=math.ceil(context["interval"]))
+    else:
+        return 0
+
+    blocked_until = time.time() + wait + random.uniform(0.05, 0.2)
+    cache.set(
+        f"{context['key']}:blocked",
+        blocked_until,
+        timeout=max(5, math.ceil(wait) + 5),
+    )
+    with _local_rate_limit_lock:
+        _local_rate_limit_blocked[context["key"]] = blocked_until
+    return wait
+
+
+def wb_request(
+    method,
+    url,
+    token_value,
+    *,
+    params=None,
+    json=None,
+    timeout=40,
+    expected=(200,),
+    cache_ttl=None,
+    use_cache=None,
+    max_retries=2,
+):
     cached = get_wb_cached_response(
         method,
         url,
@@ -405,21 +655,47 @@ def wb_request(method, url, token_value, *, params=None, json=None, timeout=40, 
     if cached is not None:
         return cached
 
-    authorization = str(token_value or "")
-    if not authorization.lower().startswith("bearer "):
-        authorization = f"Bearer {authorization}"
-    headers = {"Authorization": authorization}
-    try:
-        response = requests.request(
+    method = str(method or "GET").upper()
+    headers = wb_authorization_headers(token_value)
+    attempts = max(1, int(max_retries or 1))
+    response = None
+    for attempt in range(attempts):
+        acquire_wb_api_slot(url, token_value, max_wait=max(timeout, WB_RATE_LIMIT_MAX_SLEEP))
+        # Another worker may have filled the shared cache while this request
+        # was waiting for its distributed rate-limit slot.
+        cached = get_wb_cached_response(
             method,
             url,
-            headers=headers,
+            token_value,
             params=params,
-            json=json,
-            timeout=timeout,
+            json_body=json,
+            cache_ttl=cache_ttl,
+            use_cache=use_cache,
         )
-    except requests.RequestException as exc:
-        raise WBAPIError(f"WB API недоступен: {exc}") from exc
+        if cached is not None:
+            return cached
+        try:
+            response = requests.request(
+                method,
+                url,
+                headers=headers,
+                params=params,
+                json=json,
+                timeout=timeout,
+            )
+        except requests.RequestException as exc:
+            if method in {"GET", "HEAD"} and attempt < attempts - 1:
+                time.sleep(min(2 ** attempt, 5) + random.uniform(0.05, 0.2))
+                continue
+            raise WBAPIError(f"WB API недоступен: {exc}") from exc
+
+        observe_wb_api_response(url, token_value, response.headers, response.status_code)
+        if response.status_code == 429 and attempt < attempts - 1:
+            continue
+        if response.status_code >= 500 and method in {"GET", "HEAD"} and attempt < attempts - 1:
+            time.sleep(min(2 ** attempt, 5) + random.uniform(0.05, 0.2))
+            continue
+        break
 
     if response.status_code not in expected:
         if response.status_code == 429:

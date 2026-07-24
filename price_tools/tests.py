@@ -38,18 +38,25 @@ class RepricerPriceSourceTests(SimpleTestCase):
         self.token = SimpleNamespace(id=7, wb_api_token="token")
 
     @patch("price_tools.services.wb_request")
-    def test_prices_api_is_paginated_and_filtered(self, request_mock):
-        first_page = [{"nmID": index, "discount": 10, "sizes": [{"price": 100}]} for index in range(1, 1001)]
-        request_mock.side_effect = [
-            {"data": {"listGoods": first_page}},
-            {"data": {"listGoods": [{"nmID": 1001, "discount": 5, "sizes": [{"price": 200}]}]}},
-        ]
+    def test_prices_api_uses_bulk_article_filter_instead_of_full_catalog(self, request_mock):
+        request_mock.return_value = {
+            "data": {
+                "listGoods": [
+                    {"nmID": 1001, "discount": 5, "sizes": [{"price": 200}]},
+                ]
+            }
+        }
 
         rows = fetch_wb_prices_api_rows(self.token, ["1001"])
 
         self.assertEqual([row["article"] for row in rows], ["1001"])
-        self.assertEqual(request_mock.call_count, 2)
-        self.assertEqual(request_mock.call_args_list[1].kwargs["params"]["offset"], 1000)
+        request_mock.assert_called_once_with(
+            "POST",
+            "https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter",
+            self.token.wb_api_token,
+            params=None,
+            json={"nmList": [1001]},
+        )
 
     @patch("price_tools.services.product_names", return_value={})
     @patch("price_tools.services.fetch_dom_price_rows")

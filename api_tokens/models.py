@@ -32,6 +32,13 @@ class UserWBTokenManager(models.Manager):
 
 
 class UserWBToken(models.Model):
+    TOKEN_TYPE_CHOICES = [
+        ("basic", "Basic Token"),
+        ("test", "Test Token"),
+        ("personal", "Personal Token"),
+        ("service", "Service Token"),
+        ("unknown", "Не определён"),
+    ]
     INITIAL_SYNC_STATUS_CHOICES = [
         ("pending", "Ожидает"),
         ("running", "Выполняется"),
@@ -64,6 +71,13 @@ class UserWBToken(models.Model):
     initial_sync_completed_at = models.DateTimeField(null=True, blank=True, verbose_name="Завершение первичной синхронизации")
     token_permissions = models.JSONField(default=list, blank=True, verbose_name="Категории доступа WB")
     token_read_only = models.BooleanField(default=False, verbose_name="Только чтение")
+    token_type = models.CharField(
+        max_length=16,
+        choices=TOKEN_TYPE_CHOICES,
+        default="unknown",
+        db_index=True,
+        verbose_name="Тип WB API токена",
+    )
     token_expires_at = models.DateTimeField(null=True, blank=True, db_index=True, verbose_name="Токен истекает")
     last_auth_error = models.CharField(max_length=255, blank=True, default="", verbose_name="Последняя ошибка авторизации")
 

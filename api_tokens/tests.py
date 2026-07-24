@@ -17,6 +17,8 @@ from common.wb_api import (
     resolve_wb_seller_id,
     resolve_wb_seller_id_from_token_value,
     validate_glado_wb_token,
+    wb_authorization_headers,
+    wb_rate_limit_context,
     wb_token_access_profile,
 )
 from glado_project.frontend_api import build_article_suggestions, get_all_wb_articles, get_base_options
@@ -31,7 +33,7 @@ from .services import (
 )
 
 
-def make_wb_token(*, categories=None, read_only=False, acc=3):
+def make_wb_token(*, categories=None, read_only=False, acc=1):
     scope = 0
     for category in categories or WB_TOKEN_CATEGORY_BITS:
         scope |= 1 << WB_TOKEN_CATEGORY_BITS[category]
@@ -39,21 +41,53 @@ def make_wb_token(*, categories=None, read_only=False, acc=3):
         scope |= 1 << 30
     payload = {
         "acc": acc,
-        "for": "self",
         "t": False,
         "s": scope,
         "exp": int((datetime.now() + timedelta(days=30)).timestamp()),
     }
+    if acc == 3:
+        payload["for"] = "self"
     encoded = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
     return f"header.{encoded}.signature"
 
 
 class WBTokenPermissionTests(TestCase):
-    def test_full_personal_token_is_accepted(self):
+    def test_full_basic_token_is_accepted_without_service_secret(self):
         info = validate_glado_wb_token(make_wb_token())
 
+        self.assertEqual(info["token_type"], "basic")
+        self.assertTrue(info["is_basic"])
         self.assertFalse(info["read_only"])
         self.assertEqual(info["missing_categories"], [])
+
+    def test_personal_token_is_rejected_for_cloud_service(self):
+        with self.assertRaisesMessage(ValidationError, "Basic Token"):
+            validate_glado_wb_token(make_wb_token(acc=3))
+
+    def test_basic_token_headers_never_include_service_secret(self):
+        token = make_wb_token()
+
+        headers = wb_authorization_headers(
+            token,
+            {"X-Client-Secret": "must-not-be-sent", "X-Test": "ok"},
+        )
+
+        self.assertEqual(headers["Authorization"], f"Bearer {token}")
+        self.assertEqual(headers["X-Test"], "ok")
+        self.assertNotIn("X-Client-Secret", headers)
+
+    def test_basic_token_uses_reduced_rate_limit_tier(self):
+        basic = wb_rate_limit_context(
+            "https://content-api.wildberries.ru/content/v2/get/cards/list",
+            make_wb_token(acc=1),
+        )
+        personal = wb_rate_limit_context(
+            "https://content-api.wildberries.ru/content/v2/get/cards/list",
+            make_wb_token(acc=3),
+        )
+
+        self.assertEqual(basic["token_type"], "basic")
+        self.assertEqual(basic["interval"], personal["interval"] * 2)
 
     def test_read_only_token_is_rejected(self):
         with self.assertRaisesMessage(ValidationError, "Read Only"):
@@ -68,7 +102,7 @@ class WBTokenPermissionTests(TestCase):
         with self.assertRaisesMessage(ValidationError, "отсутствуют категории"):
             validate_glado_wb_token(token)
 
-    def test_partial_personal_token_can_be_inspected_for_individual_tools(self):
+    def test_partial_basic_token_can_be_inspected_for_individual_tools(self):
         info = validate_glado_wb_token(
             make_wb_token(categories=["Аналитика"]),
             require_full_access=False,

@@ -22,7 +22,7 @@ from .models import (
     WorkspaceInvitation,
     WorkspaceTask,
 )
-from .services import get_or_create_personal_workspace
+from .services import claim_pending_workspace_invitations, get_or_create_personal_workspace
 from .tasks import scan_operational_alerts, send_pending_notification_deliveries
 
 
@@ -493,6 +493,84 @@ class WorkspaceManagementApiTests(TestCase):
         self.assertEqual(response.json()["invitation_result"]["status"], "pending")
         self.assertEqual(response.json()["pending_invitations"][0]["email"], invitation.email)
         self.assertEqual(response.json()["permissions"]["pending_invitations_count"], 1)
+
+    @override_settings(WORKSPACE_TEAM_HARD_LIMIT=3)
+    def test_team_limit_counts_owner_members_and_pending_invitations(self):
+        first = self.client.post(
+            "/api/frontend/workspace/",
+            {"email": "reserved-seat@example.test", "role": "viewer"},
+            format="json",
+        )
+        overflow = self.client.post(
+            "/api/frontend/workspace/",
+            {"email": "overflow-seat@example.test", "role": "viewer"},
+            format="json",
+        )
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(overflow.status_code, 409)
+        self.assertEqual(overflow.json()["code"], "team_members_limit")
+        self.assertEqual(overflow.json()["team_seats_used"], 3)
+        self.assertEqual(overflow.json()["team_members_limit"], 3)
+        self.assertFalse(
+            WorkspaceInvitation.objects.filter(email="overflow-seat@example.test").exists()
+        )
+
+    @override_settings(WORKSPACE_TEAM_HARD_LIMIT=3)
+    def test_reserved_invitation_can_be_accepted_at_the_limit(self):
+        invited = User.objects.create_user(
+            username="reserved-user",
+            email="reserved-user@example.test",
+            password="Strong-pass-739!",
+        )
+        UserProfile.objects.create(user=invited, email_verified_at=timezone.now())
+        invitation = WorkspaceInvitation.objects.create(
+            workspace=self.workspace,
+            email=invited.email,
+            role="viewer",
+            invited_by=self.owner,
+        )
+
+        accepted = claim_pending_workspace_invitations(invited)
+
+        invitation.refresh_from_db()
+        self.assertEqual(len(accepted), 1)
+        self.assertFalse(invitation.is_active)
+        self.assertTrue(
+            Membership.objects.filter(
+                workspace=self.workspace,
+                user=invited,
+                is_active=True,
+            ).exists()
+        )
+
+    @override_settings(WORKSPACE_TEAM_HARD_LIMIT=2)
+    def test_legacy_overbooked_invitation_is_not_accepted(self):
+        invited = User.objects.create_user(
+            username="overbooked-user",
+            email="overbooked-user@example.test",
+            password="Strong-pass-739!",
+        )
+        UserProfile.objects.create(user=invited, email_verified_at=timezone.now())
+        invitation = WorkspaceInvitation.objects.create(
+            workspace=self.workspace,
+            email=invited.email,
+            role="viewer",
+            invited_by=self.owner,
+        )
+
+        accepted = claim_pending_workspace_invitations(invited)
+
+        invitation.refresh_from_db()
+        self.assertEqual(accepted, [])
+        self.assertTrue(invitation.is_active)
+        self.assertFalse(
+            Membership.objects.filter(
+                workspace=self.workspace,
+                user=invited,
+                is_active=True,
+            ).exists()
+        )
 
     @override_settings(
         EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",

@@ -1,6 +1,7 @@
 import logging
 from urllib.parse import urlencode
 
+from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.db import transaction
 from django.db.models import Case, IntegerField, Value, When
@@ -20,6 +21,35 @@ from .models import (
 
 ACTIVE_WORKSPACE_SESSION_KEY = "glado_active_workspace_id"
 logger = logging.getLogger(__name__)
+
+
+def workspace_team_limit(workspace):
+    """Return the finite effective seat limit for one workspace."""
+
+    from accounts.entitlements import plan_limit
+
+    hard_limit = max(int(getattr(settings, "WORKSPACE_TEAM_HARD_LIMIT", 10)), 1)
+    plan_value = plan_limit(workspace.organization.owner, "team_members", default=1)
+    if plan_value is None:
+        return hard_limit
+    return min(max(int(plan_value), 1), hard_limit)
+
+
+def workspace_team_usage(workspace):
+    """Count active members and pending invitations as occupied seats."""
+
+    members = Membership.objects.filter(workspace=workspace, is_active=True).count()
+    invitations = WorkspaceInvitation.objects.filter(
+        workspace=workspace,
+        is_active=True,
+        accepted_at__isnull=True,
+    ).count()
+    return {
+        "members": members,
+        "invitations": invitations,
+        "used": members + invitations,
+        "limit": workspace_team_limit(workspace),
+    }
 
 
 def _dispatch_invitation_delivery(delivery_id):
@@ -122,6 +152,13 @@ def claim_pending_workspace_invitations(user):
             .order_by("created_at", "id")
         )
         for invitation in invitations:
+            # The workspace row serializes seat changes from concurrent
+            # invitations and registrations.
+            locked_workspace = (
+                Workspace.objects.select_for_update()
+                .select_related("organization__owner")
+                .get(pk=invitation.workspace_id)
+            )
             membership = Membership.objects.filter(workspace=invitation.workspace, user=user).first()
             if membership and membership.role == "owner":
                 invitation.is_active = False
@@ -130,8 +167,26 @@ def claim_pending_workspace_invitations(user):
                 invitation.save(update_fields=["is_active", "accepted_by", "accepted_at", "updated_at"])
                 continue
 
+            # A pending invitation already occupies one seat. Acceptance
+            # replaces it with a membership and normally leaves usage intact.
+            usage = workspace_team_usage(locked_workspace)
+            projected_used = (
+                usage["used"]
+                - 1
+                + (0 if membership and membership.is_active else 1)
+            )
+            if projected_used > usage["limit"]:
+                logger.warning(
+                    "Workspace %s invitation %s was not accepted: projected seats %s/%s",
+                    locked_workspace.id,
+                    invitation.id,
+                    projected_used,
+                    usage["limit"],
+                )
+                continue
+
             membership, _created = Membership.objects.update_or_create(
-                workspace=invitation.workspace,
+                workspace=locked_workspace,
                 user=user,
                 defaults={
                     "role": invitation.role,

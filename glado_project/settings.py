@@ -234,6 +234,9 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # Daily WB synchronization can legitimately complete at different times. A
 # cabinet is stale only after two full days without a successful update.
 CABINET_STALE_AFTER_HOURS = max(int(os.getenv('CABINET_STALE_AFTER_HOURS', '48')), 48)
+# Subscription limits are capped at 10 occupied team seats. Privileged
+# accounts use this same finite safety cap instead of an unbounded team.
+WORKSPACE_TEAM_HARD_LIMIT = max(int(os.getenv('WORKSPACE_TEAM_HARD_LIMIT', '10')), 1)
 
 from celery.schedules import crontab
 
@@ -420,6 +423,11 @@ REST_FRAMEWORK = {
     ),
     'EXCEPTION_HANDLER': 'common.exceptions.api_exception_handler',
 }
+
+# Basic Token has reduced WB API quotas. The shared limiter spaces requests
+# across web and Celery processes and can be tuned without a deployment.
+WB_BASIC_RATE_LIMIT_FACTOR = max(float(os.getenv("WB_BASIC_RATE_LIMIT_FACTOR", "2.0")), 1.0)
+WB_API_RATE_LIMIT_MAX_SLEEP = max(int(os.getenv("WB_API_RATE_LIMIT_MAX_SLEEP", "180")), 10)
 
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=int(os.getenv('JWT_ACCESS_MINUTES', 30))),

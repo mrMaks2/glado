@@ -85,6 +85,7 @@ class Command(BaseCommand):
                 "articles_synced_at": now,
                 "token_permissions": ["Контент", "Аналитика", "Цены и скидки", "Статистика", "Продвижение", "Отзывы и вопросы"],
                 "token_read_only": False,
+                "token_type": "basic",
                 "token_expires_at": now + timedelta(days=180),
             },
         )

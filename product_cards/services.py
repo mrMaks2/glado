@@ -14,7 +14,14 @@ from django.core.files.storage import default_storage
 from django.db import IntegrityError
 from django.utils import timezone
 
-from common.wb_api import WBAPIError, is_demo_token, wb_request
+from common.wb_api import (
+    WBAPIError,
+    acquire_wb_api_slot,
+    is_demo_token,
+    observe_wb_api_response,
+    wb_authorization_headers,
+    wb_request,
+)
 from statistics_app.models import Statics
 from .models import ProductCardMediaVersion, ProductCardSnapshot
 
@@ -680,13 +687,16 @@ def upload_product_media(token, file, nm_id, photo_number):
         }
 
     try:
+        acquire_wb_api_slot(PRODUCT_MEDIA_UPLOAD_URL, token.wb_api_token)
         response = requests.post(
             PRODUCT_MEDIA_UPLOAD_URL,
-            headers={
-                "Authorization": token.wb_api_token,
-                "X-Nm-Id": str(nm_id),
-                "X-Photo-Number": str(normalized_photo_number),
-            },
+            headers=wb_authorization_headers(
+                token.wb_api_token,
+                {
+                    "X-Nm-Id": str(nm_id),
+                    "X-Photo-Number": str(normalized_photo_number),
+                },
+            ),
             files={
                 "uploadfile": (
                     getattr(file, "name", "") or "upload.bin",
@@ -696,7 +706,13 @@ def upload_product_media(token, file, nm_id, photo_number):
             },
             timeout=60,
         )
-    except requests.RequestException as exc:
+        observe_wb_api_response(
+            PRODUCT_MEDIA_UPLOAD_URL,
+            token.wb_api_token,
+            response.headers,
+            response.status_code,
+        )
+    except (requests.RequestException, WBAPIError) as exc:
         media_version.status = "failed"
         media_version.error = str(exc)
         media_version.save(update_fields=["status", "error"])

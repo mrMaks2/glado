@@ -44,6 +44,12 @@ def normalize_ids(value):
     return result
 
 
+def chunked(values, size=50):
+    values = list(values or [])
+    for offset in range(0, len(values), size):
+        yield values[offset : offset + size]
+
+
 def _decimal(value, field_name, *, default=None):
     if value in (None, ""):
         if default is not None:
@@ -287,29 +293,30 @@ def fetch_campaign_states(rule):
     if is_demo_token(rule.token):
         return _demo_campaign_states(rule)
 
-    campaign_ids = normalize_ids(rule.campaign_ids)
+    adverts = []
     try:
-        payload = wb_request(
-            "GET",
-            CAMPAIGNS_URL,
-            rule.token.wb_api_token,
-            params={"ids": ",".join(campaign_ids)},
-            timeout=40,
-            expected=(200,),
-            use_cache=False,
-        )
+        for campaign_batch in chunked(normalize_ids(rule.campaign_ids), 50):
+            payload = wb_request(
+                "GET",
+                CAMPAIGNS_URL,
+                rule.token.wb_api_token,
+                params={"ids": ",".join(campaign_batch)},
+                timeout=40,
+                expected=(200,),
+                cache_ttl=2,
+            )
+            batch_adverts = payload.get("adverts") if isinstance(payload, dict) else None
+            if not isinstance(batch_adverts, list):
+                raise AutobidderSafetyError(
+                    "WB вернул неожиданный формат данных кампаний. Изменение ставок заблокировано.",
+                    code="campaign_state_invalid",
+                )
+            adverts.extend(batch_adverts)
     except WBAPIError as exc:
         raise AutobidderSafetyError(
             "Не удалось получить фактические ставки кампаний WB. Изменение ставок заблокировано.",
             code="campaign_state_unavailable",
         ) from exc
-
-    adverts = payload.get("adverts") if isinstance(payload, dict) else None
-    if not isinstance(adverts, list):
-        raise AutobidderSafetyError(
-            "WB вернул неожиданный формат данных кампаний. Изменение ставок заблокировано.",
-            code="campaign_state_invalid",
-        )
 
     states = {}
     for advert in adverts:
@@ -459,32 +466,42 @@ def fetch_daily_spend(rule):
         )
         return Decimal(str(value)).quantize(MONEY_STEP)
 
+    rows = []
     try:
-        payload = wb_request(
-            "GET",
-            CAMPAIGN_STATS_URL,
-            rule.token.wb_api_token,
-            params={
-                "ids": ",".join(normalize_ids(rule.campaign_ids)),
-                "beginDate": today.isoformat(),
-                "endDate": today.isoformat(),
-            },
-            timeout=40,
-            expected=(200, 204),
-            use_cache=False,
-        )
+        for campaign_batch in chunked(normalize_ids(rule.campaign_ids), 50):
+            payload = wb_request(
+                "GET",
+                CAMPAIGN_STATS_URL,
+                rule.token.wb_api_token,
+                params={
+                    "ids": ",".join(campaign_batch),
+                    "beginDate": today.isoformat(),
+                    "endDate": today.isoformat(),
+                },
+                timeout=40,
+                expected=(200, 204),
+                cache_ttl=60,
+            )
+            batch_rows = (
+                []
+                if payload is None
+                else payload
+                if isinstance(payload, list)
+                else payload.get("adverts", [])
+                if isinstance(payload, dict)
+                else None
+            )
+            if not isinstance(batch_rows, list):
+                raise AutobidderSafetyError(
+                    "WB вернул неожиданный формат дневного расхода. Автобиддер заблокирован.",
+                    code="daily_spend_invalid",
+                )
+            rows.extend(batch_rows)
     except WBAPIError as exc:
         raise AutobidderSafetyError(
             "Не удалось проверить расход за сегодня. Автобиддер заблокирован без изменения ставок.",
             code="daily_spend_unavailable",
         ) from exc
-
-    rows = [] if payload is None else payload if isinstance(payload, list) else payload.get("adverts", []) if isinstance(payload, dict) else None
-    if not isinstance(rows, list):
-        raise AutobidderSafetyError(
-            "WB вернул неожиданный формат дневного расхода. Автобиддер заблокирован.",
-            code="daily_spend_invalid",
-        )
 
     total = Decimal("0.00")
     configured = set(normalize_ids(rule.campaign_ids))
