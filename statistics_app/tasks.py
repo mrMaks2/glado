@@ -7,6 +7,7 @@ import datetime
 import logging
 import uuid
 from collections import defaultdict
+from contextvars import ContextVar
 from io import BytesIO
 import pandas as pd
 import zipfile
@@ -21,7 +22,9 @@ from django.utils import timezone
 from common.wb_api import (
     get_wb_cached_response,
     inspect_wb_token_permissions,
+    is_demo_token,
     set_wb_cached_response,
+    wb_token_access_profile,
     wb_cache_ttl,
 )
 
@@ -29,7 +32,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.tasks')
 
 url_all_campaigns = 'https://advert-api.wildberries.ru/adv/v1/promotion/count' # GET
-url_info_campaign_nmID = 'https://advert-api.wildberries.ru/adv/v1/promotion/adverts' # POST
+url_info_campaign_nmID = 'https://advert-api.wildberries.ru/api/advert/v2/adverts' # GET
 url_info_campaign_stats = 'https://advert-api.wildberries.ru/adv/v3/fullstats' # GET
 url_create_report = 'https://seller-analytics-api.wildberries.ru/api/v2/nm-report/downloads' # POST
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders' # GET
@@ -37,6 +40,58 @@ url_sales = 'https://statistics-api.wildberries.ru/api/v1/supplier/sales' # GET
 url_product_cart_list = 'https://content-api.wildberries.ru/content/v2/get/cards/list' # POST
 url_products_history = 'https://seller-analytics-api.wildberries.ru/api/analytics/v3/sales-funnel/products/history'  # POST
 url_advert_expenses = 'https://advert-api.wildberries.ru/adv/v1/upd' # GET
+
+
+class WBSyncRequestError(Exception):
+    """A WB source required by the token could not be synchronized."""
+
+
+class WBSyncAuthorizationError(WBSyncRequestError):
+    """WB rejected or revoked the token."""
+
+
+class WBSyncConfigurationError(WBSyncRequestError):
+    """The configured WB endpoint or payload is no longer accepted."""
+
+
+_wb_sync_request_failures = ContextVar("wb_sync_request_failures", default=None)
+
+
+def _record_wb_sync_failure(url, *, status=None, message="", retryable=False):
+    failures = _wb_sync_request_failures.get()
+    if failures is None:
+        return
+    failures.append(
+        {
+            "url": str(url),
+            "status": int(status) if status is not None else None,
+            "message": str(message or "")[:500],
+            "retryable": bool(retryable),
+        }
+    )
+
+
+def _raise_for_wb_sync_failures():
+    failures = _wb_sync_request_failures.get() or []
+    if not failures:
+        return
+
+    statuses = {failure["status"] for failure in failures}
+    failed_sources = ", ".join(
+        sorted({failure["url"].split("?", 1)[0] for failure in failures})
+    )
+    if statuses & {401, 403}:
+        raise WBSyncAuthorizationError(
+            "WB отклонил авторизацию токена. Проверьте, что Personal token не отозван "
+            "и содержит нужные категории доступа."
+        )
+    if statuses & {400, 404, 405, 422}:
+        raise WBSyncConfigurationError(
+            f"WB отклонил запрос синхронизации для источников: {failed_sources}"
+        )
+    raise WBSyncRequestError(
+        f"Источники WB временно недоступны: {failed_sources}"
+    )
 
 def _extract_wb_error_message(result, status=None):
     parts = []
@@ -132,10 +187,22 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
                         continue
                     else:
                         logger.error(f"WB API error after {max_retries} attempts for {url}: {error_msg}")
+                        _record_wb_sync_failure(
+                            url,
+                            status=response_status,
+                            message=error_msg,
+                            retryable=True,
+                        )
                         return None
                 else:
                     # Критическая ошибка, не повторяем
                     logger.error(f"Non-retryable WB API error for {url}: {error_msg}")
+                    _record_wb_sync_failure(
+                        url,
+                        status=response_status,
+                        message=error_msg,
+                        retryable=False,
+                    )
                     return None
             
             if cache_ttl > 0:
@@ -159,9 +226,19 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
                 continue
             else:
                 logger.error(f"Async request error to {url} после {attempt + 1} попыток: {e}")
+                _record_wb_sync_failure(
+                    url,
+                    message=e,
+                    retryable=True,
+                )
                 return None
         except Exception as e:
             logger.error(f"Неожиданная ошибка в make_async_request для {url}: {e}")
+            _record_wb_sync_failure(
+                url,
+                message=e,
+                retryable=False,
+            )
             return None
     
     return None
@@ -202,9 +279,22 @@ def process_users_in_batches(self, interval=1):
             return "Already running"
 
         # Получаем активные токены
-        active_token_ids = list(UserWBToken.objects.filter(
-            is_active=True
-        ).values_list('id', flat=True))
+        active_tokens = UserWBToken.objects.filter(
+            is_active=True,
+            deleted_at__isnull=True,
+        ).only(
+            "id",
+            "wb_api_token",
+            "token_permissions",
+            "token_read_only",
+            "last_auth_error",
+        )
+        active_token_ids = [
+            token.id
+            for token in active_tokens.iterator()
+            if not is_demo_token(token)
+            and wb_token_access_profile(token)["data_sync_allowed"]
+        ]
         
         if not active_token_ids:
             logger.info("Нет активных токенов для обработки")
@@ -544,7 +634,24 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
 
         wb_api_token = token.wb_api_token
         has_jem = getattr(token, 'has_jem', False)
-        token_permissions = token.token_permissions or inspect_wb_token_permissions(wb_api_token)["categories"]
+        permission_info = inspect_wb_token_permissions(wb_api_token)
+        token_permissions = list(permission_info["categories"])
+        token_expires_at = (
+            datetime.datetime.fromtimestamp(
+                permission_info["expires_at"],
+                tz=datetime.timezone.utc,
+            )
+            if permission_info["expires_at"]
+            else None
+        )
+        UserWBToken.objects.filter(id=token.id).update(
+            token_permissions=token_permissions,
+            token_read_only=permission_info["read_only"],
+            token_expires_at=token_expires_at,
+        )
+        token.token_permissions = token_permissions
+        token.token_read_only = permission_info["read_only"]
+        token.token_expires_at = token_expires_at
         
         logger.info(f"Обработка токена {token.token_name} для пользователя {user.username}")
         
@@ -577,6 +684,8 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
             
             if success:
                 logger.info(f"Успешно обработана статистика для пользователя {user.username}")
+                UserWBToken.objects.filter(id=token.id).update(last_auth_error="")
+                token.last_auth_error = ""
                 mark_initial_sync_completed(token)
                 mark_cabinet_sync_completed(token)
                 return f"Success for user {user.username}"
@@ -607,6 +716,8 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
                 if not success:
                     raise Exception(f"Ошибка обработки данных для пользователя {user.username}")
                 else:
+                    UserWBToken.objects.filter(id=token.id).update(last_auth_error="")
+                    token.last_auth_error = ""
                     mark_initial_sync_completed(token)
                     mark_cabinet_sync_completed(token)
                     return f"Success for user {user.username} (existing loop)"
@@ -617,6 +728,34 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
     except UserWBToken.DoesNotExist:
         logger.warning(f"Токен с ID {token_id} не найден или не активен")
         return f"Token {token_id} not found"
+
+    except WBSyncAuthorizationError as e:
+        message = str(e)
+        logger.error("WB authorization failed for token %s: %s", token_id, message)
+        if 'token' in locals():
+            UserWBToken.objects.filter(id=token.id).update(last_auth_error=message)
+            token.last_auth_error = message
+            mark_initial_sync_failed(token, message)
+        update_failed_token_metric(token_id)
+        return f"Authorization failed for token {token_id}: {message}"
+
+    except WBSyncConfigurationError as e:
+        logger.error("WB sync configuration failed for token %s: %s", token_id, e)
+        if 'token' in locals():
+            mark_initial_sync_failed(token, e)
+        update_failed_token_metric(token_id)
+        return f"Configuration error for token {token_id}: {e}"
+
+    except WBSyncRequestError as e:
+        logger.warning("Temporary WB sync failure for token %s: %s", token_id, e)
+        try:
+            retry_delay = min(600, 60 * (2 ** self.request.retries))
+            raise self.retry(exc=e, countdown=retry_delay)
+        except MaxRetriesExceededError:
+            update_failed_token_metric(token_id, max_retries=True)
+            if 'token' in locals():
+                mark_initial_sync_failed(token, e)
+            return f"Max retries exceeded for token {token_id}"
         
     except Exception as e:
         logger.error(f"Ошибка в process_single_user_token для токена {token_id}: {e}")
@@ -783,6 +922,7 @@ async def process_user_advertising_data_async(
     date_to=None,
 ):
     """Асинхронная версия обработки данных с улучшенной проверкой критических данных"""
+    failure_context = _wb_sync_request_failures.set([])
     try:
         if not user_articles:
             logger.warning(f"Нет артикулов для обработки у пользователя {user.username}")
@@ -862,16 +1002,18 @@ async def process_user_advertising_data_async(
                 )
                 
                 if critical_data_missing:
-                    logger.error(f"Критическая ошибка: не получены основные данные для пользователя {user.username}")
-                    pass
+                    logger.info(
+                        "За выбранный период у пользователя %s нет строк; проверяем статусы ответов WB",
+                        user.username,
+                    )
                 
                 # Исправление: проверяем orders_data
                 if not orders_data:
-                    logger.warning("Не удалось получить данные заказов")
+                    logger.info("За выбранный период WB не вернул строк заказов")
                     orders_data = []
                 
                 if not sales_data:
-                    logger.warning("Не удалось получить данные продаж")
+                    logger.info("За выбранный период WB не вернул строк продаж")
                     sales_data = []
                 
                 if not isinstance(all_campaigns_response, dict) or 'adverts' not in all_campaigns_response:
@@ -984,8 +1126,12 @@ async def process_user_advertising_data_async(
                 )
                 
                 if not has_any_data_for_saving:
-                    logger.error(f"Нет данных для сохранения у пользователя {user.username}")
-                    return False
+                    _raise_for_wb_sync_failures()
+                    logger.info(
+                        "WB успешно вернул пустые данные для доступных категорий пользователя %s",
+                        user.username,
+                    )
+                    return True
                 
                 advert_expenses = process_advert_expenses(expenses_data)
 
@@ -1003,15 +1149,20 @@ async def process_user_advertising_data_async(
                     avg_spp_by_date_article, product_cart_list, token_name, user.id, token_id,
                     date_start_str, date_end_str, buyouts_by_date_article, advert_expenses
                 )
-                
+
+                _raise_for_wb_sync_failures()
                 return success
             
             finally:
                 await session.close()
             
+    except WBSyncRequestError:
+        raise
     except Exception as e:
         logger.error(f"Ошибка в async обработке для пользователя {user.username}: {e}")
         return False
+    finally:
+        _wb_sync_request_failures.reset(failure_context)
 
 # ✅ ДОБАВЛЕНО: Функции с повторными попытками для критических операций
 async def get_orders_data_async_with_retry(date_from, headers, session, max_retries=3):
@@ -1211,9 +1362,9 @@ async def check_critical_data_missing(orders_data, sales_data, expenses_data, al
         adverts = []
     has_campaigns = len(adverts) > 0
     
-    # Если нет вообще никаких данных - это критическая ошибка
+    # Пустой период сам по себе валиден. Ошибки HTTP проверяются отдельно.
     if not has_orders and not has_sales and not has_expenses and not has_campaigns:
-        logger.error(f"Критическая ошибка для {username}: нет заказов, продаж, расходов и кампаний")
+        logger.info(f"За период для {username} нет заказов, продаж, расходов и кампаний")
         return True
     
     # Если есть хоть какие-то данные - продолжаем обработку
@@ -1384,7 +1535,12 @@ async def get_campaign_articles_async(advert_ids, headers, session, campaign_typ
         for advert in advert_details:
             if not isinstance(advert, dict):
                 continue
-                
+
+            nm_settings = advert.get("nm_settings") or []
+            for setting in nm_settings:
+                if isinstance(setting, dict) and setting.get("nm_id") is not None:
+                    articles.add(str(setting["nm_id"]))
+
             if campaign_type == 9:  # Поисковые кампании
                 if 'unitedParams' in advert and advert['unitedParams']:
                     for param in advert['unitedParams']:
@@ -1408,10 +1564,13 @@ async def get_advert_detail_async(advert_ids, headers, session):
     """
     try:
         response = await make_async_request(
-            session, url_info_campaign_nmID, headers, 
-            advert_ids, 'POST'
+            session,
+            url_info_campaign_nmID,
+            headers,
+            method="GET",
+            params={"ids": ",".join(str(advert_id) for advert_id in advert_ids)},
         )
-        return response
+        return normalize_campaign_details(response)
     except Exception as e:
         logger.warning(f"Ошибка получения деталей объявления {advert_ids}: {e}")
     return None
@@ -1522,10 +1681,36 @@ async def make_batched_requests_async(url, advert_ids, headers, session):
     results = []
     for i in range(0, len(advert_ids), 50):
         batch = advert_ids[i:i+50]
-        response = await make_async_request(session, url, headers, batch, 'POST')
-        if response:
-            results.extend(response)
+        response = await make_async_request(
+            session,
+            url,
+            headers,
+            method="GET",
+            params={"ids": ",".join(str(advert_id) for advert_id in batch)},
+        )
+        results.extend(normalize_campaign_details(response))
     return results
+
+
+def normalize_campaign_details(response):
+    """Normalize the current WB campaign response to the historic internal shape."""
+    if isinstance(response, dict):
+        campaigns = response.get("adverts") or []
+    elif isinstance(response, list):
+        campaigns = response
+    else:
+        campaigns = []
+
+    normalized = []
+    for campaign in campaigns:
+        if not isinstance(campaign, dict):
+            continue
+        item = dict(campaign)
+        advert_id = item.get("advertId") or item.get("id")
+        if advert_id is not None:
+            item["advertId"] = advert_id
+        normalized.append(item)
+    return normalized
 
 async def process_zip_report_async(response_content, session):
     """

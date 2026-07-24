@@ -48,7 +48,7 @@ WB_API_CACHE_TTLS = (
     ("GET", "https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter", 6),
     ("GET", "https://feedbacks-api.wildberries.ru/api/v1/feedbacks", 1),
     ("GET", "https://advert-api.wildberries.ru/adv/v1/promotion/count", 5),
-    ("POST", "https://advert-api.wildberries.ru/adv/v1/promotion/adverts", 5),
+    ("GET", "https://advert-api.wildberries.ru/api/advert/v2/adverts", 1),
     ("GET", "https://advert-api.wildberries.ru/adv/v3/fullstats", 60),
     ("GET", "https://advert-api.wildberries.ru/adv/v1/upd", 60),
     ("GET", "https://statistics-api.wildberries.ru/api/v1/supplier/orders", 60),
