@@ -54,6 +54,7 @@ from api_tokens.models import UserWBToken
 from api_tokens.services import (
     TokenSyncAlreadyRunning,
     TokenSyncNotRequired,
+    reconcile_stale_token_sync,
     schedule_token_initial_sync,
     schedule_token_missing_sync,
     token_sync_gap,
@@ -461,6 +462,7 @@ def token_access_for_user(user, token):
 
 
 def serialize_token(token, *, user=None):
+    reconcile_stale_token_sync(token)
     articles = normalized_article_ids(token)
     access = token_access_for_user(user, token) if user else wb_token_access_profile(token)
     sync_available = access["data_sync_allowed"] and bool(articles)

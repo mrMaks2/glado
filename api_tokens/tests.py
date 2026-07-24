@@ -24,6 +24,7 @@ from glado_project.frontend_api import build_article_suggestions, get_all_wb_art
 from .models import UserWBToken
 from .services import (
     TokenSyncAlreadyRunning,
+    reconcile_stale_token_sync,
     schedule_token_initial_sync,
     schedule_token_missing_sync,
     token_sync_gap,
@@ -213,6 +214,44 @@ class MissingTokenSyncTests(TestCase):
         self.assertTrue(gap.is_stale)
         self.assertEqual(gap.elapsed_label, "73 ч 18 мин")
         self.assertEqual(gap.missing_days, 3)
+
+    def test_orphaned_running_sync_becomes_retryable_after_timeout(self):
+        now = timezone.make_aware(datetime(2026, 7, 24, 10, 0))
+        user = User.objects.create_user(username="stale-sync-user")
+        token = UserWBToken.objects.create(
+            user=user,
+            token_name="Основной",
+            wb_api_token=make_wb_token(),
+            articul_numbers=[12345678],
+            initial_sync_status="running",
+            initial_sync_started_at=now - timedelta(minutes=31),
+        )
+
+        changed = reconcile_stale_token_sync(token, now=now)
+
+        self.assertTrue(changed)
+        token.refresh_from_db()
+        self.assertEqual(token.initial_sync_status, "failed")
+        self.assertIn("не завершилась за 30 минут", token.initial_sync_error)
+        self.assertEqual(token.initial_sync_completed_at, now)
+
+    def test_recent_running_sync_is_not_interrupted(self):
+        now = timezone.make_aware(datetime(2026, 7, 24, 10, 0))
+        user = User.objects.create_user(username="active-sync-user")
+        token = UserWBToken.objects.create(
+            user=user,
+            token_name="Основной",
+            wb_api_token=make_wb_token(),
+            articul_numbers=[12345678],
+            initial_sync_status="running",
+            initial_sync_started_at=now - timedelta(minutes=10),
+        )
+
+        changed = reconcile_stale_token_sync(token, now=now)
+
+        self.assertFalse(changed)
+        token.refresh_from_db()
+        self.assertEqual(token.initial_sync_status, "running")
 
 
 class MissingTokenSyncApiTests(TestCase):

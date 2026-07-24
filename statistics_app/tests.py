@@ -14,6 +14,7 @@ from workspaces.models import Notification
 
 from .tasks import (
     WBSyncAuthorizationError,
+    WBSyncRequestError,
     get_advert_detail_async,
     mark_cabinet_sync_completed,
     normalize_campaign_details,
@@ -189,3 +190,27 @@ class DailyWBDataSyncTests(TestCase):
         self.assertIn("Authorization failed", result)
         self.assertIn("WB отклонил авторизацию", token.last_auth_error)
         self.assertEqual(token.initial_sync_status, "failed")
+
+    def test_last_temporary_retry_always_sets_terminal_status(self):
+        token = UserWBToken.objects.create(
+            user=self.user,
+            token_name="Временная ошибка",
+            wb_api_token="temporary-failure-token",
+            articul_numbers=["10001"],
+            initial_sync_status="pending",
+        )
+
+        process_single_user_token.push_request(retries=process_single_user_token.max_retries)
+        try:
+            with patch(
+                "statistics_app.tasks.process_user_advertising_data_async",
+                new=AsyncMock(side_effect=WBSyncRequestError("WB временно недоступен")),
+            ):
+                result = process_single_user_token.run(token.id, 1)
+        finally:
+            process_single_user_token.pop_request()
+
+        token.refresh_from_db()
+        self.assertIn("Max retries exceeded", result)
+        self.assertEqual(token.initial_sync_status, "failed")
+        self.assertIn("WB временно недоступен", token.initial_sync_error)

@@ -748,14 +748,13 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
 
     except WBSyncRequestError as e:
         logger.warning("Temporary WB sync failure for token %s: %s", token_id, e)
-        try:
-            retry_delay = min(600, 60 * (2 ** self.request.retries))
-            raise self.retry(exc=e, countdown=retry_delay)
-        except MaxRetriesExceededError:
+        if self.request.retries >= self.max_retries:
             update_failed_token_metric(token_id, max_retries=True)
             if 'token' in locals():
                 mark_initial_sync_failed(token, e)
             return f"Max retries exceeded for token {token_id}"
+        retry_delay = min(600, 60 * (2 ** self.request.retries))
+        raise self.retry(exc=e, countdown=retry_delay)
         
     except Exception as e:
         logger.error(f"Ошибка в process_single_user_token для токена {token_id}: {e}")
@@ -763,6 +762,13 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
         # Улучшенная логика повторных попыток
         try:
             if should_retry_for_error(str(e)):
+                if self.request.retries >= self.max_retries:
+                    logger.error(f"Превышено максимальное количество попыток для токена {token_id}")
+                    update_failed_token_metric(token_id, max_retries=True)
+                    send_admin_notification(token_id, str(e))
+                    if 'token' in locals():
+                        mark_initial_sync_failed(token, e)
+                    return f"Max retries exceeded for token {token_id}"
                 retry_delay = min(600, 60 * (2 ** self.request.retries))  # Экспоненциальная задержка
                 logger.warning(f"Повторный запуск через {retry_delay} сек (попытка {self.request.retries + 1}/{self.max_retries})")
                 raise self.retry(exc=e, countdown=retry_delay)

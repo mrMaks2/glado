@@ -1,4 +1,5 @@
 import logging
+from datetime import timedelta
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import DatabaseError, transaction
@@ -12,6 +13,7 @@ from .models import UserWBToken
 
 
 logger = logging.getLogger("api_tokens.services")
+TOKEN_SYNC_STALE_AFTER = timedelta(minutes=30)
 
 
 class TokenSyncAlreadyRunning(Exception):
@@ -20,6 +22,38 @@ class TokenSyncAlreadyRunning(Exception):
 
 class TokenSyncNotRequired(Exception):
     pass
+
+
+def reconcile_stale_token_sync(token, *, now=None):
+    """Turn an orphaned pending/running sync into a visible terminal state."""
+    if token.initial_sync_status not in {"pending", "running"}:
+        return False
+
+    now = now or timezone.now()
+    started_at = token.initial_sync_started_at or token.updated_at or token.created_at
+    if not started_at or now - started_at < TOKEN_SYNC_STALE_AFTER:
+        return False
+
+    message = (
+        "Задача синхронизации не завершилась за 30 минут. "
+        "Проверьте токен и запустите загрузку пропущенных данных повторно."
+    )
+    updated = UserWBToken.objects.filter(
+        id=token.id,
+        initial_sync_status__in={"pending", "running"},
+    ).update(
+        initial_sync_status="failed",
+        initial_sync_error=message,
+        initial_sync_completed_at=now,
+    )
+    if not updated:
+        return False
+
+    token.initial_sync_status = "failed"
+    token.initial_sync_error = message
+    token.initial_sync_completed_at = now
+    logger.warning("Marked stale WB token sync %s as failed", token.id)
+    return True
 
 
 def token_sync_gap(token, *, now=None):
@@ -107,6 +141,7 @@ def schedule_token_missing_sync(token_id, *, now=None):
             UserWBToken.objects.select_for_update()
             .get(pk=token_id, is_active=True, deleted_at__isnull=True)
         )
+        reconcile_stale_token_sync(token, now=now)
         if token.initial_sync_status in {"pending", "running"}:
             raise TokenSyncAlreadyRunning("Синхронизация этого кабинета уже выполняется.")
 
