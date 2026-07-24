@@ -57,6 +57,7 @@ app.conf.update(
         'feedback_tools.tasks.*': {'queue': 'automation'},
         'ab_tests.tasks.*': {'queue': 'browser'},
         'search_tools.tasks.*': {'queue': 'browser'},
+        'support_chat.tasks.*': {'queue': 'api'},
     },
     task_annotations={
         'statistics_app.tasks.*': {'soft_time_limit': 1700, 'time_limit': 1800},

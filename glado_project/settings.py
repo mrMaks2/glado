@@ -83,6 +83,7 @@ INSTALLED_APPS = [
     'ab_tests',
     'workspaces',
     'catalog',
+    'support_chat',
 ]
 
 MIDDLEWARE = [
@@ -290,6 +291,10 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'workspaces.tasks.send_pending_notification_deliveries',
         'schedule': crontab(),
     },
+    'send-support-telegram-deliveries-every-minute': {
+        'task': 'support_chat.tasks.send_pending_support_telegram_deliveries',
+        'schedule': crontab(),
+    },
     'scan-operational-alerts-every-10-minutes': {
         'task': 'workspaces.tasks.scan_operational_alerts',
         'schedule': crontab(minute='*/10'),
@@ -395,6 +400,7 @@ EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', 20))
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'GlaDO System <noreply@glado.systems>')
 SERVER_EMAIL = DEFAULT_FROM_EMAIL
 TELEGRAM_BOT_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN', '')
+TELEGRAM_SUPPORT_CHAT_ID = os.getenv('TELEGRAM_SUPPORT_CHAT_ID', '@GlaDOSystem')
 METRICS_TOKEN = os.getenv('METRICS_TOKEN', '')
 PASSWORD_RESET_TIMEOUT = int(os.getenv('PASSWORD_RESET_TIMEOUT', 86400))
 AUTH_EMAIL_RATE_LIMIT_SECONDS = int(os.getenv('AUTH_EMAIL_RATE_LIMIT_SECONDS', 60))

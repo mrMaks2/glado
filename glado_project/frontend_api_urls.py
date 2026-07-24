@@ -8,6 +8,7 @@ from unit_economics import views as unit_views
 from promotion_tools import views as promotion_views
 from ab_tests import views as ab_test_views
 from workspaces import api as workspace_views
+from support_chat import api as support_views
 
 from . import frontend_api
 
@@ -24,6 +25,17 @@ urlpatterns = [
     path("workspace/tasks/", workspace_views.workspace_tasks_api, name="workspace_tasks"),
     path("workspace/tasks/<int:task_id>/", workspace_views.workspace_task_detail_api, name="workspace_task_detail"),
     path("workspace/alerts/<int:notification_id>/", workspace_views.workspace_alert_detail_api, name="workspace_alert_detail"),
+    path("support/conversations/", support_views.conversations_api, name="support_conversations"),
+    path(
+        "support/conversations/<int:conversation_id>/",
+        support_views.conversation_detail_api,
+        name="support_conversation_detail",
+    ),
+    path(
+        "support/conversations/<int:conversation_id>/messages/",
+        support_views.conversation_messages_api,
+        name="support_conversation_messages",
+    ),
     path("automations/policies/", workspace_views.automation_policies_api, name="automation_policies"),
     path("auth/login/", frontend_api.login_api, name="login"),
     path("auth/register/", frontend_api.register_api, name="register"),
