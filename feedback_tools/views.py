@@ -2,7 +2,7 @@ from django.core.exceptions import ValidationError
 from django.http import JsonResponse
 from rest_framework.decorators import api_view, permission_classes
 
-from api_tokens.models import UserWBToken
+from accounts.entitlements import plan_limit
 from common.frontend_api import HasAutoRepliesAccess, json_safe, parse_payload
 from common.wb_api import WBAPIError, get_accessible_wb_tokens, get_user_wb_token
 from workspaces.automation import (
@@ -64,8 +64,20 @@ def feedback_rules_api(request):
     rule.ratings = sorted({int(value) for value in ratings})
     rule.only_unanswered = bool(data.get("only_unanswered", True))
     rule.daily_limit = max(1, int(data.get("daily_limit") or 30))
-    rule.common_pool = normalize_text_pool(data.get("common_pool"))
-    rule.article_pools = normalize_article_pools(data.get("article_pools") or {})
+    common_pool = normalize_text_pool(data.get("common_pool"))
+    article_pools = normalize_article_pools(data.get("article_pools") or {})
+    sku_limit = plan_limit(rule.user, "auto_reply_skus", default=0)
+    if sku_limit is not None and len(article_pools) > int(sku_limit):
+        return JsonResponse(
+            {
+                "success": False,
+                "error": f"Тариф разрешает настроить автоответы максимум для {sku_limit} товаров",
+                "code": "plan_limit",
+            },
+            status=409,
+        )
+    rule.common_pool = common_pool
+    rule.article_pools = article_pools
     rule.save()
     return JsonResponse(json_safe({"success": True, "rule": serialize_rule(rule)}))
 

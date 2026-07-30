@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from accounts.entitlements import get_entitlement_context, has_entitlement, plan_limit
 from accounts.models import Subscription, UserProfile
+from accounts.plans import public_plan_catalog
 from glado_project.frontend_api import serialize_tokens, serialize_user
 from workspaces.models import Membership, Organization, Workspace
 from workspaces.services import get_or_create_personal_workspace
@@ -52,8 +53,59 @@ class EntitlementTests(TestCase):
         self.subscribe(user, plan="trial")
 
         self.assertTrue(has_entitlement(user, "dashboard"))
-        self.assertFalse(has_entitlement(user, "repricer"))
-        self.assertEqual(plan_limit(user, "products"), 30)
+        self.assertTrue(has_entitlement(user, "repricer"))
+        self.assertTrue(has_entitlement(user, "autobidder"))
+        self.assertTrue(has_entitlement(user, "ab_tests"))
+        self.assertFalse(has_entitlement(user, "team_roles"))
+        self.assertEqual(plan_limit(user, "products"), 100)
+        self.assertEqual(plan_limit(user, "history_days"), 30)
+        self.assertEqual(plan_limit(user, "repricer_skus"), 10)
+        self.assertEqual(plan_limit(user, "autobidder_campaigns"), 1)
+        self.assertEqual(plan_limit(user, "ab_tests"), 1)
+
+    def test_public_plan_catalog_matches_commercial_tariff_matrix(self):
+        plans = public_plan_catalog()
+
+        self.assertEqual(
+            plans["trial"]["limits"],
+            {
+                "wb_cabinets": 1,
+                "products": 100,
+                "history_days": 30,
+                "auto_reply_skus": 100,
+                "repricer_skus": 10,
+                "autobidder_campaigns": 1,
+                "ab_tests": 1,
+                "team_members": 1,
+            },
+        )
+        self.assertEqual(
+            plans["beginner"]["limits"],
+            {
+                "wb_cabinets": 2,
+                "products": 500,
+                "history_days": 365,
+                "auto_reply_skus": 500,
+                "repricer_skus": 50,
+                "autobidder_campaigns": 100,
+                "ab_tests": 50,
+                "team_members": 5,
+            },
+        )
+        self.assertEqual(
+            plans["advanced"]["limits"],
+            {
+                "wb_cabinets": 5,
+                "products": None,
+                "history_days": 730,
+                "auto_reply_skus": None,
+                "repricer_skus": 500,
+                "autobidder_campaigns": None,
+                "ab_tests": None,
+                "team_members": 50,
+            },
+        )
+        self.assertIn("team_roles", plans["beginner"]["features"])
 
     def test_plan_change_takes_effect_without_profile_cache_update(self):
         user = self.make_user()

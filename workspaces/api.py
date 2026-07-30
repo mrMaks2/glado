@@ -663,7 +663,7 @@ def workspace_api(request):
             return JsonResponse({"success": False, "error": "Недостаточно прав", "code": "forbidden"}, status=403)
         billing_user = workspace.organization.owner
         if not has_entitlement(billing_user, "team_roles"):
-            return JsonResponse({"success": False, "error": "Командные роли доступны на тарифе Премиум", "code": "plan_limit"}, status=403)
+            return JsonResponse({"success": False, "error": "Командные роли доступны начиная с тарифа Базовый", "code": "plan_limit"}, status=403)
         data = parse_payload(request)
         email = str(data.get("email") or "").strip().lower()
         role = str(data.get("role") or "viewer")
@@ -797,7 +797,7 @@ def workspace_member_detail_api(request, membership_id):
     if actor_membership.role not in {"owner", "admin"}:
         return JsonResponse({"success": False, "error": "Недостаточно прав", "code": "forbidden"}, status=403)
     if not has_entitlement(workspace.organization.owner, "team_roles"):
-        return JsonResponse({"success": False, "error": "Командные роли доступны на тарифе Премиум", "code": "plan_limit"}, status=403)
+        return JsonResponse({"success": False, "error": "Командные роли доступны начиная с тарифа Базовый", "code": "plan_limit"}, status=403)
     target = Membership.objects.filter(pk=membership_id, workspace=workspace, is_active=True).select_related("user").first()
     if not target:
         return JsonResponse({"success": False, "error": "Участник не найден", "code": "not_found"}, status=404)
@@ -842,7 +842,7 @@ def workspace_invitation_detail_api(request, invitation_id):
     if actor_membership.role not in {"owner", "admin"}:
         return JsonResponse({"success": False, "error": "Недостаточно прав", "code": "forbidden"}, status=403)
     if not has_entitlement(workspace.organization.owner, "team_roles"):
-        return JsonResponse({"success": False, "error": "Командные роли доступны на тарифе Премиум", "code": "plan_limit"}, status=403)
+        return JsonResponse({"success": False, "error": "Командные роли доступны начиная с тарифа Базовый", "code": "plan_limit"}, status=403)
     invitation = WorkspaceInvitation.objects.filter(
         pk=invitation_id,
         workspace=workspace,

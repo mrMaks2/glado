@@ -234,9 +234,9 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # Daily WB synchronization can legitimately complete at different times. A
 # cabinet is stale only after two full days without a successful update.
 CABINET_STALE_AFTER_HOURS = max(int(os.getenv('CABINET_STALE_AFTER_HOURS', '48')), 48)
-# Subscription limits are capped at 10 occupied team seats. Privileged
+# Subscription limits are capped at 50 occupied team seats. Privileged
 # accounts use this same finite safety cap instead of an unbounded team.
-WORKSPACE_TEAM_HARD_LIMIT = max(int(os.getenv('WORKSPACE_TEAM_HARD_LIMIT', '10')), 1)
+WORKSPACE_TEAM_HARD_LIMIT = max(int(os.getenv('WORKSPACE_TEAM_HARD_LIMIT', '50')), 1)
 
 from celery.schedules import crontab
 

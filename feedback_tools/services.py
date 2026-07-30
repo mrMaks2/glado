@@ -7,7 +7,7 @@ from accounts.entitlements import plan_limit
 from catalog.services import normalized_article_ids
 from common.wb_api import WBAPIError, is_demo_token, wb_request
 
-from .models import AutoReplyRule, FeedbackReplyLog
+from .models import FeedbackReplyLog
 
 
 FEEDBACKS_URL = "https://feedbacks-api.wildberries.ru/api/v1/feedbacks"
@@ -38,6 +38,7 @@ def serialize_rule(rule):
         "ratings": rule.ratings or [],
         "only_unanswered": rule.only_unanswered,
         "daily_limit": rule.daily_limit,
+        "sku_limit": plan_limit(rule.user, "auto_reply_skus", default=0),
         "common_pool": rule.common_pool or [],
         "article_pools": rule.article_pools or {},
         "last_run_at": rule.last_run_at,
@@ -72,25 +73,41 @@ def choose_response(rule, nm_id):
 def process_rule(rule, *, dry_run=False, limit=None, prepared=None):
     today = timezone.now() - timedelta(hours=24)
     sent_today = FeedbackReplyLog.objects.filter(rule=rule, status="sent", created_at__gte=today).count()
-    monthly_limit = plan_limit(rule.user, "auto_replies_month", default=0)
-    month_start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    sent_this_month = FeedbackReplyLog.objects.filter(
-        user=rule.user,
-        status="sent",
-        created_at__gte=month_start,
-    ).count()
-    monthly_remaining = None if monthly_limit is None else max(0, int(monthly_limit) - sent_this_month)
+    sku_limit = plan_limit(rule.user, "auto_reply_skus", default=0)
+    known_skus = normalized_article_ids(rule.token)
+    if not known_skus:
+        known_skus = list(
+            dict.fromkeys(
+                str(value).strip()
+                for value in rule.token.articul_numbers or []
+                if str(value).strip()
+            )
+        )
+    if not known_skus:
+        known_skus = list((rule.article_pools or {}).keys())
+    eligible_skus = known_skus if sku_limit is None else known_skus[: max(int(sku_limit), 0)]
+    eligible_sku_set = {str(value) for value in eligible_skus}
+
     daily_remaining = max(0, min(limit or rule.daily_limit, rule.daily_limit) - sent_today)
-    allowed = daily_remaining if monthly_remaining is None else min(daily_remaining, monthly_remaining)
+    allowed = daily_remaining
     if allowed <= 0:
-        message = "Месячный лимит тарифа исчерпан" if monthly_remaining == 0 else "Дневной лимит уже исчерпан"
         return {
             "processed": 0,
             "sent_today": sent_today,
-            "sent_this_month": sent_this_month,
-            "monthly_limit": monthly_limit,
+            "sku_limit": sku_limit,
+            "eligible_skus": len(eligible_sku_set),
             "items": [],
-            "message": message,
+            "message": "Дневной лимит уже исчерпан",
+        }
+
+    if not eligible_sku_set:
+        return {
+            "processed": 0,
+            "sent_today": sent_today,
+            "sku_limit": sku_limit,
+            "eligible_skus": 0,
+            "items": [],
+            "message": "Для автоответов нет доступных товаров",
         }
 
     if prepared is not None:
@@ -127,7 +144,7 @@ def process_rule(rule, *, dry_run=False, limit=None, prepared=None):
         feedback_id = str(feedback.get("id") or "")
         details = feedback.get("productDetails") or {}
         nm_id = str(details.get("nmId") or details.get("nmID") or "")
-        if not feedback_id:
+        if not feedback_id or nm_id not in eligible_sku_set:
             continue
         if FeedbackReplyLog.objects.filter(user=rule.user, token=rule.token, feedback_id=feedback_id, status="sent").exists():
             continue
@@ -163,4 +180,10 @@ def process_rule(rule, *, dry_run=False, limit=None, prepared=None):
 
     rule.last_run_at = timezone.now()
     rule.save(update_fields=["last_run_at", "updated_at"])
-    return {"processed": processed, "sent_today": sent_today, "items": items}
+    return {
+        "processed": processed,
+        "sent_today": sent_today,
+        "sku_limit": sku_limit,
+        "eligible_skus": len(eligible_sku_set),
+        "items": items,
+    }
