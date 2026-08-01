@@ -49,6 +49,11 @@ from accounts.utils.traffic_analysis import (
     mark_visitor_converted,
     normalize_period_days,
 )
+from accounts.utils.traffic_presence import (
+    ONLINE_WINDOW_SECONDS,
+    get_online_visitor_count,
+    touch_online_visitor,
+)
 from api_tokens.forms import UserWbAPITokenForm
 from api_tokens.models import UserWBToken
 from api_tokens.services import (
@@ -78,7 +83,6 @@ from common.wb_api import (
     resolve_wb_seller_id_from_token_value,
     validate_glado_wb_token,
     wb_token_access_profile,
-    wb_request,
 )
 from workspaces.services import (
     claim_pending_workspace_invitations,
@@ -95,7 +99,7 @@ from product_cards.services import (
     upload_product_media,
 )
 from statistics_app.forms import RabochkaForm, StatisticsForm
-from statistics_app.models import Statics, User
+from statistics_app.models import Statics
 from statistics_app.views import (
     invalidate_user_stats_cache,
     prepare_statistics_data,
@@ -2297,6 +2301,44 @@ def traffic_stats_frontend_api(request):
     return JsonResponse(json_safe(data))
 
 
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def traffic_presence_frontend_api(request):
+    tracking_context = getattr(request, "traffic_tracking_context", None)
+    if not tracking_context:
+        return json_error("Не удалось подтвердить браузерную сессию", status=400)
+
+    # Presence lives in Redis and must not write the acquisition row every 20
+    # seconds. Normal API traffic still persists first-touch analytics.
+    raw_request = getattr(request, "_request", request)
+    raw_request.skip_traffic_source_persistence = True
+    touch_online_visitor(tracking_context["visitor_id"])
+    response = JsonResponse(
+        {
+            "success": True,
+            "active_window_seconds": ONLINE_WINDOW_SECONDS,
+            "timestamp": timezone.now().isoformat(),
+        }
+    )
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@api_view(["GET"])
+@permission_classes([IsStaffUser])
+def traffic_online_frontend_api(request):
+    response = JsonResponse(
+        {
+            "success": True,
+            "online_count": get_online_visitor_count(),
+            "active_window_seconds": ONLINE_WINDOW_SECONDS,
+            "timestamp": timezone.now().isoformat(),
+        }
+    )
+    response["Cache-Control"] = "no-store"
+    return response
+
+
 @api_view(["GET"])
 @permission_classes([IsStaffUser])
 def realtime_traffic_frontend_api(request):
@@ -2313,11 +2355,15 @@ def realtime_traffic_frontend_api(request):
     data = {
         "success": True,
         "today_stats": get_today_traffic_stats(),
+        "online_count": get_online_visitor_count(),
+        "active_window_seconds": ONLINE_WINDOW_SECONDS,
         "active_sources": list(get_active_sources_today()),
         "recent_conversions": recent_conversions,
         "timestamp": timezone.now().isoformat(),
     }
-    return JsonResponse(json_safe(data))
+    response = JsonResponse(json_safe(data))
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 @api_view(["DELETE", "POST"])

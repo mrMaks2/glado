@@ -80,11 +80,21 @@ class TrafficTrackingMiddleware:
         if tracking_context is None:
             return self.get_response(request)
 
+        request.traffic_tracking_context = tracking_context
+        if request.path.endswith("/traffic/presence/"):
+            # The heartbeat is intentionally Redis-only: do not create or save
+            # a Django session and do not update the acquisition row.
+            request.skip_traffic_source_persistence = True
+            return self.get_response(request)
+
         if not request.session.session_key:
             request.session.create()
 
         self._store_initial_tracking_data(request, tracking_context)
         response = self.get_response(request)
+
+        if getattr(request, "skip_traffic_source_persistence", False):
+            return response
 
         try:
             self._save_traffic_source(request, tracking_context)

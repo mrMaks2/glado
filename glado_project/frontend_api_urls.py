@@ -100,6 +100,8 @@ urlpatterns = [
     path("payments/create/", frontend_api.create_payment_api, name="create_payment"),
     path("payments/change-plan/", frontend_api.change_plan_api, name="change_plan"),
     path("payments/<int:payment_id>/", frontend_api.delete_payment_api, name="delete_payment"),
+    path("traffic/presence/", frontend_api.traffic_presence_frontend_api, name="traffic_presence"),
+    path("traffic/online/", frontend_api.traffic_online_frontend_api, name="traffic_online"),
     path("traffic/stats/", frontend_api.traffic_stats_frontend_api, name="traffic_stats"),
     path("traffic/realtime/", frontend_api.realtime_traffic_frontend_api, name="traffic_realtime"),
 ]

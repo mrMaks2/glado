@@ -147,6 +147,7 @@ class TrafficSource(models.Model):
             models.Index(fields=['first_visit']),
             models.Index(fields=['converted']),
             models.Index(fields=['is_human', 'first_visit']),
+            models.Index(fields=['is_human', 'last_activity']),
         ]
         constraints = [
             models.UniqueConstraint(
