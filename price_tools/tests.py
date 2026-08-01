@@ -20,12 +20,14 @@ from .services import (
     cache_repricer_rows,
     decide_reprice,
     fetch_dom_price_rows,
+    fetch_dom_price_rows_with_retry,
     fetch_price_rows,
     fetch_wb_prices_api_rows,
     get_or_create_repricer_rule,
     hourly_reprice_active_tokens,
     known_articles,
     resolve_cabinet_dom_seller_id,
+    retry_transient_dom_batch,
     run_repricer_rule,
     serialize_repricer_rule,
     sync_repricer_article_rules,
@@ -120,6 +122,72 @@ class RepricerPriceSourceTests(SimpleTestCase):
 
         self.assertEqual(rows[0]["article"], "101")
         parser_mock.assert_called_once_with(seller_id="92041")
+
+    @patch("price_tools.services.fetch_dom_price_rows")
+    def test_repricer_retries_transient_dom_state_before_api_fallback(self, dom_mock):
+        dom_mock.side_effect = [
+            WBDOMParserError("wb_dom_not_ready"),
+            [{"article": "101", "price": 100}],
+        ]
+
+        rows = fetch_dom_price_rows_with_retry(SimpleNamespace(), self.token)
+
+        self.assertEqual(rows[0]["article"], "101")
+        self.assertEqual(dom_mock.call_count, 2)
+
+    @patch("price_tools.services.fetch_dom_price_rows")
+    def test_repricer_does_not_immediately_retry_block_page(self, dom_mock):
+        dom_mock.side_effect = WBDOMParserError("wb_block_page")
+
+        with self.assertRaisesMessage(WBDOMParserError, "wb_block_page"):
+            fetch_dom_price_rows_with_retry(SimpleNamespace(), self.token)
+
+        dom_mock.assert_called_once()
+
+    @patch("price_tools.services.parse_wb_dom_prices_batch")
+    def test_batch_retries_not_ready_seller_after_main_flow(self, batch_mock):
+        batch_mock.return_value = {
+            "processed": 1,
+            "sessions": 1,
+            "deferred_seller_ids": [],
+            "results": [
+                {
+                    "seller_id": "77",
+                    "status": "success",
+                    "rows": {"101": {"article": "101", "price": 100}},
+                    "rows_count": 1,
+                }
+            ],
+        }
+        initial = {
+            "processed": 2,
+            "sessions": 1,
+            "deferred_seller_ids": ["77", "88"],
+            "results": [
+                {
+                    "seller_id": "77",
+                    "status": "deferred",
+                    "state": "wb_dom_not_ready",
+                    "rows": {},
+                },
+                {
+                    "seller_id": "88",
+                    "status": "deferred",
+                    "state": "wb_block_page",
+                    "rows": {},
+                },
+            ],
+        }
+
+        result = retry_transient_dom_batch(initial)
+
+        batch_mock.assert_called_once_with(["77"])
+        by_seller = {item["seller_id"]: item for item in result["results"]}
+        self.assertEqual(by_seller["77"]["status"], "success")
+        self.assertEqual(by_seller["77"]["attempts"], 2)
+        self.assertEqual(by_seller["77"]["first_attempt_state"], "wb_dom_not_ready")
+        self.assertEqual(by_seller["88"]["status"], "deferred")
+        self.assertEqual(result["deferred_seller_ids"], ["88"])
 
     @patch("price_tools.services.requests.get")
     @patch("price_tools.services.normalized_article_ids", return_value=["101", "102"])
@@ -662,6 +730,52 @@ class WBDOMDiagnosticTests(SimpleTestCase):
         self.assertEqual(report["attempts"][0]["page_state"], "product_cards_found")
         seller_mock.assert_called_once_with(page, "77", max_scrolls=2)
         close_browser_mock.assert_called_once_with(page)
+
+    @patch(
+        "common.wb_dom_diagnostics.page_dom_diagnostics",
+        side_effect=[
+            {
+                "dom_accessible": True,
+                "dom_opened": True,
+                "page_state": "dom_open_no_cards",
+                "user_agent": "diagnostic-ua-1",
+            },
+            {
+                "dom_accessible": True,
+                "dom_opened": True,
+                "page_state": "product_cards_found",
+                "user_agent": "diagnostic-ua-2",
+            },
+        ],
+    )
+    @patch("common.wb_dom_diagnostics.wb_dom_parser.parse_seller_page")
+    @patch("common.wb_dom_diagnostics.wb_dom_parser.make_browser")
+    @patch("common.wb_dom_diagnostics.wb_dom_parser.close_browser")
+    def test_diagnostics_retries_not_ready_state_in_same_user_request(
+        self,
+        close_browser_mock,
+        make_browser_mock,
+        seller_mock,
+        _snapshot_mock,
+    ):
+        first_page = MagicMock()
+        second_page = MagicMock()
+        make_browser_mock.side_effect = [first_page, second_page]
+        seller_mock.side_effect = [
+            WBDOMParserError("wb_dom_not_ready"),
+            {"101": {"article": "101", "price": 100}},
+        ]
+
+        report = diagnose_wb_dom(seller_id="77")
+
+        self.assertTrue(report["success"])
+        self.assertEqual(report["rows_count"], 1)
+        self.assertEqual(len(report["attempts"]), 2)
+        self.assertEqual(report["attempts"][0]["status"], "retrying")
+        self.assertEqual(report["attempts"][1]["status"], "success")
+        self.assertEqual(seller_mock.call_count, 2)
+        self.assertEqual(close_browser_mock.call_args_list[0].args[0], first_page)
+        self.assertEqual(close_browser_mock.call_args_list[1].args[0], second_page)
 
 
 class WBDOMDiagnosticTaskTests(TestCase):

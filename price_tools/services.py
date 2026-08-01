@@ -37,6 +37,10 @@ UPLOAD_GOODS_URL = "https://discounts-prices-api.wildberries.ru/api/v2/history/g
 PRICE_CACHE_TIMEOUT = int(os.getenv("WB_REPRICER_CACHE_TTL", "3600"))
 REPRICER_LOCK_KEY = "price_tools:hourly_repricer:lock"
 _DOM_ROWS_UNSET = object()
+TRANSIENT_DOM_RETRY_STATES = {
+    "wb_dom_not_ready",
+    "wb_page_stuck_loading",
+}
 
 
 def _int_env(name, default):
@@ -44,6 +48,17 @@ def _int_env(name, default):
         return int(os.getenv(name, default))
     except (TypeError, ValueError):
         return int(default)
+
+
+def _dom_error_state(error):
+    return str(getattr(error, "state", "") or error or "").strip().lower()
+
+
+def _should_retry_dom_error(error):
+    state = _dom_error_state(error)
+    return state in TRANSIENT_DOM_RETRY_STATES or any(
+        marker in state for marker in TRANSIENT_DOM_RETRY_STATES
+    )
 
 
 def repricer_cache_key(token_id):
@@ -201,6 +216,96 @@ def fetch_dom_price_rows(user, token):
     return serialize_dom_price_rows(user, token, parsed_rows)
 
 
+def fetch_dom_price_rows_with_retry(user, token, *, max_attempts=None):
+    """Retry transient DOM states in a fresh parser session before API fallback."""
+
+    attempts = max_attempts or _int_env("WB_REPRICER_DOM_ATTEMPTS", 2)
+    attempts = max(1, min(int(attempts), 3))
+    for attempt_number in range(1, attempts + 1):
+        try:
+            return fetch_dom_price_rows(user, token)
+        except WBDOMParserError as exc:
+            if attempt_number >= attempts or not _should_retry_dom_error(exc):
+                raise
+            logger.info(
+                "Retrying transient WB DOM state for token %s (%s/%s): %s",
+                token.id,
+                attempt_number + 1,
+                attempts,
+                exc,
+            )
+    return []
+
+
+def retry_transient_dom_batch(batch):
+    """Repeat transient seller pages once after the main sequential batch."""
+
+    results = list(batch.get("results") or [])
+    retry_seller_ids = [
+        str(item.get("seller_id") or "")
+        for item in results
+        if item.get("status") == "deferred"
+        and _should_retry_dom_error(item.get("state") or item.get("error"))
+    ]
+    retry_seller_ids = [seller_id for seller_id in retry_seller_ids if seller_id]
+    if not retry_seller_ids:
+        return batch
+
+    try:
+        retry_batch = parse_wb_dom_prices_batch(retry_seller_ids)
+    except Exception as exc:
+        logger.warning("Transient WB DOM batch retry failed: %s", exc)
+        return {
+            **batch,
+            "retry": {
+                "processed": 0,
+                "seller_ids": retry_seller_ids,
+                "error": str(exc),
+            },
+        }
+    retry_by_seller = {
+        str(item.get("seller_id") or ""): item
+        for item in retry_batch.get("results") or []
+    }
+    merged_results = []
+    for original in results:
+        seller_id = str(original.get("seller_id") or "")
+        retried = retry_by_seller.get(seller_id)
+        if not retried:
+            merged_results.append(original)
+            continue
+        merged_results.append(
+            {
+                **retried,
+                "attempts": 2,
+                "first_attempt_state": original.get("state") or original.get("error") or "",
+            }
+        )
+
+    retried_ids = set(retry_by_seller)
+    deferred_ids = {
+        str(item.get("seller_id") or "")
+        for item in merged_results
+        if item.get("status") == "deferred"
+    }
+    deferred_ids.update(
+        str(value)
+        for value in batch.get("deferred_seller_ids") or []
+        if str(value) not in retried_ids
+    )
+    return {
+        **batch,
+        "processed": len(merged_results),
+        "sessions": int(batch.get("sessions") or 0) + int(retry_batch.get("sessions") or 0),
+        "deferred_seller_ids": sorted(value for value in deferred_ids if value),
+        "results": merged_results,
+        "retry": {
+            "processed": retry_batch.get("processed", 0),
+            "seller_ids": retry_seller_ids,
+        },
+    }
+
+
 def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None):
     requested = set(split_articles(article_ids))
     rows = []
@@ -295,7 +400,7 @@ def fetch_price_rows(
 
     if dom_rows_override is _DOM_ROWS_UNSET:
         try:
-            dom_rows = fetch_dom_price_rows(user, token)
+            dom_rows = fetch_dom_price_rows_with_retry(user, token)
         except WBDOMParserError as exc:
             dom_error = exc
             logger.warning("WB DOM failed for token %s, using Prices API fallback: %s", token.id, exc)
@@ -420,7 +525,7 @@ def hourly_reprice_active_tokens(token_ids=None):
     batch_by_seller = {}
     if seller_ids:
         try:
-            batch = parse_wb_dom_prices_batch(seller_ids)
+            batch = retry_transient_dom_batch(parse_wb_dom_prices_batch(seller_ids))
             batch_by_seller = {item["seller_id"]: item for item in batch.get("results", [])}
         except Exception as exc:
             logger.exception("WB DOM cabinet batch failed; using Prices API fallback")
