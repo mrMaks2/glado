@@ -1,8 +1,11 @@
 import logging
+from decimal import Decimal
 
 from celery import shared_task
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
 
 from common.frontend_api import json_safe
 from common.wb_api import WBAPIError, is_demo_token
@@ -12,7 +15,6 @@ from .services import (
     enforce_daily_budget_guard,
     ensure_rule_budget_available,
     pause_campaigns_for_budget,
-    resume_budget_paused_campaigns,
     run_autobidder_rule,
     send_bid_updates,
 )
@@ -21,6 +23,80 @@ from workspaces.models import AutomationRun, Membership
 
 
 logger = logging.getLogger(__name__)
+
+
+def _autobidder_entity_id(item):
+    return f"{item.get('campaign_id')}:{item.get('article_id')}:{item.get('placement') or 'unknown'}"
+
+
+@shared_task(bind=True, max_retries=5)
+def reconcile_autobidder_runs(self, rule_id, run_ids, *, snapshot_key=""):
+    rule = AutoBidderRule.objects.select_related("token").get(pk=rule_id)
+    runs = list(AutomationRun.objects.filter(pk__in=run_ids, status="pending"))
+    if not runs:
+        return {"success": True, "status": "already_reconciled"}
+    try:
+        from .services import fetch_campaign_states
+
+        states = fetch_campaign_states(rule)
+    except Exception as exc:
+        if self.request.retries < self.max_retries:
+            raise self.retry(exc=exc, countdown=min(180, 35 * (self.request.retries + 1)))
+        states = {}
+
+    verified = []
+    pending = []
+    for run in runs:
+        campaign_id = str((run.after or {}).get("campaign_id") or "")
+        article_id = str((run.after or {}).get("article_id") or "")
+        expected = Decimal(str((run.after or {}).get("bid") or 0)).quantize(Decimal("0.01"))
+        actual = ((states.get(campaign_id) or {}).get("bids") or {}).get(article_id)
+        if actual is not None and abs(Decimal(str(actual)) - expected) <= Decimal("0.01"):
+            verified.append(run)
+        else:
+            pending.append(run)
+
+    if pending and self.request.retries < self.max_retries:
+        raise self.retry(countdown=min(180, 35 * (self.request.retries + 1)))
+
+    now = timezone.now()
+    for run in verified:
+        if run.rollback_of_id:
+            run.status = "rolled_back"
+            run.can_rollback = False
+        else:
+            run.status = "applied"
+            run.can_rollback = True
+        run.save(update_fields=["status", "can_rollback"])
+        AutoBidderLog.objects.filter(
+            rule=rule,
+            campaign_id=(run.after or {}).get("campaign_id", ""),
+            article_id=(run.after or {}).get("article_id", ""),
+            new_bid=(run.after or {}).get("bid", 0),
+            status="processing",
+        ).update(status="applied", error="")
+    for run in pending:
+        run.status = "error"
+        run.can_rollback = False
+        run.reason = f"{run.reason}\nWB не подтвердил ставку после обновления".strip()
+        run.save(update_fields=["status", "can_rollback", "reason"])
+        AutoBidderLog.objects.filter(
+            rule=rule,
+            campaign_id=(run.after or {}).get("campaign_id", ""),
+            article_id=(run.after or {}).get("article_id", ""),
+            new_bid=(run.after or {}).get("bid", 0),
+            status="processing",
+        ).update(status="rejected", error="WB не подтвердил новую ставку")
+    if verified:
+        rule.last_applied_at = now
+        rule.last_snapshot_key = snapshot_key
+        rule.save(update_fields=["last_applied_at", "last_snapshot_key", "updated_at"])
+    return {
+        "success": not pending,
+        "status": "applied" if not pending else "partial" if verified else "failed",
+        "verified": [run.entity_id for run in verified],
+        "failed": [run.entity_id for run in pending],
+    }
 
 
 @shared_task
@@ -34,11 +110,35 @@ def process_enabled_autobidder_rules():
     for rule in rules:
         try:
             policy = policy_for_token(rule.token, "autobidder")
-            resume_budget_paused_campaigns(rule)
             preview = run_autobidder_rule(rule, dry_run=True)
+            if policy.dry_run_by_default:
+                for item in preview.get("decisions", []):
+                    record_automation_run(
+                        policy,
+                        actor=rule.user,
+                        entity_id=_autobidder_entity_id(item),
+                        before={
+                            "bid": item.get("old_bid"),
+                            "campaign_id": item.get("campaign_id"),
+                            "article_id": item.get("article_id"),
+                            "placement": item.get("placement"),
+                        },
+                        after={
+                            "bid": item.get("new_bid"),
+                            "campaign_id": item.get("campaign_id"),
+                            "article_id": item.get("article_id"),
+                            "placement": item.get("placement"),
+                        },
+                        reason=f"{item.get('decision', 'scheduled autobidder')} · политика preview-only",
+                        status="preview" if item.get("actionable") is not False else "blocked",
+                    )
+                results.append(
+                    {"rule_id": rule.id, "status": "preview", "decisions": len(preview.get("decisions", []))}
+                )
+                continue
             entity_changes = [
                 {
-                    "entity_id": item.get("article_id"),
+                    "entity_id": _autobidder_entity_id(item),
                     "percent": abs(item["new_bid"] - item["old_bid"]) / item["old_bid"] * 100,
                 }
                 for item in preview.get("decisions", [])
@@ -58,26 +158,48 @@ def process_enabled_autobidder_rules():
                 projected_budget=(preview.get("budget") or {}).get("spent"),
             )
             result = run_autobidder_rule(rule, dry_run=False, prepared=preview)
-            applied = result.get("status") == "sent"
+            applied = result.get("status") == "applied"
+            pending = result.get("status") == "processing"
+            pending_run_ids = []
             for item in result.get("decisions", []):
                 item_applied = applied and item.get("actionable") is not False
-                record_automation_run(
+                item_pending = pending and item.get("actionable") is not False
+                run = record_automation_run(
                     policy,
                     actor=rule.user,
-                    entity_id=item.get("article_id"),
+                    entity_id=_autobidder_entity_id(item),
                     before={
                         "bid": item.get("old_bid"),
                         "campaign_id": item.get("campaign_id"),
+                        "article_id": item.get("article_id"),
                         "placement": item.get("placement"),
                     },
                     after={
                         "bid": item.get("new_bid"),
                         "campaign_id": item.get("campaign_id"),
+                        "article_id": item.get("article_id"),
                         "placement": item.get("placement"),
                     },
                     reason=item.get("decision", "scheduled autobidder"),
-                    status="blocked" if item.get("actionable") is False else "applied" if item_applied else "error",
+                    status=(
+                        "blocked"
+                        if item.get("actionable") is False
+                        else "pending"
+                        if item_pending
+                        else "applied"
+                        if item_applied
+                        else "error"
+                    ),
                     can_rollback=item_applied,
+                )
+                if item_pending:
+                    pending_run_ids.append(run.id)
+            if pending_run_ids:
+                reconcile_autobidder_runs.apply_async(
+                    args=[rule.id, pending_run_ids],
+                    kwargs={"snapshot_key": result.get("snapshot_key") or ""},
+                    countdown=35,
+                    queue="automation",
                 )
             results.append({"rule_id": rule.id, "status": result.get("status"), "decisions": len(result.get("decisions", []))})
         except AutomationBlocked as exc:
@@ -142,10 +264,10 @@ def execute_autobidder_rollback(run_id, actor_id, *, request_id=""):
         if not run.can_rollback or run.status != "applied":
             return {"success": False, "error": "Это изменение уже нельзя откатить", "code": "not_rollbackable"}
         newer_run_exists = AutomationRun.objects.filter(
+            Q(created_at__gt=run.created_at) | Q(created_at=run.created_at, pk__gt=run.pk),
             policy=run.policy,
             entity_id=run.entity_id,
             status="applied",
-            created_at__gt=run.created_at,
         ).exists()
         if newer_run_exists:
             return {
@@ -159,43 +281,87 @@ def execute_autobidder_rollback(run_id, actor_id, *, request_id=""):
         if not rule:
             return {"success": False, "error": "Правило автобиддера не найдено", "code": "not_found"}
         campaign_id = str(run.before.get("campaign_id") or run.after.get("campaign_id") or "")
-        decision = {
-            "article_id": run.entity_id,
+        article_id = str(
+            run.before.get("article_id")
+            or run.after.get("article_id")
+            or (run.entity_id.split(":")[1] if run.entity_id.count(":") >= 2 else run.entity_id)
+        )
+        run.can_rollback = False
+        run.save(update_fields=["can_rollback"])
+        snapshot = {
+            "run": run,
+            "token": token,
+            "rule": rule,
             "campaign_id": campaign_id,
-            "old_bid": run.after.get("bid") or 0,
-            "new_bid": run.before.get("bid") or 0,
-            "placement": run.before.get("placement") or rule.placement,
-            "decision": f"rollback automation run {run.id}",
+            "article_id": article_id,
+        }
+
+    try:
+        from .services import fetch_campaign_states
+
+        expected_current = Decimal(str(snapshot["run"].after.get("bid") or 0)).quantize(Decimal("0.01"))
+        if is_demo_token(snapshot["token"]):
+            actual_current = expected_current
+        else:
+            states = fetch_campaign_states(snapshot["rule"])
+            actual_current = ((states.get(snapshot["campaign_id"]) or {}).get("bids") or {}).get(
+                snapshot["article_id"]
+            )
+            if actual_current is None or abs(Decimal(str(actual_current)) - expected_current) > Decimal("0.01"):
+                raise RuntimeError("Ставка уже изменена в WB вручную или другим сервисом")
+        decision = {
+            "article_id": snapshot["article_id"],
+            "campaign_id": snapshot["campaign_id"],
+            "old_bid": snapshot["run"].after.get("bid") or 0,
+            "new_bid": snapshot["run"].before.get("bid") or 0,
+            "placement": snapshot["run"].before.get("placement") or snapshot["rule"].placement,
+            "decision": f"rollback automation run {snapshot['run'].id}",
             "metrics": {"source": "automation_journal"},
+            "actionable": True,
         }
         if not decision["new_bid"]:
-            return {"success": False, "error": "Предыдущее значение ставки отсутствует", "code": "state_missing"}
-        if not is_demo_token(token):
-            send_bid_updates(rule, [decision])
+            raise ValueError("Предыдущее значение ставки отсутствует")
+        if not is_demo_token(snapshot["token"]):
+            send_bid_updates(snapshot["rule"], [decision])
 
         AutoBidderLog.objects.create(
-            user=token.user,
-            token=token,
-            rule=rule,
-            campaign_id=campaign_id,
-            article_id=run.entity_id,
+            user=snapshot["token"].user,
+            token=snapshot["token"],
+            rule=snapshot["rule"],
+            campaign_id=snapshot["campaign_id"],
+            article_id=snapshot["article_id"],
             old_bid=decision["old_bid"],
             new_bid=decision["new_bid"],
             decision=decision["decision"],
             metrics=decision["metrics"],
-            status="sent",
+            status="applied" if is_demo_token(snapshot["token"]) else "processing",
         )
-        run.can_rollback = False
-        run.save(update_fields=["can_rollback"])
         rollback = record_automation_run(
-            run.policy,
+            snapshot["run"].policy,
             actor=actor,
-            entity_id=run.entity_id,
-            before=run.after,
-            after=run.before,
-            reason=f"Явный откат запуска {run.id}",
-            status="rolled_back",
+            entity_id=snapshot["run"].entity_id,
+            before=snapshot["run"].after,
+            after=snapshot["run"].before,
+            reason=f"Явный откат запуска {snapshot['run'].id}",
+            status="rolled_back" if is_demo_token(snapshot["token"]) else "pending",
             request_id=request_id,
-            rollback_of=run,
+            rollback_of=snapshot["run"],
         )
-        return json_safe({"success": True, "rollback_run_id": rollback.id, "source": "automation_journal"})
+        if not is_demo_token(snapshot["token"]):
+            reconcile_autobidder_runs.apply_async(
+                args=[snapshot["rule"].id, [rollback.id]],
+                kwargs={"snapshot_key": ""},
+                countdown=35,
+                queue="automation",
+            )
+        return json_safe(
+            {
+                "success": True,
+                "rollback_run_id": rollback.id,
+                "source": "automation_journal",
+                "status": "rolled_back" if is_demo_token(snapshot["token"]) else "processing",
+            }
+        )
+    except Exception as exc:
+        AutomationRun.objects.filter(pk=snapshot["run"].pk, status="applied").update(can_rollback=True)
+        return {"success": False, "error": str(exc), "code": "state_changed"}

@@ -77,7 +77,13 @@ urlpatterns = [
     path("tools/search/queries/", search_views.search_queries_api, name="search_queries"),
     path("tools/search/seo-tracker/", search_views.seo_tracker_rules_api, name="seo_tracker_rules"),
     path("tools/search/seo-tracker/run/", search_views.seo_tracker_run_api, name="seo_tracker_run"),
+    path(
+        "tools/search/seo-tracker/tasks/<str:task_id>/",
+        search_views.seo_tracker_task_api,
+        name="seo_tracker_task",
+    ),
     path("tools/autobidder/rules/", promotion_views.autobidder_rules_api, name="autobidder_rules"),
+    path("tools/autobidder/campaigns/", promotion_views.autobidder_campaigns_api, name="autobidder_campaigns"),
     path("tools/autobidder/run/", promotion_views.autobidder_run_api, name="autobidder_run"),
     path("tools/autobidder/rollback/<int:run_id>/", promotion_views.autobidder_rollback_api, name="autobidder_rollback"),
     path("tools/autobidder/tasks/<str:task_id>/", promotion_views.autobidder_task_api, name="autobidder_task"),

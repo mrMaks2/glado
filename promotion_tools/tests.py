@@ -155,7 +155,7 @@ class AutobidderSafetyTests(TestCase):
         decision = prepared["decisions"][0]
         self.assertEqual(decision["old_bid"], Decimal("187.50"))
         self.assertEqual(decision["new_bid"], Decimal("200.00"))
-        self.assertEqual(decision["metrics"]["bid_source"], "wb_campaign")
+        self.assertEqual(decision["metrics"]["bid_source"], "wb_campaign_sku")
 
     def test_missing_current_bid_is_blocked_and_never_enters_payload(self):
         self.rule.campaign_ids = ["501"]
@@ -226,9 +226,9 @@ class AutobidderSafetyTests(TestCase):
         run = record_automation_run(
             self.policy,
             actor=self.user,
-            entity_id="1001",
-            before={"bid": 150, "campaign_id": "501"},
-            after={"bid": 200, "campaign_id": "501"},
+            entity_id="501:1001:search",
+            before={"bid": 150, "campaign_id": "501", "article_id": "1001", "placement": "search"},
+            after={"bid": 200, "campaign_id": "501", "article_id": "1001", "placement": "search"},
             status="applied",
             can_rollback=True,
         )
@@ -246,7 +246,7 @@ class AutobidderSafetyTests(TestCase):
                 campaign_id="501",
                 old_bid=200,
                 new_bid=150,
-                status="sent",
+                status="applied",
             ).exists()
         )
 

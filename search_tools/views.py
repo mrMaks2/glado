@@ -2,18 +2,30 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 from statistics import median
 
+from celery.result import AsyncResult
+from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db.models import Sum
 from django.http import JsonResponse
+from kombu.exceptions import OperationalError
 from rest_framework.decorators import api_view, permission_classes
 
 from common.frontend_api import HasSearchSeoAccess, json_safe, parse_payload
-from common.wb_api import WBAPIError, get_accessible_wb_tokens, get_user_wb_token, is_demo_token, parse_date_pair, wb_request
+from common.wb_api import (
+    WBAPIError,
+    get_accessible_wb_tokens,
+    get_user_wb_token,
+    inspect_wb_token_permissions,
+    is_demo_token,
+    parse_date_pair,
+    wb_request,
+)
 from statistics_app.models import Statics
 from workspaces.services import ensure_token_role
 
 from .models import SeoTrackingRule
-from .services import latest_seo_snapshots, run_seo_tracking_rule, serialize_seo_rule, upsert_seo_rule
+from .services import latest_seo_snapshots, serialize_seo_rule, upsert_seo_rule
+from .tasks import execute_seo_tracker
 
 
 SEARCH_TEXTS_URL = "https://seller-analytics-api.wildberries.ru/api/v2/search-report/product/search-texts"
@@ -179,7 +191,7 @@ def _process_keywords_data(search_payload, ad_keywords_payload=None):
     return {"queries": queries, "total_sum": round(total_sum, 2)}
 
 
-def _fetch_search_texts(token, article, date_from, date_to):
+def _fetch_search_texts(token, article, date_from, date_to, *, limit=30, basic_token=False):
     payload = {
         "currentPeriod": {
             "start": date_from.isoformat(),
@@ -191,9 +203,15 @@ def _fetch_search_texts(token, article, date_from, date_to):
             "field": "openCard",
             "mode": "desc",
         },
-        "limit": 100,
+        "limit": max(1, min(100, int(limit))),
     }
-    return wb_request("POST", SEARCH_TEXTS_URL, token.wb_api_token, json=payload)
+    return wb_request(
+        "POST",
+        SEARCH_TEXTS_URL,
+        token.wb_api_token,
+        json=payload,
+        cache_ttl=3600 if basic_token else 20,
+    )
 
 
 @api_view(["POST"])
@@ -220,15 +238,35 @@ def search_queries_api(request):
     source = "local_stats"
     if token and article and not is_demo_token(token):
         try:
-            processed = _process_keywords_data(_fetch_search_texts(token, article, date_from, date_to))
+            token_info = inspect_wb_token_permissions(token.wb_api_token)
+            report_limit = 30
+            basic_token = token_info.get("token_type") == "basic"
+            processed = _process_keywords_data(
+                _fetch_search_texts(
+                    token,
+                    article,
+                    date_from,
+                    date_to,
+                    limit=report_limit,
+                    basic_token=basic_token,
+                )
+            )
             queries = processed["queries"]
             total_sum = processed["total_sum"]
             source = "wb_search_report"
-            try:
-                previous_processed = _process_keywords_data(_fetch_search_texts(token, article, previous_from, previous_to))
-                previous_queries = previous_processed["queries"]
-            except (WBAPIError, TypeError, ValueError) as exc:
-                comparison_error = str(exc)
+            if basic_token:
+                comparison_error = (
+                    "Для Basic Token предыдущий период взят из локальной базы: "
+                    "официальный Search Report доступен не чаще одного раза в час."
+                )
+            else:
+                try:
+                    previous_processed = _process_keywords_data(
+                        _fetch_search_texts(token, article, previous_from, previous_to, limit=report_limit)
+                    )
+                    previous_queries = previous_processed["queries"]
+                except (WBAPIError, TypeError, ValueError) as exc:
+                    comparison_error = str(exc)
         except WBAPIError as exc:
             external_error = str(exc)
         except (TypeError, ValueError) as exc:
@@ -267,6 +305,11 @@ def search_queries_api(request):
                 "previous_date_to": previous_to,
                 "queries": queries[:50],
                 "peer_benchmarks": peer_benchmarks,
+                "query_medians": peer_benchmarks,
+                "available_metrics": {
+                    "search": True,
+                    "advertising": any(item.get("views") is not None for item in queries),
+                },
                 "total_sum": total_sum,
                 "products": fallback["products"],
             }
@@ -274,7 +317,7 @@ def search_queries_api(request):
     )
 
 
-@api_view(["GET", "POST"])
+@api_view(["GET", "POST", "DELETE"])
 @permission_classes([HasSearchSeoAccess])
 def seo_tracker_rules_api(request):
     if request.method == "GET":
@@ -285,11 +328,22 @@ def seo_tracker_rules_api(request):
         return JsonResponse(json_safe({"success": True, "rules": rules, "snapshots": latest_seo_snapshots(request.user)}))
 
     data = parse_payload(request)
+    if request.method == "DELETE":
+        try:
+            rule = SeoTrackingRule.objects.get(
+                pk=data.get("rule_id"),
+                token__in=get_accessible_wb_tokens(request.user),
+            )
+            ensure_token_role(request.user, rule.token, "search_seo")
+            rule.delete()
+        except (ObjectDoesNotExist, ValidationError, ValueError) as exc:
+            return JsonResponse({"success": False, "error": str(exc)}, status=404)
+        return JsonResponse({"success": True})
     try:
         token = get_user_wb_token(request.user, data.get("token_id"))
         ensure_token_role(request.user, token, "search_seo")
         rule = upsert_seo_rule(request.user, token, data)
-    except (ValidationError, ValueError) as exc:
+    except (ObjectDoesNotExist, ValidationError, ValueError) as exc:
         return JsonResponse({"success": False, "error": str(exc)}, status=400)
     return JsonResponse(json_safe({"success": True, "rule": serialize_seo_rule(rule)}))
 
@@ -304,7 +358,37 @@ def seo_tracker_run_api(request):
             token__in=get_accessible_wb_tokens(request.user),
         )
         ensure_token_role(request.user, rule.token, "search_seo")
-        snapshots = run_seo_tracking_rule(rule)
+        task = execute_seo_tracker.apply_async(args=[rule.id, request.user.id], queue="automation")
+        cache.set(f"seo-tracker-task-owner:{task.id}", request.user.id, timeout=3600)
+    except OperationalError:
+        return JsonResponse(
+            {"success": False, "error": "Очередь SEO-трекера временно недоступна", "code": "queue_unavailable"},
+            status=503,
+        )
     except (ObjectDoesNotExist, ValidationError, ValueError, WBAPIError) as exc:
         return JsonResponse({"success": False, "error": str(exc)}, status=400)
-    return JsonResponse(json_safe({"success": True, "snapshots": snapshots, "rule": serialize_seo_rule(rule)}))
+    return JsonResponse({"success": True, "task_id": task.id, "task_status": "pending"}, status=202)
+
+
+@api_view(["GET"])
+@permission_classes([HasSearchSeoAccess])
+def seo_tracker_task_api(request, task_id):
+    if cache.get(f"seo-tracker-task-owner:{task_id}") != request.user.id:
+        return JsonResponse({"success": False, "error": "Задача не найдена", "code": "not_found"}, status=404)
+    task = AsyncResult(task_id)
+    if task.state == "SUCCESS":
+        result = task.result or {}
+        status = 200 if result.get("success", True) else 409
+        return JsonResponse(json_safe({"task_status": "success", **result}), status=status)
+    if task.state == "FAILURE":
+        return JsonResponse(
+            {"success": False, "task_status": "failure", "error": str(task.result)[:2000]},
+            status=502,
+        )
+    return JsonResponse(
+        {
+            "success": True,
+            "task_status": "pending",
+            "progress": "Проверяем обезличенную выдачу WB по ключевым фразам",
+        }
+    )

@@ -35,7 +35,7 @@ class RepricerArticleRule(models.Model):
 
     rule = models.ForeignKey(RepricerRule, on_delete=models.CASCADE, related_name="article_rules")
     article_id = models.CharField(max_length=100, db_index=True)
-    is_enabled = models.BooleanField(default=True)
+    is_enabled = models.BooleanField(default=False)
     strategy = models.CharField(max_length=32, choices=STRATEGY_CHOICES, default="corridor")
     min_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     max_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
@@ -43,6 +43,8 @@ class RepricerArticleRule(models.Model):
     price_step = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("50.00"))
     max_change_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("10.00"))
     keep_discount = models.BooleanField(default=True)
+    include_ad_cost = models.BooleanField(default=False)
+    minimum_profit = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -63,6 +65,10 @@ class RepricerLog(models.Model):
     STATUS_CHOICES = [
         ("preview", "Предпросмотр"),
         ("sent", "Отправлено"),
+        ("processing", "Проверяется WB"),
+        ("applied", "Применено"),
+        ("rejected", "Отклонено WB"),
+        ("quarantine", "Карантин WB"),
         ("skipped", "Пропущено"),
         ("error", "Ошибка"),
     ]
@@ -70,6 +76,13 @@ class RepricerLog(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="repricer_logs")
     token = models.ForeignKey(UserWBToken, on_delete=models.CASCADE, related_name="repricer_logs")
     rule = models.ForeignKey(RepricerRule, on_delete=models.SET_NULL, null=True, blank=True, related_name="logs")
+    upload = models.ForeignKey(
+        "RepricerUpload",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="logs",
+    )
     article_id = models.CharField(max_length=100)
     old_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     new_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
@@ -87,4 +100,36 @@ class RepricerLog(models.Model):
             models.Index(fields=["user", "token", "created_at"]),
             models.Index(fields=["rule", "created_at"]),
             models.Index(fields=["article_id", "created_at"]),
+        ]
+
+
+class RepricerUpload(models.Model):
+    STATUS_CHOICES = [
+        ("pending", "Ожидает WB"),
+        ("processing", "Проверяется WB"),
+        ("applied", "Применено"),
+        ("partial", "Применено частично"),
+        ("failed", "Ошибка"),
+        ("quarantine", "Карантин WB"),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="repricer_uploads")
+    token = models.ForeignKey(UserWBToken, on_delete=models.CASCADE, related_name="repricer_uploads")
+    rule = models.ForeignKey(RepricerRule, on_delete=models.SET_NULL, null=True, blank=True, related_name="uploads")
+    external_id = models.CharField(max_length=100, blank=True, default="", db_index=True)
+    status = models.CharField(max_length=24, choices=STATUS_CHOICES, default="pending", db_index=True)
+    payload = models.JSONField(default=dict, blank=True)
+    decisions = models.JSONField(default=list, blank=True)
+    response = models.JSONField(default=dict, blank=True)
+    automation_run_ids = models.JSONField(default=list, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    error = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["token", "status", "created_at"]),
+            models.Index(fields=["rule", "created_at"]),
         ]

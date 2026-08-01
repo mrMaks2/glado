@@ -55,9 +55,18 @@ ROLE_CAPABILITIES = {
             "dashboard",
             "sales_funnel",
             "daily_analytics",
-            "repricer",
             "autobidder",
             "ab_tests",
+            "manage_tasks",
+        }
+    ),
+    "price_manager": frozenset(
+        {
+            "dashboard",
+            "sales_funnel",
+            "daily_analytics",
+            "unit_economics",
+            "repricer",
             "manage_tasks",
         }
     ),

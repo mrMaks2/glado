@@ -1,6 +1,8 @@
 from celery import shared_task
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
 
 from common.frontend_api import json_safe
 from common.wb_api import get_user_wb_token, is_demo_token
@@ -9,7 +11,7 @@ from workspaces.automation import AutomationBlocked, ensure_automation_allowed, 
 from workspaces.models import AutomationRun, Membership
 from workspaces.services import ensure_token_role
 
-from .models import RepricerLog, RepricerRule
+from .models import RepricerLog, RepricerRule, RepricerUpload
 from .services import (
     acquire_hourly_repricer_lock,
     hourly_reprice_active_tokens,
@@ -23,7 +25,86 @@ from .services import (
     run_repricer_rule,
     serialize_repricer_rule,
     upload_reprice_task,
+    verify_reprice_upload,
 )
+
+
+@shared_task(bind=True, max_retries=8)
+def reconcile_repricer_upload(self, upload_id):
+    upload = RepricerUpload.objects.select_related("token", "rule").get(pk=upload_id)
+    if upload.status in {"applied", "failed", "partial", "quarantine"}:
+        return {"upload_id": upload.id, "status": upload.status, "complete": True}
+
+    report = verify_reprice_upload(upload)
+    upload.attempts += 1
+    upload.response = {**(upload.response or {}), "verification": report}
+    upload.error = str(report.get("error") or "")[:4000]
+    if not report.get("complete") and upload.attempts <= self.max_retries:
+        upload.status = "processing"
+        upload.save(update_fields=["attempts", "status", "response", "error", "updated_at"])
+        raise self.retry(countdown=min(300, 15 * (2 ** min(upload.attempts - 1, 4))))
+
+    verified = set(str(value) for value in (report.get("verified") or []))
+    quarantined = {
+        str(item.get("article_id")) for item in (report.get("quarantined") or [])
+    }
+    rejected = {str(item.get("article_id")) for item in (report.get("rejected") or [])}
+    expected = {
+        str(item.get("article_id")) for item in (upload.decisions or []) if item.get("article_id")
+    }
+    unresolved = expected - verified - quarantined - rejected
+    if quarantined:
+        upload.status = "quarantine"
+    elif verified == expected:
+        upload.status = "applied"
+    elif verified:
+        upload.status = "partial"
+    else:
+        upload.status = "failed"
+    upload.completed_at = timezone.now()
+    upload.save(
+        update_fields=["attempts", "status", "response", "error", "completed_at", "updated_at"]
+    )
+
+    logs = RepricerLog.objects.filter(upload=upload)
+    logs.filter(article_id__in=verified).update(status="applied", error="")
+    logs.filter(article_id__in=quarantined).update(
+        status="quarantine", error="WB поместил изменение цены в карантин"
+    )
+    logs.filter(article_id__in=rejected).update(status="rejected", error="WB отклонил изменение цены")
+    logs.filter(article_id__in=unresolved).update(
+        status="rejected", error="WB не подтвердил применение цены"
+    )
+
+    for run in AutomationRun.objects.filter(pk__in=upload.automation_run_ids or []):
+        if run.entity_id in verified:
+            if run.rollback_of_id:
+                run.status = "rolled_back"
+                run.can_rollback = False
+            else:
+                run.status = "applied"
+                run.can_rollback = True
+        else:
+            run.status = "error"
+            run.can_rollback = False
+            if run.entity_id in quarantined:
+                run.reason = f"{run.reason}\nWB поместил цену в карантин".strip()
+            elif run.entity_id in rejected:
+                run.reason = f"{run.reason}\nWB отклонил изменение цены".strip()
+            else:
+                run.reason = f"{run.reason}\nWB не подтвердил применение цены".strip()
+        run.save(update_fields=["status", "can_rollback", "reason"])
+
+    return {
+        "upload_id": upload.id,
+        "wb_upload_id": upload.external_id,
+        "status": upload.status,
+        "verified": sorted(verified),
+        "unresolved": sorted(unresolved),
+        "rejected": sorted(rejected),
+        "quarantined": sorted(quarantined),
+        "complete": True,
+    }
 
 
 def _diagnostic_prices_fallback(token):
@@ -150,7 +231,7 @@ def execute_repricer_run(rule_id, actor_id, *, dry_run=True, confirmed=False, re
                 "percent": abs(item["new_price"] - item["old_price"]) / item["old_price"] * 100,
             }
             for item in preview.get("decisions", [])
-            if item.get("old_price")
+            if item.get("old_price") and item.get("status") != "skipped"
         ]
         ensure_automation_allowed(
             policy,
@@ -158,19 +239,26 @@ def execute_repricer_run(rule_id, actor_id, *, dry_run=True, confirmed=False, re
             confirmed=confirmed,
             change_percent=max((item["percent"] for item in entity_changes), default=0),
             entity_changes=entity_changes,
-            target_values=[item.get("new_price") for item in preview.get("decisions", [])],
+            target_values=[
+                item.get("new_price")
+                for item in preview.get("decisions", [])
+                if item.get("status") != "skipped"
+            ],
         )
         result = preview if dry_run else run_repricer_rule(rule, dry_run=False, prepared=preview)
-        applied = not dry_run and result.get("status") == "sent"
+        confirmed = not dry_run and result.get("status") == "applied"
+        pending = not dry_run and result.get("status") == "processing"
+        automation_run_ids = []
         for item in result.get("decisions", []):
-            record_automation_run(
+            skipped = item.get("status") == "skipped"
+            run = record_automation_run(
                 policy,
                 actor=actor,
                 entity_id=item.get("article_id"),
                 before={
                     "price": item.get("old_price"),
                     "base_price": item.get("old_base_price"),
-                    "discount": item.get("discount"),
+                    "discount": item.get("old_discount", item.get("discount")),
                 },
                 after={
                     "price": item.get("new_price"),
@@ -178,10 +266,27 @@ def execute_repricer_run(rule_id, actor_id, *, dry_run=True, confirmed=False, re
                     "discount": item.get("discount"),
                 },
                 reason=item.get("decision", ""),
-                status="preview" if dry_run else "applied" if applied else "error",
+                status=(
+                    "preview"
+                    if dry_run
+                    else "blocked"
+                    if skipped
+                    else "pending"
+                    if pending
+                    else "applied"
+                    if confirmed
+                    else "error"
+                ),
                 request_id=request_id,
-                can_rollback=applied,
+                can_rollback=confirmed and not skipped,
             )
+            if pending and not skipped:
+                automation_run_ids.append(run.id)
+        if result.get("upload_id"):
+            upload = RepricerUpload.objects.get(pk=result["upload_id"])
+            upload.automation_run_ids = automation_run_ids
+            upload.save(update_fields=["automation_run_ids", "updated_at"])
+            reconcile_repricer_upload.apply_async(args=[upload.id], countdown=15, queue="automation")
         return json_safe(
             {
                 "success": True,
@@ -214,54 +319,89 @@ def execute_repricer_rollback(run_id, actor_id, *, request_id=""):
             workspace=run.policy.workspace,
             user=actor,
             is_active=True,
-            role__in=("owner", "admin", "ads_manager"),
+            role__in=("owner", "admin", "price_manager"),
         ).exists():
             return {"success": False, "error": "Недостаточно прав для отката", "code": "forbidden"}
         if not run.can_rollback or run.status != "applied":
             return {"success": False, "error": "Это изменение уже нельзя откатить", "code": "not_rollbackable"}
+        newer_run_exists = AutomationRun.objects.filter(
+            Q(created_at__gt=run.created_at) | Q(created_at=run.created_at, pk__gt=run.pk),
+            policy=run.policy,
+            entity_id=run.entity_id,
+            status="applied",
+        ).exists()
+        if newer_run_exists:
+            return {
+                "success": False,
+                "error": "Цена уже изменялась после этого запуска; откат отменён",
+                "code": "state_changed",
+            }
 
         token = run.policy.cabinet.token
         rule = RepricerRule.objects.filter(user=token.user, token=token).order_by("id").first()
         if not rule:
             return {"success": False, "error": "Правило репрайсера не найдено", "code": "not_found"}
+        run.can_rollback = False
+        run.save(update_fields=["can_rollback"])
+        snapshot = {
+            "run": run,
+            "token": token,
+            "rule": rule,
+            "expected_base": decimal_number(run.after.get("base_price")),
+            "expected_discount": decimal_number(run.after.get("discount")),
+        }
 
-        expected_price = decimal_number(run.after.get("price"))
-        source = "demo"
-        if is_demo_token(token):
-            current_price = expected_price
+    try:
+        if is_demo_token(snapshot["token"]):
+            current_base = snapshot["expected_base"]
+            current_price = decimal_number(snapshot["run"].after.get("price"))
+            source = "demo"
         else:
-            rows, source, _ = fetch_price_rows(token.user, token, {"article_ids": [run.entity_id]})
-            current = next((item for item in rows if str(item.get("article")) == run.entity_id), None)
+            rows = fetch_wb_prices_api_rows(snapshot["token"], [snapshot["run"].entity_id])
+            current = next(
+                (item for item in rows if str(item.get("article")) == snapshot["run"].entity_id),
+                None,
+            )
             if not current:
-                return {"success": False, "error": "Текущая цена не найдена в DOM WB", "code": "current_state_missing"}
-            current_price = decimal_number(current.get("discounted_price") or current.get("price"))
-
-        if abs(current_price - expected_price) > decimal_number("0.01"):
-            return {
-                "success": False,
-                "error": "Цена уже изменилась после этого запуска; автоматический откат отменён",
-                "code": "state_changed",
-            }
+                raise ValueError("Текущая цена продавца не найдена в Prices API")
+            current_base = decimal_number(current.get("seller_base_price") or current.get("price"))
+            current_price = decimal_number(
+                current.get("seller_discounted_price") or current.get("discounted_price") or current_base
+            )
+            current_discount = decimal_number(
+                current.get("seller_discount") if current.get("seller_discount") is not None else current.get("discount")
+            )
+            if (
+                abs(current_base - snapshot["expected_base"]) > Decimal("1")
+                or abs(current_discount - snapshot["expected_discount"]) > Decimal("1")
+            ):
+                raise RuntimeError("Цена уже изменена в WB вручную или другим сервисом")
+            source = "WB Prices API"
 
         decision = {
-            "article_id": run.entity_id,
+            "article_id": snapshot["run"].entity_id,
             "old_price": current_price,
-            "new_price": decimal_number(run.before.get("price")),
-            "old_base_price": decimal_number(run.after.get("base_price")),
-            "new_base_price": decimal_number(run.before.get("base_price")),
-            "discount": decimal_number(run.before.get("discount")),
-            "decision": f"rollback automation run {run.id}",
+            "new_price": decimal_number(snapshot["run"].before.get("price")),
+            "old_base_price": current_base,
+            "new_base_price": decimal_number(snapshot["run"].before.get("base_price")),
+            "discount": decimal_number(snapshot["run"].before.get("discount")),
+            "decision": f"rollback automation run {snapshot['run'].id}",
             "metrics": {"source": source},
-            "status": "sent",
+            "status": "processing",
         }
-        if not is_demo_token(token):
-            upload_reprice_task(rule, [decision])
+        upload = None
+        if not is_demo_token(snapshot["token"]):
+            upload_result = upload_reprice_task(snapshot["rule"], [decision])
+            upload = upload_result.get("upload")
+            if not upload:
+                raise RuntimeError("WB не принял задание отката")
 
         RepricerLog.objects.create(
-            user=token.user,
-            token=token,
-            rule=rule,
-            article_id=run.entity_id,
+            user=snapshot["token"].user,
+            token=snapshot["token"],
+            rule=snapshot["rule"],
+            upload=upload,
+            article_id=snapshot["run"].entity_id,
             old_price=decision["old_price"],
             new_price=decision["new_price"],
             old_base_price=decision["old_base_price"],
@@ -269,20 +409,33 @@ def execute_repricer_rollback(run_id, actor_id, *, request_id=""):
             discount=decision["discount"],
             decision=decision["decision"],
             metrics=decision["metrics"],
-            status="sent",
+            status="processing" if upload else "applied",
         )
         run.can_rollback = False
-        run.save(update_fields=["can_rollback"])
         rollback = record_automation_run(
-            run.policy,
+            snapshot["run"].policy,
             actor=actor,
-            entity_id=run.entity_id,
-            before=run.after,
-            after=run.before,
-            reason=f"Явный откат запуска {run.id}",
-            status="rolled_back",
+            entity_id=snapshot["run"].entity_id,
+            before=snapshot["run"].after,
+            after=snapshot["run"].before,
+            reason=f"Явный откат запуска {snapshot['run'].id}",
+            status="pending" if upload else "rolled_back",
             request_id=request_id,
             can_rollback=False,
-            rollback_of=run,
+            rollback_of=snapshot["run"],
         )
-        return json_safe({"success": True, "rollback_run_id": rollback.id, "source": source})
+        if upload:
+            upload.automation_run_ids = [rollback.id]
+            upload.save(update_fields=["automation_run_ids", "updated_at"])
+            reconcile_repricer_upload.apply_async(args=[upload.id], countdown=15, queue="automation")
+        return json_safe(
+            {
+                "success": True,
+                "rollback_run_id": rollback.id,
+                "source": source,
+                "status": "processing" if upload else "rolled_back",
+            }
+        )
+    except Exception as exc:
+        AutomationRun.objects.filter(pk=snapshot["run"].pk, status="applied").update(can_rollback=True)
+        return {"success": False, "error": str(exc), "code": "state_changed"}

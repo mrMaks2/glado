@@ -2,11 +2,13 @@ import logging
 import os
 import uuid
 from collections import Counter
-from decimal import Decimal
+from datetime import timedelta
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 
 import requests
 from django.core.exceptions import ValidationError
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
@@ -22,7 +24,7 @@ from catalog.services import normalized_article_ids
 from statistics_app.models import Statics
 from unit_economics.models import ProductCost
 
-from .models import RepricerArticleRule, RepricerLog, RepricerRule
+from .models import RepricerArticleRule, RepricerLog, RepricerRule, RepricerUpload
 
 
 logger = logging.getLogger("price_tools")
@@ -30,6 +32,8 @@ logger = logging.getLogger("price_tools")
 GOODS_PRICES_URL = "https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter"
 PUBLIC_CARD_DETAIL_URL = "https://card.wb.ru/cards/v4/detail"
 UPLOAD_PRICES_URL = "https://discounts-prices-api.wildberries.ru/api/v2/upload/task"
+UPLOAD_HISTORY_URL = "https://discounts-prices-api.wildberries.ru/api/v2/history/tasks"
+UPLOAD_GOODS_URL = "https://discounts-prices-api.wildberries.ru/api/v2/history/goods/task"
 PRICE_CACHE_TIMEOUT = int(os.getenv("WB_REPRICER_CACHE_TTL", "3600"))
 REPRICER_LOCK_KEY = "price_tools:hourly_repricer:lock"
 _DOM_ROWS_UNSET = object()
@@ -250,6 +254,10 @@ def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None):
                     "discount": discount,
                     "discounted_price": discounted_price,
                     "status": "WB Prices API",
+                    "seller_base_price": price,
+                    "seller_discount": discount,
+                    "seller_discounted_price": discounted_price,
+                    "seller_price_verified": bool(price or discounted_price),
                 }
             )
             if max_articles and len(rows) >= int(max_articles):
@@ -295,11 +303,14 @@ def fetch_price_rows(
     dom_map = {str(row.get("article")): row for row in dom_rows}
     missing_articles = [article for article in article_ids if str(article) not in dom_map]
     api_rows = []
-    if missing_articles or not dom_rows:
+    # The DOM parser remains the primary storefront reader. The official price
+    # response is additionally merged for seller-side verification before any
+    # write, because the buyer-visible DOM price can include WB discounts.
+    if article_ids or not dom_rows:
         try:
             api_rows = fetch_wb_prices_api_rows(
                 token,
-                missing_articles or article_ids,
+                article_ids or missing_articles,
                 max_articles=max_articles,
             )
         except WBAPIError as exc:
@@ -307,8 +318,21 @@ def fetch_price_rows(
                 raise
             logger.warning("WB Prices API fallback failed for token %s; returning DOM rows", token.id)
 
-    row_map = {str(row.get("article")): row for row in dom_rows}
-    row_map.update({str(row.get("article")): row for row in api_rows})
+    row_map = {str(row.get("article")): dict(row) for row in dom_rows}
+    for api_row in api_rows:
+        article = str(api_row.get("article"))
+        if article in row_map:
+            row_map[article].update(
+                {
+                    "seller_base_price": api_row.get("seller_base_price") or api_row.get("price"),
+                    "seller_discount": api_row.get("seller_discount") if api_row.get("seller_discount") is not None else api_row.get("discount"),
+                    "seller_discounted_price": api_row.get("seller_discounted_price") or api_row.get("discounted_price"),
+                    "seller_price_verified": api_row.get("seller_price_verified", True),
+                    "seller_price_source": "WB Prices API",
+                }
+            )
+        else:
+            row_map[article] = dict(api_row)
     for article, row in row_map.items():
         if names.get(article):
             row["product_name"] = names[article]
@@ -321,7 +345,7 @@ def fetch_price_rows(
         rows = rows[: int(max_articles)]
 
     if dom_rows and api_rows:
-        source = "wb_dom+prices_api_fallback"
+        source = "wb_dom+prices_api_verification"
     elif dom_rows:
         source = "wb_dom"
     else:
@@ -370,7 +394,13 @@ def hourly_reprice_active_tokens(token_ids=None):
     max_tokens = _int_env("WB_REPRICER_MAX_TOKENS", 0)
     max_articles = _int_env("WB_REPRICER_MAX_ARTICLES", 120)
 
-    tokens = UserWBToken.objects.get_active_tokens().select_related("user").order_by("id")
+    tokens = (
+        UserWBToken.objects.get_active_tokens()
+        .filter(repricer_rules__is_enabled=True, repricer_rules__article_rules__is_enabled=True)
+        .select_related("user")
+        .distinct()
+        .order_by("id")
+    )
     if token_ids is not None:
         tokens = tokens.filter(id__in=list(token_ids))
     if max_tokens > 0:
@@ -468,7 +498,8 @@ def sync_repricer_article_rules(rule):
     if missing:
         RepricerArticleRule.objects.bulk_create(missing, ignore_conflicts=True)
 
-    rule.article_rules.exclude(article_id__in=article_ids).delete()
+    # Preserve rules for temporarily missing articles. WB may omit a card during
+    # synchronization; deleting it here would silently erase the seller's limits.
     current = {
         item.article_id: item
         for item in rule.article_rules.all()
@@ -490,6 +521,8 @@ def serialize_repricer_article_rule(article_rule, names=None):
         "price_step": float(article_rule.price_step),
         "max_change_percent": float(article_rule.max_change_percent),
         "keep_discount": article_rule.keep_discount,
+        "include_ad_cost": article_rule.include_ad_cost,
+        "minimum_profit": float(article_rule.minimum_profit),
         "updated_at": article_rule.updated_at,
     }
 
@@ -506,6 +539,7 @@ def serialize_repricer_rule(rule):
         "articles": [serialize_repricer_article_rule(item, names) for item in article_rules],
         "last_run_at": rule.last_run_at,
         "updated_at": rule.updated_at,
+        "pending_uploads": rule.uploads.filter(status__in=("pending", "processing")).count(),
     }
 
 
@@ -521,6 +555,8 @@ def serialize_repricer_log(log):
         "decision": log.decision,
         "metrics": log.metrics or {},
         "status": log.status,
+        "upload_id": log.upload_id,
+        "wb_upload_id": log.upload.external_id if log.upload_id else "",
         "error": log.error,
         "created_at": log.created_at,
     }
@@ -541,71 +577,101 @@ def boolean_value(value, default=False):
 
 
 def update_repricer_rule(rule, data):
-    rule.name = data.get("name") or rule.name
-    rule.is_enabled = boolean_value(data.get("is_enabled"), rule.is_enabled)
-    rule.save(update_fields=["name", "is_enabled", "updated_at"])
-
-    article_rules = {item.article_id: item for item in sync_repricer_article_rules(rule)}
     requested_articles = data.get("articles") or []
     if not isinstance(requested_articles, list):
-        requested_articles = []
-
-    enabled_ids = {
-        str(item.get("article_id") or "").strip()
-        for item in requested_articles
-        if isinstance(item, dict) and boolean_value(item.get("is_enabled"), False)
-    }
-    enabled_limit = plan_limit(rule.user, "repricer_skus", default=0)
-    if enabled_limit is not None and len(enabled_ids) > enabled_limit:
-        raise ValidationError(f"Тариф разрешает включить репрайсер максимум для {enabled_limit} товаров")
+        raise ValidationError("Список настроек товаров имеет неверный формат")
 
     valid_strategies = {choice[0] for choice in RepricerArticleRule.STRATEGY_CHOICES}
-    for item in requested_articles:
-        if not isinstance(item, dict):
-            continue
-        article_id = str(item.get("article_id") or "").strip()
-        article_rule = article_rules.get(article_id)
-        if not article_rule:
-            continue
+    with transaction.atomic():
+        rule = RepricerRule.objects.select_for_update().select_related("user", "token").get(pk=rule.pk)
+        article_rules = {item.article_id: item for item in sync_repricer_article_rules(rule)}
+        projected_enabled = {item.article_id for item in article_rules.values() if item.is_enabled}
+        prepared = []
+        for item in requested_articles:
+            if not isinstance(item, dict):
+                continue
+            article_id = str(item.get("article_id") or "").strip()
+            article_rule = article_rules.get(article_id)
+            if not article_rule:
+                continue
+            enabled = boolean_value(item.get("is_enabled"), article_rule.is_enabled)
+            if enabled:
+                projected_enabled.add(article_id)
+            else:
+                projected_enabled.discard(article_id)
 
-        article_rule.is_enabled = boolean_value(item.get("is_enabled"), article_rule.is_enabled)
-        strategy = item.get("strategy") or article_rule.strategy
-        if strategy in valid_strategies:
-            article_rule.strategy = strategy
-        article_rule.min_price = max(Decimal("0"), decimal_number(item.get("min_price"), article_rule.min_price))
-        article_rule.max_price = max(Decimal("0"), decimal_number(item.get("max_price"), article_rule.max_price))
-        if article_rule.max_price and article_rule.min_price and article_rule.max_price < article_rule.min_price:
-            article_rule.max_price = article_rule.min_price
-        article_rule.target_margin = max(
-            Decimal("0"),
-            min(Decimal("95"), decimal_number(item.get("target_margin"), article_rule.target_margin)),
-        )
-        article_rule.price_step = max(Decimal("0.01"), decimal_number(item.get("price_step"), article_rule.price_step))
-        article_rule.max_change_percent = max(
-            Decimal("0.01"),
-            min(Decimal("80"), decimal_number(item.get("max_change_percent"), article_rule.max_change_percent)),
-        )
-        article_rule.keep_discount = boolean_value(item.get("keep_discount"), article_rule.keep_discount)
-        article_rule.save(
-            update_fields=[
-                "is_enabled",
-                "strategy",
-                "min_price",
-                "max_price",
-                "target_margin",
-                "price_step",
-                "max_change_percent",
-                "keep_discount",
-                "updated_at",
-            ]
-        )
+            strategy = item.get("strategy") or article_rule.strategy
+            if strategy not in valid_strategies:
+                raise ValidationError(f"Для артикула {article_id} выбрана неизвестная стратегия")
+            min_price = max(Decimal("0"), decimal_number(item.get("min_price"), article_rule.min_price))
+            max_price = max(Decimal("0"), decimal_number(item.get("max_price"), article_rule.max_price))
+            if min_price and max_price and max_price < min_price:
+                raise ValidationError(f"У артикула {article_id} максимальная цена меньше минимальной")
+            prepared.append(
+                (
+                    article_rule,
+                    {
+                        "is_enabled": enabled,
+                        "strategy": strategy,
+                        "min_price": min_price,
+                        "max_price": max_price,
+                        "target_margin": max(
+                            Decimal("0"),
+                            min(Decimal("95"), decimal_number(item.get("target_margin"), article_rule.target_margin)),
+                        ),
+                        "price_step": max(
+                            Decimal("0.01"), decimal_number(item.get("price_step"), article_rule.price_step)
+                        ),
+                        "max_change_percent": max(
+                            Decimal("0.01"),
+                            min(
+                                Decimal("80"),
+                                decimal_number(item.get("max_change_percent"), article_rule.max_change_percent),
+                            ),
+                        ),
+                        "keep_discount": boolean_value(item.get("keep_discount"), article_rule.keep_discount),
+                        "include_ad_cost": boolean_value(item.get("include_ad_cost"), article_rule.include_ad_cost),
+                        "minimum_profit": max(
+                            Decimal("0"), decimal_number(item.get("minimum_profit"), article_rule.minimum_profit)
+                        ),
+                    },
+                )
+            )
+
+        enabled_limit = plan_limit(rule.user, "repricer_skus", default=0)
+        if enabled_limit is not None and len(projected_enabled) > enabled_limit:
+            raise ValidationError(f"Тариф разрешает включить репрайсер максимум для {enabled_limit} товаров")
+
+        rule.name = str(data.get("name") or rule.name).strip()[:120]
+        rule.is_enabled = boolean_value(data.get("is_enabled"), rule.is_enabled)
+        if rule.is_enabled and not projected_enabled:
+            raise ValidationError("Перед включением репрайсера выберите хотя бы один товар")
+        rule.save(update_fields=["name", "is_enabled", "updated_at"])
+
+        update_fields = [
+            "is_enabled",
+            "strategy",
+            "min_price",
+            "max_price",
+            "target_margin",
+            "price_step",
+            "max_change_percent",
+            "keep_discount",
+            "include_ad_cost",
+            "minimum_profit",
+            "updated_at",
+        ]
+        for article_rule, values in prepared:
+            for field, value in values.items():
+                setattr(article_rule, field, value)
+            article_rule.save(update_fields=update_fields)
     return rule
 
 
 def latest_repricer_logs(user, limit=30):
     return [
         serialize_repricer_log(log)
-        for log in RepricerLog.objects.filter(token__in=get_accessible_wb_tokens(user)).select_related("token", "rule").order_by("-created_at")[:limit]
+        for log in RepricerLog.objects.filter(token__in=get_accessible_wb_tokens(user)).select_related("token", "rule", "upload").order_by("-created_at")[:limit]
     ]
 
 
@@ -613,7 +679,27 @@ def cost_map_for_articles(user, article_ids):
     costs = ProductCost.objects.filter(user=user, article_number__in=article_ids)
     result = {}
     for cost in costs:
-        result[str(cost.article_number)] = cost.cost_price + cost.packaging_cost + cost.other_cost
+        result[str(cost.article_number)] = {
+            "direct_cost": cost.direct_unit_cost,
+            "wb_cost": cost.wb_unit_cost,
+            "tax_rate": cost.tax_rate,
+            "commission_rate": cost.wb_commission_rate,
+            "ad_cost": Decimal("0"),
+        }
+
+    date_from = timezone.localdate() - timedelta(days=30)
+    ad_rows = (
+        Statics.objects.filter(user=user, article_number_WB__in=article_ids, date__gte=date_from)
+        .values("article_number_WB")
+        .annotate(ad_spend=Sum("adv_expenses"), ad_orders=Sum("orders_num_PK"), total_orders=Sum("total_num_orders"))
+    )
+    for row in ad_rows:
+        article = str(row["article_number_WB"])
+        if article not in result:
+            continue
+        orders = row.get("ad_orders") or row.get("total_orders") or 0
+        if orders:
+            result[article]["ad_cost"] = Decimal(str(row.get("ad_spend") or 0)) / Decimal(str(orders))
     return result
 
 
@@ -639,10 +725,27 @@ def limit_price_change(old_price, new_price, max_change_percent):
 
 def decide_reprice(row, rule, costs):
     article = str(row.get("article") or "")
-    old_price = decimal_number(row.get("discounted_price") or row.get("price"))
-    old_base_price = decimal_number(row.get("price") or old_price)
-    discount = decimal_number(row.get("discount"))
-    cost = decimal_number(costs.get(article))
+    dom_price = decimal_number(row.get("discounted_price") or row.get("price"))
+    seller_verified = boolean_value(row.get("seller_price_verified"), False)
+    old_price = decimal_number(row.get("seller_discounted_price") or dom_price)
+    old_base_price = decimal_number(row.get("seller_base_price") or row.get("price") or old_price)
+    discount = decimal_number(
+        row.get("seller_discount") if row.get("seller_discount") is not None else row.get("discount")
+    )
+    old_discount = discount
+    cost_info = costs.get(article) or {}
+    if not isinstance(cost_info, dict):
+        cost_info = {"direct_cost": cost_info}
+    direct_cost = decimal_number(cost_info.get("direct_cost"))
+    wb_cost = decimal_number(cost_info.get("wb_cost"))
+    ad_cost = (
+        decimal_number(cost_info.get("ad_cost"))
+        if getattr(rule, "include_ad_cost", False)
+        else Decimal("0")
+    )
+    fixed_cost = direct_cost + wb_cost + ad_cost
+    tax_rate = decimal_number(cost_info.get("tax_rate"))
+    commission_rate = decimal_number(cost_info.get("commission_rate"))
     decision = "hold"
 
     if old_price <= 0:
@@ -654,7 +757,24 @@ def decide_reprice(row, rule, costs):
             "new_base_price": old_base_price,
             "discount": discount,
             "decision": "skip: current price not found",
-            "metrics": {"cost": float(cost)},
+            "metrics": {"fixed_cost": float(fixed_cost), "seller_price_verified": seller_verified},
+            "status": "skipped",
+        }
+
+    if not seller_verified:
+        return {
+            "article_id": article,
+            "old_price": old_price.quantize(Decimal("0.01")),
+            "new_price": old_price.quantize(Decimal("0.01")),
+            "old_base_price": old_base_price.quantize(Decimal("0.01")),
+            "new_base_price": old_base_price.quantize(Decimal("0.01")),
+            "discount": discount.quantize(Decimal("0.01")),
+            "decision": "blocked: цена продавца не подтверждена Prices API",
+            "metrics": {
+                "dom_price": float(dom_price),
+                "seller_price_verified": False,
+                "source": row.get("status") or "WB DOM",
+            },
             "status": "skipped",
         }
 
@@ -671,13 +791,41 @@ def decide_reprice(row, rule, costs):
         target_price = min(ceiling, old_price + rule.price_step)
         decision = "increase toward max"
     elif rule.strategy == "target_margin":
-        if cost > 0:
-            margin_part = Decimal("1") - (rule.target_margin / Decimal("100"))
-            target_price = cost / margin_part if margin_part > 0 else old_price
+        if fixed_cost > 0:
+            variable_rate = (tax_rate + commission_rate) / Decimal("100")
+            target_margin_rate = rule.target_margin / Decimal("100")
+            margin_denominator = Decimal("1") - variable_rate - target_margin_rate
+            profit_denominator = Decimal("1") - variable_rate
+            if margin_denominator <= 0 or profit_denominator <= 0:
+                return {
+                    "article_id": article,
+                    "old_price": old_price.quantize(Decimal("0.01")),
+                    "new_price": old_price.quantize(Decimal("0.01")),
+                    "old_base_price": old_base_price.quantize(Decimal("0.01")),
+                    "new_base_price": old_base_price.quantize(Decimal("0.01")),
+                    "discount": discount.quantize(Decimal("0.01")),
+                    "decision": "blocked: сумма комиссии, налога и маржи достигает 100%",
+                    "metrics": {"seller_price_verified": True},
+                    "status": "skipped",
+                }
+            margin_price = fixed_cost / margin_denominator
+            minimum_profit_price = (
+                fixed_cost + max(decimal_number(getattr(rule, "minimum_profit", 0)), Decimal("0"))
+            ) / profit_denominator
+            target_price = max(margin_price, minimum_profit_price)
             decision = "align to target margin"
-        elif rule.min_price and old_price < rule.min_price:
-            target_price = rule.min_price
-            decision = "increase to min: cost missing"
+        else:
+            return {
+                "article_id": article,
+                "old_price": old_price.quantize(Decimal("0.01")),
+                "new_price": old_price.quantize(Decimal("0.01")),
+                "old_base_price": old_base_price.quantize(Decimal("0.01")),
+                "new_base_price": old_base_price.quantize(Decimal("0.01")),
+                "discount": discount.quantize(Decimal("0.01")),
+                "decision": "blocked: заполните расходы товара в юнит-экономике",
+                "metrics": {"seller_price_verified": True},
+                "status": "skipped",
+            }
 
     target_price = clamp_price(target_price, rule)
     target_price = limit_price_change(old_price, target_price, rule.max_change_percent)
@@ -693,22 +841,40 @@ def decide_reprice(row, rule, costs):
         new_base_price = target_price
         discount = Decimal("0")
 
-    target_price = target_price.quantize(Decimal("0.01"))
-    new_base_price = new_base_price.quantize(Decimal("0.01"))
+    target_price = target_price.quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+    new_base_price = new_base_price.quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+    changed = (
+        abs(new_base_price - old_base_price) >= Decimal("0.01")
+        or abs(discount - old_discount) >= Decimal("0.01")
+    )
+    if not changed:
+        decision = "hold: inside limits"
+    commission_cost = target_price * commission_rate / Decimal("100")
+    tax_cost = target_price * tax_rate / Decimal("100")
+    projected_profit = target_price - fixed_cost - commission_cost - tax_cost
     return {
         "article_id": article,
         "old_price": old_price.quantize(Decimal("0.01")),
         "new_price": target_price.quantize(Decimal("0.01")),
         "old_base_price": old_base_price.quantize(Decimal("0.01")),
         "new_base_price": new_base_price,
+        "old_discount": old_discount.quantize(Decimal("0.01")),
         "discount": discount.quantize(Decimal("0.01")),
         "decision": decision,
         "metrics": {
-            "cost": float(cost),
-            "margin_percent": float(((target_price - cost) / target_price * 100) if target_price and cost else 0),
+            "direct_cost": float(direct_cost),
+            "wb_cost": float(wb_cost),
+            "ad_cost": float(ad_cost),
+            "fixed_cost": float(fixed_cost),
+            "tax_rate": float(tax_rate),
+            "commission_rate": float(commission_rate),
+            "projected_profit": float(projected_profit),
+            "margin_percent": float((projected_profit / target_price * 100) if target_price else 0),
+            "dom_price": float(dom_price),
+            "seller_price_verified": seller_verified,
             "source": row.get("status") or "WB DOM",
         },
-        "status": "preview",
+        "status": "preview" if changed else "skipped",
     }
 
 
@@ -718,23 +884,237 @@ def build_price_upload_payload(decisions):
         article = str(item["article_id"])
         if not article.isdigit() or item.get("status") == "skipped":
             continue
+        if (
+            item.get("old_discount") is not None
+            and decimal_number(item.get("new_base_price")) == decimal_number(item.get("old_base_price"))
+            and decimal_number(item.get("discount")) == decimal_number(item.get("old_discount"))
+        ):
+            continue
         if decimal_number(item["new_base_price"]) <= 0:
             continue
         data.append(
             {
                 "nmID": int(article),
-                "price": int(decimal_number(item["new_base_price"])),
-                "discount": int(decimal_number(item["discount"])),
+                "price": int(decimal_number(item["new_base_price"]).quantize(Decimal("1"), rounding=ROUND_CEILING)),
+                "discount": int(decimal_number(item["discount"]).quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
             }
         )
     return {"data": data}
+
+
+def _json_decision(item):
+    result = {}
+    for key, value in item.items():
+        if isinstance(value, Decimal):
+            result[key] = float(value)
+        elif isinstance(value, dict):
+            result[key] = {
+                nested_key: float(nested_value) if isinstance(nested_value, Decimal) else nested_value
+                for nested_key, nested_value in value.items()
+            }
+        else:
+            result[key] = value
+    return result
+
+
+def _extract_upload_id(payload):
+    if not isinstance(payload, dict):
+        return ""
+    for key in ("uploadID", "uploadId", "upload_id", "id", "taskId", "taskID"):
+        value = payload.get(key)
+        if value not in (None, ""):
+            return str(value)
+    for key in ("data", "result"):
+        nested = _extract_upload_id(payload.get(key))
+        if nested:
+            return nested
+    return ""
 
 
 def upload_reprice_task(rule, decisions):
     payload = build_price_upload_payload(decisions)
     if not payload["data"]:
         return {"skipped": "no valid prices"}
-    return wb_request("POST", UPLOAD_PRICES_URL, rule.token.wb_api_token, json=payload, timeout=40, expected=(200,))
+    response = wb_request(
+        "POST",
+        UPLOAD_PRICES_URL,
+        rule.token.wb_api_token,
+        json=payload,
+        timeout=40,
+        expected=(200,),
+        use_cache=False,
+        max_retries=1,
+    )
+    upload = RepricerUpload.objects.create(
+        user=rule.user,
+        token=rule.token,
+        rule=rule,
+        external_id=_extract_upload_id(response),
+        status="pending",
+        payload=payload,
+        decisions=[_json_decision(item) for item in decisions if item.get("status") != "skipped"],
+        response=response if isinstance(response, dict) else {"response": response},
+    )
+    return {"response": response, "upload": upload}
+
+
+def fetch_reprice_upload_history(upload):
+    if not upload.external_id:
+        return {}
+    try:
+        return wb_request(
+            "GET",
+            UPLOAD_HISTORY_URL,
+            upload.token.wb_api_token,
+            params={"uploadID": upload.external_id},
+            timeout=30,
+            expected=(200,),
+            cache_ttl=0,
+            use_cache=False,
+        )
+    except WBAPIError as exc:
+        logger.info("WB upload history is not ready for upload %s: %s", upload.id, exc)
+        return {"error": str(exc)}
+
+
+def fetch_reprice_upload_goods(upload):
+    if not upload.external_id:
+        return {}
+    try:
+        return wb_request(
+            "GET",
+            UPLOAD_GOODS_URL,
+            upload.token.wb_api_token,
+            params={"uploadID": upload.external_id, "limit": 1000, "offset": 0},
+            timeout=30,
+            expected=(200,),
+            cache_ttl=0,
+            use_cache=False,
+        )
+    except WBAPIError as exc:
+        logger.info("WB upload goods are not ready for upload %s: %s", upload.id, exc)
+        return {"error": str(exc)}
+
+
+def _history_goods(payload):
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    if not isinstance(payload, dict):
+        return []
+    for key in ("listGoods", "goods", "items"):
+        value = payload.get(key)
+        if isinstance(value, list):
+            return [item for item in value if isinstance(item, dict)]
+    for key in ("data", "result"):
+        items = _history_goods(payload.get(key))
+        if items:
+            return items
+    return []
+
+
+def verify_reprice_upload(upload):
+    """Verify seller-side values after WB has asynchronously processed an upload."""
+
+    expected = {
+        str(item.get("article_id")): item
+        for item in upload.decisions or []
+        if str(item.get("article_id") or "").isdigit()
+    }
+    if not expected:
+        return {"complete": True, "status": "failed", "verified": [], "failed": [], "error": "Нет товаров"}
+
+    history = fetch_reprice_upload_history(upload)
+    goods_history = fetch_reprice_upload_goods(upload)
+    rejected = []
+    quarantined = []
+    for item in _history_goods(goods_history):
+        article = str(item.get("nmID") or item.get("nmId") or item.get("nm_id") or "")
+        if article not in expected:
+            continue
+        error_text = str(
+            item.get("errorText")
+            or item.get("error")
+            or item.get("statusText")
+            or ""
+        ).strip()
+        status_text = str(item.get("status") or "").strip()
+        combined = f"{status_text} {error_text}".lower()
+        if "quarantine" in combined or "карантин" in combined:
+            quarantined.append({"article_id": article, "error": error_text or status_text})
+        elif error_text:
+            rejected.append({"article_id": article, "error": error_text})
+    try:
+        rows = fetch_wb_prices_api_rows(upload.token, expected.keys())
+    except WBAPIError as exc:
+        return {
+            "complete": False,
+            "status": "processing",
+            "verified": [],
+            "failed": [],
+            "history": history,
+            "goods_history": goods_history,
+            "error": str(exc),
+        }
+
+    actual = {str(row.get("article")): row for row in rows}
+    verified = []
+    pending = []
+    rejected_ids = {item["article_id"] for item in rejected}
+    quarantined_ids = {item["article_id"] for item in quarantined}
+    for article, decision in expected.items():
+        if article in rejected_ids or article in quarantined_ids:
+            continue
+        row = actual.get(article)
+        if not row:
+            pending.append({"article_id": article, "error": "Товар ещё не появился в проверке WB"})
+            continue
+        expected_base = Decimal(str(decision.get("new_base_price") or 0)).quantize(
+            Decimal("1"), rounding=ROUND_CEILING
+        )
+        actual_base = Decimal(str(row.get("seller_base_price") or row.get("price") or 0)).quantize(Decimal("1"))
+        expected_discount = Decimal(str(decision.get("discount") or 0)).quantize(
+            Decimal("1"), rounding=ROUND_HALF_UP
+        )
+        actual_discount = Decimal(str(row.get("seller_discount") or row.get("discount") or 0)).quantize(Decimal("1"))
+        status_text = str(row.get("status") or "").lower()
+        if "quarantine" in status_text or "карантин" in status_text:
+            quarantined.append({"article_id": article, "error": row.get("status")})
+        elif actual_base == expected_base and actual_discount == expected_discount:
+            verified.append(article)
+        else:
+            pending.append(
+                {
+                    "article_id": article,
+                    "expected_price": float(expected_base),
+                    "actual_price": float(actual_base),
+                    "expected_discount": float(expected_discount),
+                    "actual_discount": float(actual_discount),
+                }
+            )
+
+    accounted = len(verified) + len(rejected) + len(quarantined)
+    if quarantined and accounted == len(expected):
+        status = "quarantine"
+        complete = True
+    elif len(verified) == len(expected):
+        status = "applied"
+        complete = True
+    elif accounted == len(expected):
+        status = "partial" if verified else "failed"
+        complete = True
+    else:
+        status = "processing"
+        complete = False
+    return {
+        "complete": complete,
+        "status": status,
+        "verified": verified,
+        "pending": pending,
+        "rejected": rejected,
+        "quarantined": quarantined,
+        "history": history,
+        "goods_history": goods_history,
+    }
 
 
 def run_repricer_rule(rule, *, dry_run=True, prepared=None, use_cached_prices=False):
@@ -787,14 +1167,22 @@ def run_repricer_rule(rule, *, dry_run=True, prepared=None, use_cached_prices=Fa
             row = row_map.get(article) or {"article": article, "status": "not_found"}
             decisions.append(decide_reprice(row, article_rule, costs))
 
-    status = "preview" if dry_run else "sent"
+    status = "preview" if dry_run else "processing"
     external_error = ""
+    upload = None
     if not dry_run and rule.is_enabled and not is_demo_token(rule.token):
         try:
-            upload_reprice_task(rule, decisions)
+            upload_result = upload_reprice_task(rule, decisions)
+            if upload_result.get("skipped"):
+                status = "skipped"
+                external_error = "Нет безопасных изменений для отправки в WB"
+            else:
+                upload = upload_result.get("upload")
         except WBAPIError as exc:
             status = "error"
             external_error = str(exc)
+    elif not dry_run and rule.is_enabled and is_demo_token(rule.token):
+        status = "applied"
     elif not dry_run and not rule.is_enabled:
         status = "skipped"
         external_error = "Rule is disabled"
@@ -805,6 +1193,7 @@ def run_repricer_rule(rule, *, dry_run=True, prepared=None, use_cached_prices=Fa
             user=rule.user,
             token=rule.token,
             rule=rule,
+            upload=upload,
             article_id=item["article_id"],
             old_price=item["old_price"],
             new_price=item["new_price"],
@@ -835,6 +1224,9 @@ def run_repricer_rule(rule, *, dry_run=True, prepared=None, use_cached_prices=Fa
         "external_error": external_error,
         "price_source": price_source,
         "price_source_error": price_source_error,
+        "upload_id": upload.id if upload else None,
+        "wb_upload_id": upload.external_id if upload else "",
+        "confirmation_pending": status == "processing",
     }
 
 
@@ -863,34 +1255,65 @@ def process_enabled_repricer_rules(token_ids=None):
                     }
                 )
                 continue
+            if policy.dry_run_by_default:
+                for item in preview.get("decisions", []):
+                    record_automation_run(
+                        policy,
+                        actor=rule.user,
+                        entity_id=item.get("article_id"),
+                        before={"price": item.get("old_price"), "base_price": item.get("old_base_price")},
+                        after={"price": item.get("new_price"), "base_price": item.get("new_base_price")},
+                        reason=f"{item.get('decision', 'scheduled repricer')} · политика preview-only",
+                        status="preview" if item.get("status") != "skipped" else "blocked",
+                    )
+                results.append(
+                    {"rule_id": rule.id, "status": "preview", "decisions": len(preview.get("decisions", []))}
+                )
+                continue
             entity_changes = [
                 {
                     "entity_id": item.get("article_id"),
                     "percent": abs(item["new_price"] - item["old_price"]) / item["old_price"] * 100,
                 }
                 for item in preview.get("decisions", [])
-                if item.get("old_price")
+                if item.get("old_price") and item.get("status") != "skipped"
             ]
             ensure_automation_allowed(
                 policy,
                 dry_run=False,
                 change_percent=max((item["percent"] for item in entity_changes), default=0),
                 entity_changes=entity_changes,
-                target_values=[item.get("new_price") for item in preview.get("decisions", [])],
+                target_values=[
+                    item.get("new_price")
+                    for item in preview.get("decisions", [])
+                    if item.get("status") != "skipped"
+                ],
             )
             result = run_repricer_rule(rule, dry_run=False, prepared=preview)
-            applied = result.get("status") == "sent"
+            confirmed = result.get("status") == "applied"
+            pending = result.get("status") == "processing"
+            automation_run_ids = []
             for item in result.get("decisions", []):
-                record_automation_run(
+                skipped = item.get("status") == "skipped"
+                run = record_automation_run(
                     policy,
                     actor=rule.user,
                     entity_id=item.get("article_id"),
-                    before={"price": item.get("old_price"), "base_price": item.get("old_base_price"), "discount": item.get("discount")},
+                    before={"price": item.get("old_price"), "base_price": item.get("old_base_price"), "discount": item.get("old_discount", item.get("discount"))},
                     after={"price": item.get("new_price"), "base_price": item.get("new_base_price"), "discount": item.get("discount")},
                     reason=item.get("decision", "scheduled repricer"),
-                    status="applied" if applied else "error",
-                    can_rollback=applied,
+                    status="blocked" if skipped else "pending" if pending else "applied" if confirmed else "error",
+                    can_rollback=confirmed and not skipped,
                 )
+                if pending and not skipped:
+                    automation_run_ids.append(run.id)
+            if result.get("upload_id"):
+                upload = RepricerUpload.objects.get(pk=result["upload_id"])
+                upload.automation_run_ids = automation_run_ids
+                upload.save(update_fields=["automation_run_ids", "updated_at"])
+                from .tasks import reconcile_repricer_upload
+
+                reconcile_repricer_upload.apply_async(args=[upload.id], countdown=15, queue="automation")
             results.append({"rule_id": rule.id, "status": result.get("status"), "decisions": len(result.get("decisions", []))})
         except AutomationBlocked as exc:
             results.append({"rule_id": rule.id, "blocked": str(exc), "code": exc.code})

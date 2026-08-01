@@ -34,8 +34,11 @@ class WorkspaceRoleMatrixTests(SimpleTestCase):
         self.assertNotIn("autobidder", capabilities_for_role("analyst"))
 
         self.assertIn("autobidder", capabilities_for_role("ads_manager"))
-        self.assertIn("repricer", capabilities_for_role("ads_manager"))
+        self.assertNotIn("repricer", capabilities_for_role("ads_manager"))
         self.assertNotIn("product_cards", capabilities_for_role("ads_manager"))
+
+        self.assertIn("repricer", capabilities_for_role("price_manager"))
+        self.assertNotIn("autobidder", capabilities_for_role("price_manager"))
 
         self.assertIn("product_cards", capabilities_for_role("content_manager"))
         self.assertIn("auto_replies", capabilities_for_role("content_manager"))

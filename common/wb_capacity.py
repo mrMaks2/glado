@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from math import ceil
 import random
 
-from common.wb_api import WB_API_RATE_LIMIT_RULES, WB_BASIC_RATE_LIMIT_FACTOR
+from common.wb_api import WB_API_RATE_LIMIT_RULES, basic_rate_limit_interval
 
 
 SECONDS_PER_DAY = 24 * 60 * 60
@@ -22,6 +22,7 @@ CAPACITY_GROUPS = {
     "promotion:fullstats",
     "content",
     "analytics",
+    "analytics:search-texts",
     "prices",
     "feedbacks",
 }
@@ -59,7 +60,7 @@ def basic_daily_capacities():
     for _prefix, group, regular_interval in WB_API_RATE_LIMIT_RULES:
         if group not in CAPACITY_GROUPS:
             continue
-        basic_interval = float(regular_interval) * WB_BASIC_RATE_LIMIT_FACTOR
+        basic_interval = basic_rate_limit_interval(_prefix, regular_interval)
         capacities[group] = int(SECONDS_PER_DAY // basic_interval)
     return capacities
 

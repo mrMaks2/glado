@@ -34,11 +34,19 @@ class AutoBidderRule(models.Model):
     daily_budget = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     budget_stop_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("95.00"))
     auto_resume_after_budget = models.BooleanField(default=True)
+    use_wb_recommendations = models.BooleanField(default=True)
+    attribution_days = models.PositiveSmallIntegerField(default=7)
+    cooldown_minutes = models.PositiveIntegerField(default=180)
+    min_views = models.PositiveIntegerField(default=500)
+    min_clicks = models.PositiveIntegerField(default=10)
+    min_spend = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("100.00"))
     budget_paused_campaign_ids = models.JSONField(default=list, blank=True)
     budget_paused_on = models.DateField(null=True, blank=True)
     last_budget_spend = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     last_budget_checked_at = models.DateTimeField(null=True, blank=True)
     last_run_at = models.DateTimeField(null=True, blank=True)
+    last_applied_at = models.DateTimeField(null=True, blank=True)
+    last_snapshot_key = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -68,6 +76,9 @@ class AutoBidderLog(models.Model):
         ("preview", "Preview"),
         ("planned", "Planned"),
         ("sent", "Sent"),
+        ("processing", "Verification pending"),
+        ("applied", "Applied"),
+        ("rejected", "Rejected"),
         ("budget_paused", "Budget paused"),
         ("blocked", "Blocked"),
         ("skipped", "Skipped"),

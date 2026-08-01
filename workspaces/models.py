@@ -36,6 +36,7 @@ class Membership(models.Model):
         ("admin", "Администратор"),
         ("analyst", "Аналитик"),
         ("ads_manager", "Менеджер рекламы"),
+        ("price_manager", "Менеджер цен"),
         ("content_manager", "Контент-менеджер"),
         ("viewer", "Только просмотр"),
     ]
@@ -268,6 +269,7 @@ class AutomationRun(models.Model):
     STATUS_CHOICES = [
         ("preview", "Предпросмотр"),
         ("confirmation_required", "Нужно подтверждение"),
+        ("pending", "Ожидает подтверждения WB"),
         ("applied", "Применено"),
         ("blocked", "Заблокировано"),
         ("rolled_back", "Откачено"),

@@ -1,3 +1,5 @@
+import hashlib
+import json
 import time
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -14,7 +16,10 @@ from .models import AutoBidderLog, AutoBidderRule
 
 BIDS_UPDATE_URL = "https://advert-api.wildberries.ru/api/advert/v1/bids"
 CAMPAIGNS_URL = "https://advert-api.wildberries.ru/api/advert/v2/adverts"
+CAMPAIGN_COUNT_URL = "https://advert-api.wildberries.ru/adv/v1/promotion/count"
 CAMPAIGN_STATS_URL = "https://advert-api.wildberries.ru/adv/v3/fullstats"
+BIDS_MIN_URL = "https://advert-api.wildberries.ru/api/advert/v1/bids/min"
+BIDS_RECOMMENDATIONS_URL = "https://advert-api.wildberries.ru/api/advert/v0/bids/recommendations"
 CAMPAIGN_PAUSE_URL = "https://advert-api.wildberries.ru/adv/v0/pause"
 CAMPAIGN_START_URL = "https://advert-api.wildberries.ru/adv/v0/start"
 MONEY_STEP = Decimal("0.01")
@@ -99,11 +104,19 @@ def serialize_autobidder_rule(rule):
         "budget_stop_percent": float(rule.budget_stop_percent),
         "budget_threshold": float(budget_threshold),
         "auto_resume_after_budget": rule.auto_resume_after_budget,
+        "use_wb_recommendations": rule.use_wb_recommendations,
+        "attribution_days": rule.attribution_days,
+        "cooldown_minutes": rule.cooldown_minutes,
+        "min_views": rule.min_views,
+        "min_clicks": rule.min_clicks,
+        "min_spend": float(rule.min_spend),
         "budget_paused_campaign_ids": rule.budget_paused_campaign_ids or [],
         "budget_paused_on": rule.budget_paused_on,
         "last_budget_spend": float(rule.last_budget_spend),
         "last_budget_checked_at": rule.last_budget_checked_at,
         "last_run_at": rule.last_run_at,
+        "last_applied_at": rule.last_applied_at,
+        "last_snapshot_key": rule.last_snapshot_key,
         "updated_at": rule.updated_at,
     }
 
@@ -133,6 +146,10 @@ def validate_autobidder_rule(rule, *, require_operational=False):
         raise ValueError("Дневной бюджет не может быть отрицательным")
     if not Decimal("50") <= rule.budget_stop_percent <= Decimal("100"):
         raise ValueError("Порог остановки должен быть от 50 до 100%")
+    if not 1 <= int(rule.attribution_days) <= 31:
+        raise ValueError("Период атрибуции должен быть от 1 до 31 дня")
+    if not 15 <= int(rule.cooldown_minutes) <= 10080:
+        raise ValueError("Пауза между изменениями должна быть от 15 минут до 7 дней")
     if rule.strategy == "target_cpo" and rule.target_cpo <= 0:
         raise ValueError("Для стратегии CPO задайте положительный целевой CPO")
     if rule.strategy == "target_cpc" and rule.target_cpc <= 0:
@@ -175,6 +192,14 @@ def update_autobidder_rule(rule, data):
         data.get("auto_resume_after_budget"),
         rule.auto_resume_after_budget,
     )
+    rule.use_wb_recommendations = _boolean(
+        data.get("use_wb_recommendations"), rule.use_wb_recommendations
+    )
+    rule.attribution_days = max(1, min(31, int(data.get("attribution_days") or rule.attribution_days)))
+    rule.cooldown_minutes = max(15, min(10080, int(data.get("cooldown_minutes") or rule.cooldown_minutes)))
+    rule.min_views = max(0, int(data.get("min_views") if data.get("min_views") not in (None, "") else rule.min_views))
+    rule.min_clicks = max(0, int(data.get("min_clicks") if data.get("min_clicks") not in (None, "") else rule.min_clicks))
+    rule.min_spend = max(Decimal("0"), _decimal(data.get("min_spend"), "Минимальный расход", default=rule.min_spend))
     validate_autobidder_rule(rule)
     rule.full_clean(validate_unique=False)
     rule.save()
@@ -203,12 +228,230 @@ def collect_article_metrics(rule, days=7):
     return date_from, date_to, list(rows)
 
 
+def _campaign_ids_from_count(payload):
+    result = []
+    seen = set()
+    groups = payload.get("adverts") if isinstance(payload, dict) else []
+    for group in groups or []:
+        for item in group.get("advert_list") or group.get("advertList") or []:
+            campaign_id = str(item.get("advertId") or item.get("advert_id") or item.get("id") or "")
+            if campaign_id.isdigit() and campaign_id not in seen:
+                seen.add(campaign_id)
+                result.append(campaign_id)
+    return result
+
+
+def fetch_available_campaigns(token):
+    """Return campaign cards for a searchable user-facing selector."""
+
+    if is_demo_token(token):
+        return []
+    payload = wb_request(
+        "GET",
+        CAMPAIGN_COUNT_URL,
+        token.wb_api_token,
+        timeout=40,
+        expected=(200,),
+        cache_ttl=60,
+    )
+    campaign_ids = _campaign_ids_from_count(payload)
+    campaigns = []
+    for campaign_batch in chunked(campaign_ids, 50):
+        details = wb_request(
+            "GET",
+            CAMPAIGNS_URL,
+            token.wb_api_token,
+            params={"ids": ",".join(campaign_batch)},
+            timeout=40,
+            expected=(200,),
+            cache_ttl=60,
+        )
+        adverts = details.get("adverts") if isinstance(details, dict) else []
+        for advert in adverts or []:
+            settings = advert.get("settings") or {}
+            nm_settings = advert.get("nm_settings") or []
+            campaigns.append(
+                {
+                    "id": str(advert.get("id") or ""),
+                    "name": settings.get("name") or f"Кампания {advert.get('id')}",
+                    "status": advert.get("status"),
+                    "bid_type": advert.get("bid_type"),
+                    "payment_type": settings.get("payment_type") or "cpm",
+                    "placements": settings.get("placements") or {},
+                    "article_ids": [
+                        str(item.get("nm_id")) for item in nm_settings if item.get("nm_id") is not None
+                    ],
+                }
+            )
+    return sorted(campaigns, key=lambda item: (item.get("status") != 9, item.get("name") or "", item["id"]))
+
+
+def _iter_nm_metric_rows(value):
+    if isinstance(value, list):
+        for item in value:
+            yield from _iter_nm_metric_rows(item)
+        return
+    if not isinstance(value, dict):
+        return
+    article = value.get("nmId") or value.get("nm_id") or value.get("nmID")
+    metric_keys = {"views", "clicks", "orders", "sum", "atbs", "shks"}
+    if article is not None and metric_keys.intersection(value):
+        yield value
+        return
+    for nested in value.values():
+        if isinstance(nested, (dict, list)):
+            yield from _iter_nm_metric_rows(nested)
+
+
+def _add_campaign_metric(bucket, row):
+    bucket["views"] += number(row.get("views"))
+    bucket["clicks"] += number(row.get("clicks"))
+    bucket["orders"] += number(row.get("orders") if row.get("orders") is not None else row.get("shks"))
+    bucket["cost"] += number(row.get("sum") if row.get("sum") is not None else row.get("cost"))
+    bucket["atbs"] += number(row.get("atbs"))
+
+
+def fetch_campaign_article_metrics(rule, days=None):
+    """Read attribution at campaign × article granularity from WB fullstats."""
+
+    days = max(1, min(31, int(days or rule.attribution_days or 7)))
+    date_to = timezone.localdate() - timedelta(days=1)
+    date_from = date_to - timedelta(days=days - 1)
+    campaign_ids = normalize_ids(rule.campaign_ids)
+    article_ids = set(normalize_ids(rule.article_ids))
+
+    if is_demo_token(rule.token):
+        _, _, rows = collect_article_metrics(rule, days=days)
+        metrics = {}
+        for campaign_id in campaign_ids:
+            for row in rows:
+                article = str(row.get("article_number_WB") or "")
+                if article in article_ids:
+                    metrics[(campaign_id, article)] = {
+                        "views": number(row.get("views")),
+                        "clicks": number(row.get("clicks")),
+                        "orders": number(row.get("orders")),
+                        "cost": number(row.get("cost")),
+                        "atbs": 0,
+                    }
+        snapshot_payload = {
+            f"{campaign_id}:{article_id}": values
+            for (campaign_id, article_id), values in metrics.items()
+        }
+    else:
+        metrics = {}
+        raw_batches = []
+        for campaign_batch in chunked(campaign_ids, 50):
+            payload = wb_request(
+                "GET",
+                CAMPAIGN_STATS_URL,
+                rule.token.wb_api_token,
+                params={
+                    "ids": ",".join(campaign_batch),
+                    "beginDate": date_from.isoformat(),
+                    "endDate": date_to.isoformat(),
+                },
+                timeout=40,
+                expected=(200, 204),
+                cache_ttl=60,
+            )
+            batch_rows = [] if payload is None else payload if isinstance(payload, list) else payload.get("adverts", [])
+            if not isinstance(batch_rows, list):
+                raise AutobidderSafetyError(
+                    "WB вернул неожиданный формат статистики кампаний. Изменение ставок заблокировано.",
+                    code="campaign_metrics_invalid",
+                )
+            raw_batches.append(batch_rows)
+            for campaign in batch_rows:
+                campaign_id = str(campaign.get("advertId") or campaign.get("advert_id") or "")
+                if campaign_id not in campaign_ids:
+                    continue
+                for row in _iter_nm_metric_rows(campaign.get("days") or campaign):
+                    article = str(row.get("nmId") or row.get("nm_id") or row.get("nmID") or "")
+                    if article not in article_ids:
+                        continue
+                    bucket = metrics.setdefault(
+                        (campaign_id, article),
+                        {"views": 0, "clicks": 0, "orders": 0, "cost": 0, "atbs": 0},
+                    )
+                    _add_campaign_metric(bucket, row)
+        snapshot_payload = raw_batches
+
+    stable = json.dumps(snapshot_payload, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
+    snapshot_key = hashlib.sha256(
+        f"{date_from}:{date_to}:{stable}".encode("utf-8")
+    ).hexdigest()
+    return date_from, date_to, metrics, snapshot_key
+
+
+def fetch_minimum_bids(rule, states, article_ids_by_campaign=None):
+    if is_demo_token(rule.token):
+        return {}
+    result = {}
+    placement_type = "recommendation" if rule.placement == "recommendations" else rule.placement
+    for campaign_id in normalize_ids(rule.campaign_ids):
+        requested_articles = (
+            list((article_ids_by_campaign or {}).get(campaign_id) or [])
+            if article_ids_by_campaign is not None
+            else normalize_ids(rule.article_ids)
+        )
+        if not requested_articles:
+            continue
+        state = states.get(campaign_id) or {}
+        payment_type = state.get("payment_type") or "cpm"
+        payload = wb_request(
+            "POST",
+            BIDS_MIN_URL,
+            rule.token.wb_api_token,
+            json={
+                "advert_id": int(campaign_id),
+                "nm_ids": [int(value) for value in requested_articles[:100]],
+                "payment_type": payment_type,
+                "placement_types": [placement_type],
+            },
+            timeout=40,
+            expected=(200,),
+            cache_ttl=300,
+        )
+        for item in (payload.get("bids") if isinstance(payload, dict) else []) or []:
+            article = str(item.get("nm_id") or "")
+            for bid in item.get("bids") or []:
+                if bid.get("type") == placement_type:
+                    result[(campaign_id, article)] = (
+                        Decimal(str(bid.get("value") or 0)) / Decimal("100")
+                    ).quantize(MONEY_STEP)
+    return result
+
+
+def fetch_bid_recommendation(rule, campaign_id, article_id, state):
+    if is_demo_token(rule.token) or not rule.use_wb_recommendations:
+        return {}
+    if (state or {}).get("payment_type") != "cpm":
+        return {}
+    payload = wb_request(
+        "GET",
+        BIDS_RECOMMENDATIONS_URL,
+        rule.token.wb_api_token,
+        params={"advertId": int(campaign_id), "nmId": int(article_id)},
+        timeout=40,
+        expected=(200,),
+        cache_ttl=15 * 60,
+    )
+    base = payload.get("base") if isinstance(payload, dict) else {}
+    result = {}
+    for key in ("competitiveBid", "leadersBid", "top2"):
+        kopecks = ((base or {}).get(key) or {}).get("bidKopecks")
+        if kopecks not in (None, 0):
+            result[key] = float((Decimal(str(kopecks)) / Decimal("100")).quantize(MONEY_STEP))
+    return result
+
+
 def clamp_bid(value, rule):
     value = Decimal(str(value))
     return max(rule.min_bid, min(rule.max_bid, value)).quantize(MONEY_STEP, rounding=ROUND_HALF_UP)
 
 
-def calculate_bid(row, rule, *, current_bid):
+def calculate_bid(row, rule, *, current_bid, official_min_bid=None, recommendation=None):
     clicks = number(row.get("clicks"))
     orders = number(row.get("orders"))
     cost = number(row.get("cost"))
@@ -219,6 +462,40 @@ def calculate_bid(row, rule, *, current_bid):
     old_bid = Decimal(str(current_bid)).quantize(MONEY_STEP, rounding=ROUND_HALF_UP)
     new_bid = old_bid
     decision = "hold"
+
+    metrics = {
+        "views": views,
+        "clicks": clicks,
+        "orders": orders,
+        "cost": cost,
+        "ctr": round(ctr, 2),
+        "cpc": round(cpc, 2),
+        "cpo": round(cpo, 2),
+        "bid_source": "wb_campaign_sku",
+        "official_min_bid": float(official_min_bid) if official_min_bid is not None else None,
+        "recommendation": recommendation or {},
+    }
+    if views < rule.min_views:
+        return {
+            "old_bid": old_bid,
+            "new_bid": old_bid,
+            "decision": f"hold: недостаточно показов ({int(views)} из {rule.min_views})",
+            "actionable": False,
+            "placement": rule.placement,
+            "metrics": metrics,
+        }
+    if clicks < rule.min_clicks and cost < number(rule.min_spend):
+        return {
+            "old_bid": old_bid,
+            "new_bid": old_bid,
+            "decision": (
+                f"hold: недостаточно кликов/расхода ({int(clicks)} кликов, "
+                f"{round(cost, 2)} ₽)"
+            ),
+            "actionable": False,
+            "placement": rule.placement,
+            "metrics": metrics,
+        }
 
     if rule.strategy == "target_cpo":
         target = number(rule.target_cpo)
@@ -244,22 +521,19 @@ def calculate_bid(row, rule, *, current_bid):
             new_bid -= rule.bid_step
             decision = "decrease: слабый CTR"
 
+    new_bid = clamp_bid(new_bid, rule)
+    if official_min_bid is not None:
+        new_bid = max(new_bid, Decimal(str(official_min_bid))).quantize(MONEY_STEP)
+    actionable = new_bid != old_bid
+    if not actionable and decision == "hold":
+        decision = "hold: метрики внутри целевого диапазона"
     return {
         "old_bid": old_bid,
-        "new_bid": clamp_bid(new_bid, rule),
+        "new_bid": new_bid,
         "decision": decision,
-        "actionable": True,
+        "actionable": actionable,
         "placement": rule.placement,
-        "metrics": {
-            "views": views,
-            "clicks": clicks,
-            "orders": orders,
-            "cost": cost,
-            "ctr": round(ctr, 2),
-            "cpc": round(cpc, 2),
-            "cpo": round(cpo, 2),
-            "bid_source": "wb_campaign",
-        },
+        "metrics": metrics,
     }
 
 
@@ -274,7 +548,7 @@ def _demo_campaign_states(rule):
                     rule=rule,
                     campaign_id=campaign_id,
                     article_id=article_id,
-                    status="sent",
+                    status__in=("applied", "sent"),
                 )
                 .order_by("-created_at")
                 .values_list("new_bid", flat=True)
@@ -285,6 +559,10 @@ def _demo_campaign_states(rule):
             "status": 11 if campaign_id in paused_ids else 9,
             "bids": bids,
             "bid_type": "manual",
+            "name": f"Демо-кампания {campaign_id}",
+            "payment_type": "cpm",
+            "placements": {"search": True, "recommendations": False},
+            "article_ids": list(bids),
         }
     return states
 
@@ -337,6 +615,10 @@ def fetch_campaign_states(rule):
             "status": advert.get("status"),
             "bids": bids,
             "bid_type": advert.get("bid_type"),
+            "name": (advert.get("settings") or {}).get("name") or f"Кампания {campaign_id}",
+            "payment_type": (advert.get("settings") or {}).get("payment_type") or "cpm",
+            "placements": (advert.get("settings") or {}).get("placements") or {},
+            "article_ids": [str(item.get("nm_id")) for item in advert.get("nm_settings") or []],
         }
     return states
 
@@ -367,16 +649,27 @@ def prepare_autobidder_run(rule):
         return {"decisions": [], "budget": budget, "prepared_at": timezone.now()}
 
     states = fetch_campaign_states(rule)
-    _, _, rows = collect_article_metrics(rule)
-    rows_by_article = {str(row.get("article_number_WB") or ""): row for row in rows}
+    date_from, date_to, metrics, snapshot_key = fetch_campaign_article_metrics(rule)
+    cooldown_until = (
+        rule.last_applied_at + timedelta(minutes=rule.cooldown_minutes)
+        if rule.last_applied_at
+        else None
+    )
+    cooldown_active = bool(cooldown_until and cooldown_until > timezone.now())
+    repeated_snapshot = bool(rule.last_snapshot_key and rule.last_snapshot_key == snapshot_key)
     decisions = []
     for campaign_id in normalize_ids(rule.campaign_ids):
         state = states.get(campaign_id)
         for article_id in normalize_ids(rule.article_ids):
-            row = rows_by_article.get(article_id)
+            row = metrics.get((campaign_id, article_id))
             if row is None:
                 decisions.append(
-                    _missing_bid_decision(row or {}, campaign_id, article_id, "blocked: нет статистики за 7 завершённых дней")
+                    _missing_bid_decision(
+                        row or {},
+                        campaign_id,
+                        article_id,
+                        f"blocked: нет статистики кампании по артикулу за {rule.attribution_days} дн.",
+                    )
                 )
                 continue
             if state is None:
@@ -388,12 +681,62 @@ def prepare_autobidder_run(rule):
                     _missing_bid_decision(row, campaign_id, article_id, "blocked: фактическая ставка WB недоступна")
                 )
                 continue
-            decisions.append(
-                {
-                    "article_id": article_id,
-                    "campaign_id": campaign_id,
-                    **calculate_bid(row, rule, current_bid=current_bid),
-                }
+            decision = {
+                "article_id": article_id,
+                "campaign_id": campaign_id,
+                "campaign_name": state.get("name") or f"Кампания {campaign_id}",
+                **calculate_bid(row, rule, current_bid=current_bid),
+            }
+            if cooldown_active:
+                decision["actionable"] = False
+                decision["new_bid"] = decision["old_bid"]
+                decision["decision"] = f"hold: пауза после изменения до {timezone.localtime(cooldown_until):%d.%m %H:%M}"
+            elif repeated_snapshot:
+                decision["actionable"] = False
+                decision["new_bid"] = decision["old_bid"]
+                decision["decision"] = "hold: на этих данных решение уже применялось"
+            decisions.append(decision)
+
+    downward = {}
+    for item in decisions:
+        if item.get("actionable") is not False and item["new_bid"] < item["old_bid"]:
+            downward.setdefault(item["campaign_id"], []).append(item["article_id"])
+    minimum_bids = {}
+    if downward:
+        try:
+            minimum_bids = fetch_minimum_bids(rule, states, downward)
+        except WBAPIError as exc:
+            for item in decisions:
+                if item.get("actionable") is not False and item["new_bid"] < item["old_bid"]:
+                    item["actionable"] = False
+                    item["new_bid"] = item["old_bid"]
+                    item["decision"] = "hold: не удалось подтвердить минимальную ставку WB"
+                    item["metrics"]["minimum_bid_error"] = str(exc)
+    if minimum_bids:
+        for item in decisions:
+            minimum = minimum_bids.get((item.get("campaign_id"), item.get("article_id")))
+            if minimum is None:
+                continue
+            item["metrics"]["official_min_bid"] = float(minimum)
+            if item.get("actionable") is not False and item["new_bid"] < minimum:
+                item["new_bid"] = minimum
+                item["decision"] += " · ограничено минимальной ставкой WB"
+                item["actionable"] = item["new_bid"] != item["old_bid"]
+
+    recommendation_candidates = [item for item in decisions if item.get("actionable") is not False]
+    if rule.use_wb_recommendations and len(recommendation_candidates) <= 5:
+        for item in recommendation_candidates:
+            state = states.get(item["campaign_id"]) or {}
+            try:
+                item["metrics"]["recommendation"] = fetch_bid_recommendation(
+                    rule, item["campaign_id"], item["article_id"], state
+                )
+            except WBAPIError as exc:
+                item["metrics"]["recommendation_error"] = str(exc)
+    elif rule.use_wb_recommendations and recommendation_candidates:
+        for item in recommendation_candidates:
+            item["metrics"]["recommendation_note"] = (
+                "Рекомендации WB не запрошены массово из-за лимита 5 запросов в минуту"
             )
     active_campaign_ids = [campaign_id for campaign_id, state in states.items() if state.get("status") == 9]
     return {
@@ -401,6 +744,12 @@ def prepare_autobidder_run(rule):
         "budget": budget,
         "active_campaign_ids": active_campaign_ids,
         "prepared_at": timezone.now(),
+        "date_from": date_from,
+        "date_to": date_to,
+        "snapshot_key": snapshot_key,
+        "cooldown_until": cooldown_until,
+        "cooldown_active": cooldown_active,
+        "repeated_snapshot": repeated_snapshot,
     }
 
 
@@ -661,9 +1010,10 @@ def enforce_daily_budget_guard(rule):
 
 
 def _create_run_logs(rule, decisions, status, external_error=""):
+    log_ids = []
     for item in decisions:
         item_status = status if item.get("actionable") is not False else "blocked"
-        AutoBidderLog.objects.create(
+        log = AutoBidderLog.objects.create(
             user=rule.user,
             token=rule.token,
             rule=rule,
@@ -676,6 +1026,8 @@ def _create_run_logs(rule, decisions, status, external_error=""):
             status=item_status,
             error=external_error if item.get("actionable") is not False else item["decision"],
         )
+        log_ids.append(log.id)
+    return log_ids
 
 
 def _log_budget_pause(rule, budget, pause_result):
@@ -728,24 +1080,34 @@ def run_autobidder_rule(rule, *, dry_run=True, prepared=None):
             status = "skipped"
             external_error = "Нет решений с подтверждённой фактической ставкой WB"
         elif is_demo_token(rule.token):
-            status = "sent"
+            status = "applied"
         else:
             try:
                 response = send_bid_updates(rule, actionable)
-                status = "skipped" if response and response.get("skipped") else "sent"
+                status = "skipped" if response and response.get("skipped") else "processing"
                 external_error = response.get("skipped", "") if isinstance(response, dict) else ""
             except WBAPIError as exc:
                 status = "error"
                 external_error = str(exc)
 
-    _create_run_logs(rule, decisions, status, external_error)
+    log_ids = _create_run_logs(rule, decisions, status, external_error)
     rule.last_run_at = timezone.now()
-    rule.save(update_fields=["last_run_at", "updated_at"])
+    update_fields = ["last_run_at", "updated_at"]
+    if status == "applied":
+        rule.last_applied_at = timezone.now()
+        rule.last_snapshot_key = prepared.get("snapshot_key") or ""
+        update_fields.extend(["last_applied_at", "last_snapshot_key"])
+    rule.save(update_fields=update_fields)
     return {
         "decisions": decisions,
         "status": status,
         "external_error": external_error,
         "budget": budget,
+        "log_ids": log_ids,
+        "snapshot_key": prepared.get("snapshot_key") or "",
+        "date_from": prepared.get("date_from"),
+        "date_to": prepared.get("date_to"),
+        "confirmation_pending": status == "processing",
     }
 
 

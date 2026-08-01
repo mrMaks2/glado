@@ -164,7 +164,7 @@ def repricer_rollback_api(request, run_id):
         policy__automation_type="repricer",
         policy__workspace__memberships__user=request.user,
         policy__workspace__memberships__is_active=True,
-        policy__workspace__memberships__role__in=("owner", "admin", "ads_manager"),
+        policy__workspace__memberships__role__in=("owner", "admin", "price_manager"),
     ).exists()
     if not run_exists:
         return JsonResponse({"success": False, "error": "Запуск не найден", "code": "not_found"}, status=404)

@@ -78,9 +78,8 @@ WB_API_CACHE_TTLS = (
 
 # WB publishes limits per seller account and endpoint/category. The values
 # below are the regular-token intervals from the method documentation.
-# Basic/Test tokens are throttled twice as conservatively because their
-# published request quota is reduced. Response X-RateLimit headers can extend
-# the wait dynamically.
+# Basic/Test tokens use endpoint-specific reduced quotas below. Response
+# X-RateLimit headers can extend the wait dynamically.
 WB_API_RATE_LIMIT_RULES = (
     ("https://common-api.wildberries.ru/api/v1/seller-info", "common:seller-info", 60.0),
     ("https://content-api.wildberries.ru/", "content", 0.6),
@@ -93,6 +92,11 @@ WB_API_RATE_LIMIT_RULES = (
     ("https://advert-api.wildberries.ru/adv/v1/promotion/count", "promotion:campaign-count", 5.0),
     ("https://advert-api.wildberries.ru/api/advert/v2/adverts", "promotion:campaigns", 1.0),
     ("https://advert-api.wildberries.ru/", "promotion:write", 0.5),
+    (
+        "https://seller-analytics-api.wildberries.ru/api/v2/search-report/product/search-texts",
+        "analytics:search-texts",
+        20.0,
+    ),
     ("https://seller-analytics-api.wildberries.ru/", "analytics", 20.0),
     ("https://feedbacks-api.wildberries.ru/", "feedbacks", 1.0),
     ("https://buyer-chat-api.wildberries.ru/", "buyer-chat", 1.0),
@@ -102,6 +106,33 @@ WB_API_RATE_LIMIT_RULES = (
     ("https://documents-api.wildberries.ru/", "documents", 1.0),
     ("https://finance-api.wildberries.ru/", "finance", 1.0),
     ("https://common-api.wildberries.ru/", "common", 1.0),
+)
+
+# Basic/Test token quotas are not a uniform multiplier of the regular quota.
+# Keep the rules endpoint-specific so a strict analytics method cannot consume
+# the allowance of a fast content or promotion method. Values not listed here
+# retain the conservative configurable multiplier for backwards compatibility.
+#
+# The search-text report is intentionally limited to one call per hour for a
+# Basic token. Other entries preserve the currently published reduced tier for
+# the methods used by GlaDO and can be overridden through Django settings when
+# WB changes a contract without requiring an application release.
+WB_BASIC_RATE_LIMIT_RULES = (
+    (
+        "https://seller-analytics-api.wildberries.ru/api/v2/search-report/product/search-texts",
+        3600.0,
+    ),
+    ("https://seller-analytics-api.wildberries.ru/", 40.0),
+    ("https://advert-api.wildberries.ru/adv/v3/fullstats", 40.0),
+    ("https://advert-api.wildberries.ru/api/advert/v0/bids/recommendations", 24.0),
+    ("https://advert-api.wildberries.ru/api/advert/v1/bids/min", 6.0),
+    ("https://advert-api.wildberries.ru/adv/v1/promotion/count", 10.0),
+    ("https://advert-api.wildberries.ru/api/advert/v2/adverts", 2.0),
+    ("https://advert-api.wildberries.ru/", 1.0),
+    ("https://discounts-prices-api.wildberries.ru/", 1.2),
+    ("https://content-api.wildberries.ru/", 1.2),
+    ("https://statistics-api.wildberries.ru/", 120.0),
+    ("https://feedbacks-api.wildberries.ru/", 2.0),
 )
 
 _local_rate_limit_lock = threading.Lock()
@@ -472,6 +503,25 @@ def _rate_limit_rule(url):
     return f"host:{parsed.netloc or 'unknown'}", 1.0
 
 
+def basic_rate_limit_interval(url, regular_interval):
+    """Return the endpoint-specific safe interval for a Basic/Test token."""
+
+    normalized = _normalized_url(url)
+    configured = getattr(settings, "WB_BASIC_RATE_LIMIT_INTERVALS", {}) or {}
+    if isinstance(configured, dict):
+        for prefix, interval in sorted(configured.items(), key=lambda item: len(str(item[0])), reverse=True):
+            if normalized.startswith(str(prefix)):
+                try:
+                    return max(0.05, float(interval))
+                except (TypeError, ValueError):
+                    logger.warning("Invalid WB basic rate interval for %s: %r", prefix, interval)
+
+    for prefix, interval in WB_BASIC_RATE_LIMIT_RULES:
+        if normalized.startswith(prefix):
+            return max(0.05, float(interval))
+    return max(0.05, float(regular_interval) * WB_BASIC_RATE_LIMIT_FACTOR)
+
+
 def wb_rate_limit_context(url, token_value):
     raw_token = normalize_wb_token_value(token_value)
     info = inspect_wb_token_permissions(raw_token)
@@ -480,7 +530,7 @@ def wb_rate_limit_context(url, token_value):
     account_scope = seller_id or hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
     group, interval = _rate_limit_rule(url)
     if token_type in {"basic", "test", "unknown"}:
-        interval *= WB_BASIC_RATE_LIMIT_FACTOR
+        interval = basic_rate_limit_interval(url, interval)
     scope_digest = hashlib.sha256(
         f"{account_scope}:{token_type}:{group}".encode("utf-8")
     ).hexdigest()

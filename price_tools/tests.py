@@ -28,6 +28,7 @@ from .services import (
     resolve_cabinet_dom_seller_id,
     run_repricer_rule,
     serialize_repricer_rule,
+    sync_repricer_article_rules,
     update_repricer_rule,
 )
 from .tasks import execute_repricer_rollback, retry_deferred_wb_dom, run_hourly_repricer, run_wb_dom_diagnostic
@@ -62,7 +63,7 @@ class RepricerPriceSourceTests(SimpleTestCase):
     @patch("price_tools.services.fetch_dom_price_rows")
     @patch("price_tools.services.fetch_wb_prices_api_rows")
     @patch("price_tools.services.known_articles", return_value=["101", "102"])
-    def test_prices_api_is_used_only_for_articles_missing_from_dom(
+    def test_prices_api_verifies_dom_prices_and_fills_missing_articles(
         self,
         _known_articles,
         api_mock,
@@ -81,6 +82,15 @@ class RepricerPriceSourceTests(SimpleTestCase):
         ]
         api_mock.return_value = [
             {
+                "article": "101",
+                "product_name": "",
+                "price": 100,
+                "discount": 0,
+                "discounted_price": 100,
+                "seller_price_verified": True,
+                "status": "WB Prices API",
+            },
+            {
                 "article": "102",
                 "product_name": "",
                 "price": 200,
@@ -93,11 +103,12 @@ class RepricerPriceSourceTests(SimpleTestCase):
         rows, source, error = fetch_price_rows(SimpleNamespace(), self.token)
 
         self.assertEqual([row["article"] for row in rows], ["101", "102"])
-        self.assertEqual(source, "wb_dom+prices_api_fallback")
+        self.assertEqual(source, "wb_dom+prices_api_verification")
         self.assertEqual(error, "")
         dom_mock.assert_called_once()
         dom_mock.assert_called_once_with(ANY, self.token)
-        self.assertEqual(api_mock.call_args.args[1], ["102"])
+        self.assertEqual(api_mock.call_args.args[1], ["101", "102"])
+        self.assertTrue(rows[0]["seller_price_verified"])
 
     @patch("price_tools.services.parse_wb_dom_prices")
     @patch("price_tools.services.product_names", return_value={})
@@ -178,6 +189,8 @@ class RepricerPriceSourceTests(SimpleTestCase):
             price_step=Decimal("23.45"),
             max_change_percent=Decimal("80"),
             keep_discount=False,
+            include_ad_cost=False,
+            minimum_profit=Decimal("0"),
         )
 
         result = decide_reprice(
@@ -186,6 +199,9 @@ class RepricerPriceSourceTests(SimpleTestCase):
                 "price": "100.00",
                 "discounted_price": "100.00",
                 "discount": 0,
+                "seller_base_price": "100.00",
+                "seller_discounted_price": "100.00",
+                "seller_price_verified": True,
             },
             article_rule,
             {},
@@ -194,6 +210,17 @@ class RepricerPriceSourceTests(SimpleTestCase):
         self.assertEqual(result["new_price"], Decimal("123.45"))
         self.assertEqual(result["new_base_price"], Decimal("123.45"))
 
+    @patch(
+        "price_tools.services.fetch_wb_prices_api_rows",
+        return_value=[
+            {
+                "article": "101",
+                "price": 100,
+                "discounted_price": 100,
+                "seller_price_verified": True,
+            }
+        ],
+    )
     @patch("price_tools.services.cache_repricer_rows")
     @patch("price_tools.services.product_names", return_value={})
     @patch("price_tools.services.known_articles", return_value=["101"])
@@ -210,10 +237,11 @@ class RepricerPriceSourceTests(SimpleTestCase):
         _articles_mock,
         _names_mock,
         cache_mock,
+        _api_mock,
     ):
         token = SimpleNamespace(id=7, user=SimpleNamespace(), articul_numbers=[101], wb_api_token="token")
         queryset = active_tokens_mock.return_value
-        queryset.select_related.return_value.order_by.return_value = [token]
+        queryset.filter.return_value.select_related.return_value.distinct.return_value.order_by.return_value = [token]
         batch_mock.return_value = {
             "results": [
                 {
@@ -863,6 +891,9 @@ class RepricerArticleRuleTests(TestCase):
     @patch("price_tools.services.fetch_price_rows")
     def test_apply_uses_exact_dom_preview_without_second_source_read(self, fetch_mock, _upload_mock):
         rule = get_or_create_repricer_rule(self.user, self.token)
+        article_rule = next(item for item in sync_repricer_article_rules(rule) if item.article_id == "101")
+        article_rule.is_enabled = True
+        article_rule.save(update_fields=["is_enabled", "updated_at"])
         rule.is_enabled = True
         rule.save(update_fields=["is_enabled", "updated_at"])
         prepared = {
@@ -886,12 +917,15 @@ class RepricerArticleRuleTests(TestCase):
         result = run_repricer_rule(rule, dry_run=False, prepared=prepared)
 
         self.assertEqual(result["price_source"], "wb_dom")
-        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["status"], "processing")
         fetch_mock.assert_not_called()
 
     @patch("price_tools.services.fetch_price_rows")
     def test_scheduled_preview_consumes_rows_cached_by_current_parser_batch(self, fetch_mock):
         rule = get_or_create_repricer_rule(self.user, self.token)
+        article_rule = next(item for item in sync_repricer_article_rules(rule) if item.article_id == "101")
+        article_rule.is_enabled = True
+        article_rule.save(update_fields=["is_enabled", "updated_at"])
         cache_repricer_rows(
             self.token,
             [
@@ -901,6 +935,10 @@ class RepricerArticleRuleTests(TestCase):
                     "price": 120,
                     "discount": 10,
                     "discounted_price": 108,
+                    "seller_base_price": 120,
+                    "seller_discounted_price": 108,
+                    "seller_discount": 10,
+                    "seller_price_verified": True,
                     "status": "WB DOM seller",
                 }
             ],

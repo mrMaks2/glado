@@ -20,15 +20,32 @@ from .models import AutoBidderRule
 from .services import (
     AutobidderSafetyError,
     ensure_rule_budget_available,
+    fetch_available_campaigns,
     get_or_create_autobidder_rule,
     latest_autobidder_logs,
     pause_campaigns_for_budget,
-    resume_budget_paused_campaigns,
     run_autobidder_rule,
     serialize_autobidder_rule,
     update_autobidder_rule,
 )
-from .tasks import execute_autobidder_rollback
+from .tasks import _autobidder_entity_id, execute_autobidder_rollback, reconcile_autobidder_runs
+
+
+@api_view(["GET"])
+@permission_classes([HasAutobidderAccess])
+def autobidder_campaigns_api(request):
+    try:
+        token = get_user_wb_token(request.user, request.GET.get("token_id"))
+        ensure_token_role(request.user, token, "autobidder")
+        campaigns = fetch_available_campaigns(token)
+    except (ValidationError, ValueError) as exc:
+        return JsonResponse({"success": False, "error": str(exc)}, status=400)
+    except WBAPIError as exc:
+        return JsonResponse(
+            {"success": False, "error": str(exc), "code": "campaigns_unavailable"},
+            status=502,
+        )
+    return JsonResponse(json_safe({"success": True, "campaigns": campaigns}))
 
 
 @api_view(["GET", "POST"])
@@ -72,12 +89,10 @@ def autobidder_run_api(request):
         dry_run_value = data.get("dry_run", True)
         dry_run = dry_run_value if isinstance(dry_run_value, bool) else str(dry_run_value).lower() not in {"0", "false", "no", "off"}
         policy = policy_for_token(token, "autobidder", actor=request.user)
-        if not dry_run:
-            resume_budget_paused_campaigns(rule)
         preview = run_autobidder_rule(rule, dry_run=True)
         entity_changes = [
             {
-                "entity_id": item.get("article_id"),
+                "entity_id": _autobidder_entity_id(item),
                 "percent": abs(item["new_bid"] - item["old_bid"]) / item["old_bid"] * 100,
             }
             for item in preview.get("decisions", [])
@@ -99,30 +114,54 @@ def autobidder_run_api(request):
             projected_budget=(preview.get("budget") or {}).get("spent"),
         )
         result = preview if dry_run else run_autobidder_rule(rule, dry_run=False, prepared=preview)
-        applied = not dry_run and result.get("status") == "sent"
+        applied = not dry_run and result.get("status") == "applied"
+        pending = not dry_run and result.get("status") == "processing"
         automation_runs = []
+        pending_run_ids = []
         for item in result.get("decisions", []):
             item_applied = applied and item.get("actionable") is not False
+            item_pending = pending and item.get("actionable") is not False
             automation_run = record_automation_run(
                 policy,
                 actor=request.user,
-                entity_id=item.get("article_id"),
+                entity_id=_autobidder_entity_id(item),
                 before={
                     "bid": item.get("old_bid"),
                     "campaign_id": item.get("campaign_id"),
+                    "article_id": item.get("article_id"),
                     "placement": item.get("placement"),
                 },
                 after={
                     "bid": item.get("new_bid"),
                     "campaign_id": item.get("campaign_id"),
+                    "article_id": item.get("article_id"),
                     "placement": item.get("placement"),
                 },
                 reason=item.get("decision", ""),
-                status="blocked" if item.get("actionable") is False else "preview" if dry_run else "applied" if item_applied else "error",
+                status=(
+                    "blocked"
+                    if item.get("actionable") is False
+                    else "preview"
+                    if dry_run
+                    else "pending"
+                    if item_pending
+                    else "applied"
+                    if item_applied
+                    else "error"
+                ),
                 request_id=getattr(request, "request_id", ""),
                 can_rollback=item_applied,
             )
             automation_runs.append(automation_run.id)
+            if item_pending:
+                pending_run_ids.append(automation_run.id)
+        if pending_run_ids:
+            reconcile_autobidder_runs.apply_async(
+                args=[rule.id, pending_run_ids],
+                kwargs={"snapshot_key": result.get("snapshot_key") or ""},
+                countdown=35,
+                queue="automation",
+            )
     except AutomationBlocked as exc:
         if exc.code == "daily_budget_exceeded" and "rule" in locals() and not locals().get("dry_run", True):
             try:
