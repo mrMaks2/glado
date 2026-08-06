@@ -22,11 +22,29 @@ RUN set -eux; \
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1
+
+ARG PIP_INDEX_URL=https://pypi.org/simple
 
 COPY requirements.txt .
 
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
+RUN set -eux; \
+    installed=0; \
+    for attempt in 1 2 3; do \
+        if pip install \
+            --root-user-action=ignore \
+            --index-url "$PIP_INDEX_URL" \
+            --retries 5 \
+            --timeout 30 \
+            -r requirements.txt; then \
+            installed=1; \
+            break; \
+        fi; \
+        echo "PyPI unavailable, retrying dependency installation ($attempt/3)" >&2; \
+        sleep "$((attempt * 10))"; \
+    done; \
+    test "$installed" = 1; \
+    rm -rf /root/.cache/pip
 
 COPY . .
 
