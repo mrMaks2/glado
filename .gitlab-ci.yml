@@ -4,6 +4,10 @@ stages:
   - build
   - deploy
 
+variables:
+  PIP_INDEX_URL: "https://pypi.org/simple"
+  PIP_FALLBACK_INDEX_URLS: "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple https://mirrors.aliyun.com/pypi/simple"
+
 default:
   interruptible: true
   tags:
@@ -89,23 +93,8 @@ backend:test:
     CSRF_COOKIE_SECURE: "False"
     PYTHONDONTWRITEBYTECODE: "1"
     PIP_DISABLE_PIP_VERSION_CHECK: "1"
-    PIP_NO_CACHE_DIR: "1"
   before_script:
-    - |
-      for attempt in 1 2 3; do
-        pip install \
-          --root-user-action=ignore \
-          --index-url https://pypi.org/simple \
-          --retries 10 \
-          --timeout 60 \
-          -r requirements.txt && break
-        if [ "$attempt" -eq 3 ]; then
-          echo "Dependency installation failed after $attempt attempts" >&2
-          exit 1
-        fi
-        echo "Dependency index unavailable, retrying installation ($attempt/3)" >&2
-        sleep $((attempt * 10))
-      done
+    - sh scripts/install_python_dependencies.sh requirements.txt
   script:
     - python manage.py check
     - python manage.py makemigrations --check --dry-run
@@ -149,8 +138,8 @@ backend:image:
         sleep $((attempt * 10))
       done
   script:
-    - docker build --pull --target runtime --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" --tag "$CI_REGISTRY_IMAGE:develop" .
-    - docker build --target browser --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA-browser" --tag "$CI_REGISTRY_IMAGE:develop-browser" .
+    - docker build --pull --build-arg PIP_INDEX_URL="$PIP_INDEX_URL" --build-arg PIP_FALLBACK_INDEX_URLS="$PIP_FALLBACK_INDEX_URLS" --target runtime --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" --tag "$CI_REGISTRY_IMAGE:develop" .
+    - docker build --build-arg PIP_INDEX_URL="$PIP_INDEX_URL" --build-arg PIP_FALLBACK_INDEX_URLS="$PIP_FALLBACK_INDEX_URLS" --target browser --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA-browser" --tag "$CI_REGISTRY_IMAGE:develop-browser" .
     - |
       for tag in "$CI_COMMIT_SHA" develop "$CI_COMMIT_SHA-browser" develop-browser; do
         for attempt in 1 2 3; do

@@ -25,25 +25,15 @@ ENV PYTHONUNBUFFERED=1
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 
 ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG PIP_FALLBACK_INDEX_URLS="https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple https://mirrors.aliyun.com/pypi/simple"
 
 COPY requirements.txt .
+COPY scripts/install_python_dependencies.sh /usr/local/bin/install-python-dependencies
 
-RUN set -eux; \
-    installed=0; \
-    for attempt in 1 2 3; do \
-        if pip install \
-            --root-user-action=ignore \
-            --index-url "$PIP_INDEX_URL" \
-            --retries 5 \
-            --timeout 30 \
-            -r requirements.txt; then \
-            installed=1; \
-            break; \
-        fi; \
-        echo "PyPI unavailable, retrying dependency installation ($attempt/3)" >&2; \
-        sleep "$((attempt * 10))"; \
-    done; \
-    test "$installed" = 1; \
+RUN PIP_INDEX_URL="$PIP_INDEX_URL" \
+    PIP_FALLBACK_INDEX_URLS="$PIP_FALLBACK_INDEX_URLS" \
+    sh /usr/local/bin/install-python-dependencies requirements.txt \
+    && \
     rm -rf /root/.cache/pip
 
 COPY . .
