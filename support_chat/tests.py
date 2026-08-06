@@ -1,18 +1,25 @@
+from datetime import timedelta
 from unittest.mock import Mock, patch
 
+from accounts.models import Subscription
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from workspaces.services import get_or_create_personal_workspace
 
 from .models import (
+    SubscriptionExpiryNotice,
     SupportConversation,
     SupportMessage,
     SupportReadState,
     SupportTelegramDelivery,
 )
-from .tasks import send_pending_support_telegram_deliveries
+from .tasks import (
+    notify_expiring_subscriptions,
+    send_pending_support_telegram_deliveries,
+)
 
 
 User = get_user_model()
@@ -269,3 +276,96 @@ class SupportTelegramTaskTests(TestCase):
             payload["reply_markup"]["inline_keyboard"][0][0]["url"],
             f"https://stg.glado.systems/support?conversation={conversation.id}",
         )
+
+
+class SubscriptionExpiryNotificationTaskTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="billing-owner",
+            email="billing-owner@example.test",
+            password="password",
+        )
+        self.workspace = get_or_create_personal_workspace(self.owner)
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.owner)
+
+    @override_settings(SUBSCRIPTION_EXPIRY_NOTICE_DAYS=5)
+    def test_creates_one_unread_support_message_for_expiring_subscription(self):
+        now = timezone.now().replace(microsecond=0)
+        subscription = Subscription.objects.create(
+            user=self.owner,
+            plan="beginner",
+            end_date=now + timedelta(days=5),
+            is_active=True,
+        )
+
+        with patch("support_chat.tasks.timezone.now", return_value=now):
+            first = notify_expiring_subscriptions()
+            second = notify_expiring_subscriptions()
+
+        self.assertEqual(first["created"], 1)
+        self.assertEqual(second["created"], 0)
+        self.assertEqual(second["already_sent"], 1)
+        self.assertEqual(SubscriptionExpiryNotice.objects.count(), 1)
+        notice = SubscriptionExpiryNotice.objects.select_related(
+            "conversation",
+            "message",
+        ).get(subscription=subscription)
+        self.assertEqual(notice.organization, self.workspace.organization)
+        self.assertEqual(notice.conversation.requester, self.owner)
+        self.assertEqual(notice.conversation.workspace, self.workspace)
+        self.assertEqual(notice.conversation.status, "waiting_user")
+        self.assertEqual(notice.message.author_role, "support")
+        self.assertIsNone(notice.message.sender)
+        self.assertIn("заканчивается через 5 дней", notice.message.body)
+        self.assertIn("Тариф и платежи", notice.message.body)
+
+        unread = self.client.get("/api/frontend/support/unread/")
+        messages = self.client.get(
+            f"/api/frontend/support/conversations/{notice.conversation_id}/messages/"
+        )
+
+        self.assertTrue(unread.json()["has_unread"])
+        self.assertEqual(
+            messages.json()["messages"][0]["sender"]["name"],
+            "Поддержка GlaDO",
+        )
+
+    @override_settings(SUBSCRIPTION_EXPIRY_NOTICE_DAYS=5)
+    def test_ignores_subscriptions_outside_active_notice_window(self):
+        now = timezone.now().replace(microsecond=0)
+        Subscription.objects.create(
+            user=self.owner,
+            plan="advanced",
+            end_date=now + timedelta(days=6),
+            is_active=True,
+        )
+
+        with patch("support_chat.tasks.timezone.now", return_value=now):
+            result = notify_expiring_subscriptions()
+
+        self.assertEqual(result["subscriptions"], 0)
+        self.assertEqual(result["created"], 0)
+        self.assertFalse(SupportConversation.objects.exists())
+
+    @override_settings(SUBSCRIPTION_EXPIRY_NOTICE_DAYS=5)
+    def test_new_billing_period_can_receive_a_new_notice(self):
+        now = timezone.now().replace(microsecond=0)
+        subscription = Subscription.objects.create(
+            user=self.owner,
+            plan="advanced",
+            end_date=now + timedelta(days=4),
+            is_active=True,
+        )
+
+        with patch("support_chat.tasks.timezone.now", return_value=now):
+            notify_expiring_subscriptions()
+
+        renewed_now = now + timedelta(days=30)
+        subscription.end_date = renewed_now + timedelta(days=5)
+        subscription.save(update_fields=["end_date", "updated_at"])
+        with patch("support_chat.tasks.timezone.now", return_value=renewed_now):
+            result = notify_expiring_subscriptions()
+
+        self.assertEqual(result["created"], 1)
+        self.assertEqual(SubscriptionExpiryNotice.objects.count(), 2)

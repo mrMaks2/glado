@@ -1,6 +1,7 @@
 from django.contrib import admin
 
 from .models import (
+    SubscriptionExpiryNotice,
     SupportConversation,
     SupportMessage,
     SupportReadState,
@@ -26,4 +27,4 @@ class SupportMessageAdmin(admin.ModelAdmin):
 
 admin.site.register(SupportReadState)
 admin.site.register(SupportTelegramDelivery)
-
+admin.site.register(SubscriptionExpiryNotice)

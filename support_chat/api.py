@@ -141,6 +141,11 @@ def _has_unread_messages(user):
 
 def _serialize_message(message):
     sender = message.sender
+    sender_name = (
+        "Поддержка GlaDO"
+        if message.author_role == "support" and sender is None
+        else _display_name(sender)
+    )
     return {
         "id": message.id,
         "conversation_id": message.conversation_id,
@@ -148,8 +153,8 @@ def _serialize_message(message):
         "author_role": message.author_role,
         "sender": {
             "id": sender.id if sender else None,
-            "name": _display_name(sender),
-            "avatar_initial": (_display_name(sender)[:1] or "G").upper(),
+            "name": sender_name,
+            "avatar_initial": (sender_name[:1] or "G").upper(),
         },
         "created_at": message.created_at,
     }

@@ -237,6 +237,12 @@ CABINET_STALE_AFTER_HOURS = max(int(os.getenv('CABINET_STALE_AFTER_HOURS', '48')
 # Subscription limits are capped at 50 occupied team seats. Privileged
 # accounts use this same finite safety cap instead of an unbounded team.
 WORKSPACE_TEAM_HARD_LIMIT = max(int(os.getenv('WORKSPACE_TEAM_HARD_LIMIT', '50')), 1)
+# A daily task sends an in-app support-chat reminder when an organization's
+# current billing period enters this window.
+SUBSCRIPTION_EXPIRY_NOTICE_DAYS = max(
+    int(os.getenv('SUBSCRIPTION_EXPIRY_NOTICE_DAYS', '5')),
+    1,
+)
 
 from celery.schedules import crontab
 
@@ -252,6 +258,10 @@ CELERY_BEAT_SCHEDULE = {
     'check_expired_subscriptions-every-day': {
         'task': 'payments.tasks.check_expired_subscriptions',
         'schedule': crontab(hour=0, minute=0),  # Каждый день в 00:00
+    },
+    'notify-expiring-subscriptions-every-day': {
+        'task': 'support_chat.tasks.notify_expiring_subscriptions',
+        'schedule': crontab(hour=9, minute=0),
     },
     'deactivate_expired_users-every-day': {
         'task': 'payments.tasks.deactivate_expired_users',

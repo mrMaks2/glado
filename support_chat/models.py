@@ -127,3 +127,48 @@ class SupportTelegramDelivery(models.Model):
     class Meta:
         indexes = [models.Index(fields=["status", "created_at"])]
 
+
+class SubscriptionExpiryNotice(models.Model):
+    """Idempotency journal for subscription reminders sent to support chat."""
+
+    subscription = models.ForeignKey(
+        "accounts.Subscription",
+        on_delete=models.CASCADE,
+        related_name="support_expiry_notices",
+    )
+    organization = models.ForeignKey(
+        "workspaces.Organization",
+        on_delete=models.CASCADE,
+        related_name="subscription_expiry_notices",
+    )
+    subscription_end = models.DateTimeField()
+    days_before = models.PositiveSmallIntegerField(default=5)
+    conversation = models.OneToOneField(
+        SupportConversation,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="subscription_expiry_notice",
+    )
+    message = models.OneToOneField(
+        SupportMessage,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="subscription_expiry_notice",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["subscription", "organization", "subscription_end"],
+                name="unique_subscription_expiry_notice",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["subscription_end", "created_at"],
+                name="support_exp_end_created_idx",
+            )
+        ]
