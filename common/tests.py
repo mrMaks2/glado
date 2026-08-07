@@ -1,14 +1,43 @@
 from io import StringIO
 
+from django.contrib import admin
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase, override_settings
 
+from common.admin_localization import RussianAdminMixin, localize_admin_metadata
 from common.wb_capacity import (
     BasicCapacityScenario,
     basic_daily_capacities,
     simulate_basic_capacity,
 )
+
+
+class AdminLocalizationTests(SimpleTestCase):
+    @staticmethod
+    def _contains_russian_text(value):
+        return any("а" <= character.lower() <= "я" or character.lower() == "ё" for character in str(value))
+
+    def test_every_registered_admin_model_uses_russian_labels(self):
+        localize_admin_metadata(admin.site)
+
+        self.assertEqual(admin.site.site_header, "Администрирование GlaDO")
+        self.assertTrue(
+            all(isinstance(model_admin, RussianAdminMixin) for model_admin in admin.site._registry.values())
+        )
+
+        for model in admin.site._registry:
+            with self.subTest(model=model._meta.label):
+                self.assertTrue(self._contains_russian_text(model._meta.app_config.verbose_name))
+                self.assertTrue(self._contains_russian_text(model._meta.verbose_name))
+                self.assertTrue(self._contains_russian_text(model._meta.verbose_name_plural))
+
+            for field in model._meta.fields:
+                with self.subTest(field=f"{model._meta.label}.{field.name}"):
+                    self.assertTrue(
+                        self._contains_russian_text(field.verbose_name) or str(field.verbose_name) == "ID",
+                        f"Поле {model._meta.label}.{field.name} не локализовано: {field.verbose_name}",
+                    )
 
 
 class ProductionConfigAuditTests(SimpleTestCase):

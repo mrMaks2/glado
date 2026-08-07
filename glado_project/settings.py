@@ -66,7 +66,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'rest_framework_simplejwt',
     'rest_framework_simplejwt.token_blacklist',
-    'common',
+    'common.apps.CommonConfig',
     'accounts',
     'api_tokens',
     'statistics_app',
