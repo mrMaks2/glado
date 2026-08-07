@@ -69,6 +69,7 @@ urlpatterns = [
     path("leftovers/tasks/<str:task_id>/", frontend_api.leftovers_task_api, name="leftovers_task"),
     path("leftovers/clear-session/", frontend_api.leftovers_clear_session_api, name="leftovers_clear_session"),
     path("product-cards/search/", frontend_api.product_card_search_api, name="product_card_search"),
+    path("product-cards/history/", frontend_api.product_card_history_api, name="product_card_history"),
     path("product-cards/update/", frontend_api.product_card_update_api, name="product_card_update"),
     path("product-cards/upload/", frontend_api.product_card_upload_api, name="product_card_upload"),
     path("product-cards/reorder/", frontend_api.product_card_reorder_api, name="product_card_reorder"),

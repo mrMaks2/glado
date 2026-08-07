@@ -2106,6 +2106,27 @@ def product_card_search_api(request):
 
 @api_view(["POST"])
 @permission_classes([HasProductCardsAccess])
+def product_card_history_api(request):
+    data = parse_payload(request)
+    article_number = str(data.get("article") or data.get("nmID") or "").strip()
+    if not article_number:
+        return json_error("Введите артикул товара")
+    try:
+        token = get_product_card_token_from_payload(request.user, data)
+        product_card_history = get_product_card_history(request.user, token, article_number)
+    except ProductCardAPIError as exc:
+        return product_card_json_error(exc)
+
+    return JsonResponse(
+        {
+            "success": True,
+            "product_card_history": json_safe(product_card_history),
+        }
+    )
+
+
+@api_view(["POST"])
+@permission_classes([HasProductCardsAccess])
 def product_card_update_api(request):
     data = parse_payload(request)
     try:

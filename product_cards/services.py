@@ -6,9 +6,10 @@ import uuid
 from datetime import timedelta
 from pathlib import PurePosixPath
 from tempfile import SpooledTemporaryFile
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import requests
+from django.conf import settings
 from django.core.files import File
 from django.core.files.storage import default_storage
 from django.db import IntegrityError
@@ -109,6 +110,58 @@ def _first_url(photo):
     )
 
 
+def _storage_key_from_url(value):
+    """Extract our S3 object key from a legacy pre-signed media URL."""
+    if not isinstance(value, str) or not value.startswith(("http://", "https://")):
+        return ""
+
+    bucket_name = str(getattr(settings, "AWS_STORAGE_BUCKET_NAME", "") or "").strip()
+    endpoint_url = str(getattr(settings, "AWS_S3_ENDPOINT_URL", "") or "").strip()
+    endpoint_host = (urlparse(endpoint_url).hostname or "").lower()
+    custom_host = str(getattr(settings, "AWS_S3_CUSTOM_DOMAIN", "") or "").strip().lower()
+    parsed = urlparse(value)
+    hostname = (parsed.hostname or "").lower()
+    path = unquote(parsed.path.lstrip("/"))
+
+    storage_key = ""
+    if custom_host and hostname == custom_host:
+        storage_key = path
+    elif bucket_name and endpoint_host and hostname == endpoint_host:
+        prefix = f"{bucket_name}/"
+        if path.startswith(prefix):
+            storage_key = path[len(prefix) :]
+    elif bucket_name and endpoint_host and hostname == f"{bucket_name}.{endpoint_host}":
+        storage_key = path
+
+    # Never turn an arbitrary external URL into access to another storage key.
+    return storage_key if storage_key.startswith("product-cards/") else ""
+
+
+def _fresh_storage_url(storage_key):
+    if not storage_key:
+        return ""
+    try:
+        return default_storage.url(storage_key)
+    except Exception:
+        logger.exception("Could not create storage URL for product media %s", storage_key)
+        return ""
+
+
+def _renderable_media_url(candidates, storage_key=""):
+    fresh_url = _fresh_storage_url(str(storage_key or "").strip())
+    if fresh_url:
+        return fresh_url
+
+    for candidate in candidates:
+        if not isinstance(candidate, str) or not candidate.startswith(("http://", "https://")):
+            continue
+        legacy_storage_key = _storage_key_from_url(candidate)
+        if legacy_storage_key:
+            return _fresh_storage_url(legacy_storage_key) or candidate
+        return candidate
+    return ""
+
+
 def _product_card_media_urls(card):
     """Return one current, renderable URL for every ordered product photo."""
     urls = []
@@ -116,29 +169,14 @@ def _product_card_media_urls(card):
         if not isinstance(photo, dict):
             continue
 
-        candidates = []
-        storage_key = str(photo.get("s3_key") or "").strip()
-        if storage_key:
-            try:
-                candidates.append(default_storage.url(storage_key))
-            except Exception:
-                logger.exception("Could not create storage URL for product photo %s", storage_key)
-
-        candidates.extend(
+        url = _renderable_media_url(
             (
                 photo.get("big"),
                 photo.get("c516x688"),
                 photo.get("square"),
                 _first_url(photo),
-            )
-        )
-        url = next(
-            (
-                candidate
-                for candidate in candidates
-                if isinstance(candidate, str) and candidate.startswith(("http://", "https://"))
             ),
-            "",
+            storage_key=photo.get("s3_key"),
         )
         if url:
             urls.append(url)
@@ -147,27 +185,15 @@ def _product_card_media_urls(card):
 
 def _product_card_video_url(card):
     card = card or {}
-    candidates = []
-    storage_key = str(card.get("video_s3_key") or "").strip()
-    if storage_key:
-        try:
-            candidates.append(default_storage.url(storage_key))
-        except Exception:
-            logger.exception("Could not create storage URL for product video %s", storage_key)
-
     video = card.get("video")
     if isinstance(video, dict):
-        candidates.extend((video.get("url"), video.get("src"), _first_url(video)))
+        candidates = (video.get("url"), video.get("src"), _first_url(video))
     else:
-        candidates.append(video)
+        candidates = (video,)
 
-    return next(
-        (
-            candidate
-            for candidate in candidates
-            if isinstance(candidate, str) and candidate.startswith(("http://", "https://"))
-        ),
-        "",
+    return _renderable_media_url(
+        candidates,
+        storage_key=card.get("video_s3_key"),
     )
 
 

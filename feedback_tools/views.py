@@ -2,7 +2,6 @@ from django.core.exceptions import ValidationError
 from django.http import JsonResponse
 from rest_framework.decorators import api_view, permission_classes
 
-from accounts.entitlements import plan_limit
 from common.frontend_api import HasAutoRepliesAccess, json_safe, parse_payload
 from common.wb_api import WBAPIError, get_accessible_wb_tokens, get_user_wb_token
 from workspaces.automation import (
@@ -14,7 +13,7 @@ from workspaces.automation import (
 from workspaces.services import ensure_token_role
 
 from .models import AutoReplyRule, FeedbackReplyLog
-from .services import normalize_article_pools, normalize_text_pool, process_rule, serialize_rule
+from .services import article_pool_capacity, normalize_article_pools, normalize_text_pool, process_rule, serialize_rule
 
 
 def _get_or_create_rule(user, token_id):
@@ -66,13 +65,24 @@ def feedback_rules_api(request):
     rule.daily_limit = max(1, int(data.get("daily_limit") or 30))
     common_pool = normalize_text_pool(data.get("common_pool"))
     article_pools = normalize_article_pools(data.get("article_pools") or {})
-    sku_limit = plan_limit(rule.user, "auto_reply_skus", default=0)
-    if sku_limit is not None and len(article_pools) > int(sku_limit):
+    capacity = article_pool_capacity(rule)
+    article_pool_limit = capacity["article_pool_limit"]
+    if len(article_pools) > article_pool_limit:
+        limited_by_plan = capacity["article_pool_limited_by_plan"]
         return JsonResponse(
             {
                 "success": False,
-                "error": f"Тариф разрешает настроить автоответы максимум для {sku_limit} товаров",
-                "code": "plan_limit",
+                "error": (
+                    f"Тариф разрешает настроить автоответы максимум для {article_pool_limit} товаров."
+                    if limited_by_plan
+                    else (
+                        f"Для выбранного токена можно создать не более {article_pool_limit} "
+                        "пулов по артикулам. Количество пулов не может превышать "
+                        "количество доступных товаров."
+                    )
+                ),
+                "code": "plan_limit" if limited_by_plan else "article_pool_limit",
+                **capacity,
             },
             status=409,
         )

@@ -28,7 +28,31 @@ def normalize_article_pools(value):
     return {str(article).strip(): normalize_text_pool(pool) for article, pool in value.items() if str(article).strip()}
 
 
+def article_pool_capacity(rule):
+    token_articles = list(
+        dict.fromkeys(
+            str(article).strip()
+            for article in normalized_article_ids(rule.token)
+            if str(article).strip()
+        )
+    )
+    token_article_count = len(token_articles)
+    sku_limit = plan_limit(rule.user, "auto_reply_skus", default=0)
+    article_pool_limit = (
+        token_article_count
+        if sku_limit is None
+        else min(token_article_count, max(int(sku_limit), 0))
+    )
+    return {
+        "token_article_count": token_article_count,
+        "sku_limit": sku_limit,
+        "article_pool_limit": article_pool_limit,
+        "article_pool_limited_by_plan": sku_limit is not None and int(sku_limit) < token_article_count,
+    }
+
+
 def serialize_rule(rule):
+    capacity = article_pool_capacity(rule)
     return {
         "id": rule.id,
         "token_id": rule.token_id,
@@ -38,7 +62,7 @@ def serialize_rule(rule):
         "ratings": rule.ratings or [],
         "only_unanswered": rule.only_unanswered,
         "daily_limit": rule.daily_limit,
-        "sku_limit": plan_limit(rule.user, "auto_reply_skus", default=0),
+        **capacity,
         "common_pool": rule.common_pool or [],
         "article_pools": rule.article_pools or {},
         "last_run_at": rule.last_run_at,

@@ -91,6 +91,38 @@ class ProductCardHistoryTests(TestCase):
             ["https://storage.example.test/signed/photo.webp?signature=fresh"],
         )
 
+    @override_settings(
+        AWS_STORAGE_BUCKET_NAME="glado-stage-media",
+        AWS_S3_ENDPOINT_URL="https://storage.yandexcloud.net",
+    )
+    @patch(
+        "product_cards.services.default_storage.url",
+        return_value="https://storage.example.test/signed/photo.png?signature=fresh",
+    )
+    def test_history_refreshes_legacy_expired_s3_photo_url(self, storage_url_mock):
+        card = {
+            "nmID": 123,
+            "vendorCode": "vendor",
+            "photos": [
+                {
+                    "big": (
+                        "https://storage.yandexcloud.net/glado-stage-media/"
+                        "product-cards/user-1/token-2/nm-123/old.png"
+                        "?X-Amz-Date=20260717T084000Z&X-Amz-Expires=3600"
+                    )
+                }
+            ],
+        }
+        record_product_card_snapshot(self.user, self.token, card)
+
+        history = get_product_card_history(self.user, self.token, 123)
+
+        storage_url_mock.assert_called_once_with("product-cards/user-1/token-2/nm-123/old.png")
+        self.assertEqual(
+            history[0]["media"],
+            ["https://storage.example.test/signed/photo.png?signature=fresh"],
+        )
+
     @patch("product_cards.services._archive_remote_product_video")
     def test_changed_video_urls_create_snapshots_and_history(self, archive_video_mock):
         archive_video_mock.side_effect = lambda token, nm_id, url: SimpleNamespace(
