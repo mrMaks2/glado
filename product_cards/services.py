@@ -2,6 +2,7 @@ import copy
 import logging
 import hashlib
 import json
+import mimetypes
 import uuid
 from datetime import timedelta
 from pathlib import PurePosixPath
@@ -137,18 +138,34 @@ def _storage_key_from_url(value):
     return storage_key if storage_key.startswith("product-cards/") else ""
 
 
-def _fresh_storage_url(storage_key):
+def _fresh_storage_url(storage_key, *, content_type=""):
     if not storage_key:
         return ""
     try:
+        if content_type:
+            try:
+                return default_storage.url(
+                    storage_key,
+                    parameters={
+                        "ResponseContentType": content_type,
+                        "ResponseContentDisposition": "inline",
+                    },
+                )
+            except TypeError:
+                # FileSystemStorage and some custom backends do not accept
+                # S3 response parameters.
+                pass
         return default_storage.url(storage_key)
     except Exception:
         logger.exception("Could not create storage URL for product media %s", storage_key)
         return ""
 
 
-def _renderable_media_url(candidates, storage_key=""):
-    fresh_url = _fresh_storage_url(str(storage_key or "").strip())
+def _renderable_media_url(candidates, storage_key="", *, content_type=""):
+    fresh_url = _fresh_storage_url(
+        str(storage_key or "").strip(),
+        content_type=content_type,
+    )
     if fresh_url:
         return fresh_url
 
@@ -157,7 +174,7 @@ def _renderable_media_url(candidates, storage_key=""):
             continue
         legacy_storage_key = _storage_key_from_url(candidate)
         if legacy_storage_key:
-            return _fresh_storage_url(legacy_storage_key) or candidate
+            return _fresh_storage_url(legacy_storage_key, content_type=content_type) or candidate
         return candidate
     return ""
 
@@ -183,7 +200,15 @@ def _product_card_media_urls(card):
     return urls
 
 
-def _product_card_video_url(card):
+def _video_content_type(storage_key, preferred=""):
+    normalized = str(preferred or "").split(";", 1)[0].strip().lower()
+    if normalized in ALLOWED_VIDEO_TYPES:
+        return normalized
+    guessed, _ = mimetypes.guess_type(str(storage_key or ""))
+    return guessed if guessed in ALLOWED_VIDEO_TYPES else "video/mp4"
+
+
+def _product_card_video_url(card, archived_version=None):
     card = card or {}
     video = card.get("video")
     if isinstance(video, dict):
@@ -191,9 +216,16 @@ def _product_card_video_url(card):
     else:
         candidates = (video,)
 
+    storage_key = str(card.get("video_s3_key") or "").strip()
+    archived_file = getattr(archived_version, "file", None)
+    if not storage_key and archived_file:
+        storage_key = str(getattr(archived_file, "name", "") or "").strip()
+    archived_content_type = getattr(archived_version, "content_type", "")
+
     return _renderable_media_url(
         candidates,
-        storage_key=card.get("video_s3_key"),
+        storage_key=storage_key,
+        content_type=_video_content_type(storage_key, archived_content_type),
     )
 
 
@@ -373,9 +405,26 @@ def get_product_card_history(user, token, nm_id, limit=PRODUCT_CARD_HISTORY_MAX_
     )
     snapshots.reverse()
 
+    archived_videos = {}
+    video_versions = (
+        ProductCardMediaVersion.objects.filter(
+            user=user,
+            token=token,
+            nm_id=str(nm_id),
+            media_type="video",
+        )
+        .exclude(file="")
+        .exclude(source_url="")
+        .order_by("-created_at", "-id")
+    )
+    for version in video_versions:
+        archived_videos.setdefault(version.source_url, version)
+
     history = []
     for snapshot in snapshots:
         captured_at = timezone.localtime(snapshot.captured_at)
+        snapshot_data = snapshot.data or {}
+        video_identity = _product_card_video_identity(snapshot_data)
         history.append(
             {
                 "id": snapshot.id,
@@ -383,9 +432,12 @@ def get_product_card_history(user, token, nm_id, limit=PRODUCT_CARD_HISTORY_MAX_
                 "date_key": captured_at.strftime("%Y-%m-%d"),
                 "date_label": captured_at.strftime("%d.%m.%Y"),
                 "parameters": snapshot.parameters or {},
-                "media": _product_card_media_urls(snapshot.data or {}),
-                "video": _product_card_video_url(snapshot.data or {}),
-                "video_identity": _product_card_video_identity(snapshot.data or {}),
+                "media": _product_card_media_urls(snapshot_data),
+                "video": _product_card_video_url(
+                    snapshot_data,
+                    archived_version=archived_videos.get(video_identity),
+                ),
+                "video_identity": video_identity,
             }
         )
     return history

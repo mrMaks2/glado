@@ -164,9 +164,65 @@ class ProductCardHistoryTests(TestCase):
 
         history = get_product_card_history(self.user, self.token, 123)
 
-        storage_url_mock.assert_called_once_with("product-cards/user-1/video/archive.mp4")
+        storage_url_mock.assert_called_once_with(
+            "product-cards/user-1/video/archive.mp4",
+            parameters={
+                "ResponseContentType": "video/mp4",
+                "ResponseContentDisposition": "inline",
+            },
+        )
         self.assertEqual(history[0]["video"], "https://storage.example.test/signed/video.mp4?signature=fresh")
         self.assertEqual(history[0]["video_identity"], "https://wb.example.test/video.mp4")
+
+    @patch(
+        "product_cards.services.default_storage.url",
+        return_value="https://storage.example.test/signed/legacy-video.mp4?signature=fresh",
+    )
+    def test_history_recovers_legacy_video_from_archived_version(self, storage_url_mock):
+        source_url = "https://wb.example.test/legacy-video.mp4"
+        ProductCardSnapshot.objects.create(
+            user=self.user,
+            token=self.token,
+            nm_id="123",
+            vendor_code="vendor",
+            fingerprint="legacy-video-fingerprint",
+            parameters={},
+            data={
+                "nmID": 123,
+                "vendorCode": "vendor",
+                "video": source_url,
+            },
+        )
+        ProductCardMediaVersion.objects.create(
+            user=self.user,
+            token=self.token,
+            nm_id="123",
+            media_type="video",
+            photo_number=1,
+            storage_key="legacyvideo",
+            file="product-cards/user-1/token-1/nm-123/video/legacy.mp4",
+            original_name="legacy.mp4",
+            content_type="video/mp4",
+            size=100,
+            sha256="legacy-video-sha256",
+            source_url=source_url,
+            status="stored",
+        )
+
+        history = get_product_card_history(self.user, self.token, 123)
+
+        storage_url_mock.assert_called_once_with(
+            "product-cards/user-1/token-1/nm-123/video/legacy.mp4",
+            parameters={
+                "ResponseContentType": "video/mp4",
+                "ResponseContentDisposition": "inline",
+            },
+        )
+        self.assertEqual(
+            history[0]["video"],
+            "https://storage.example.test/signed/legacy-video.mp4?signature=fresh",
+        )
+        self.assertEqual(history[0]["video_identity"], source_url)
 
     @patch("product_cards.services.requests.get")
     def test_remote_product_video_is_archived_with_snapshot(self, get_mock):
