@@ -1,0 +1,109 @@
+name: glado-wb-sim
+
+x-app: &app
+  build:
+    context: .
+    target: browser
+  environment: &environment
+    DJANGO_SETTINGS_MODULE: wb_simulator.settings
+    DEBUG: "False"
+    USE_SQLITE_DATABASE: "False"
+    WB_SIMULATOR_ALLOW_POSTGRES: "1"
+    SQLITE_DATABASE_NAME: /artifacts/unused.sqlite3
+    DB_NAME: glado_sim
+    DB_USER: glado_sim
+    DB_PASSWORD: simulator-only-password
+    DB_HOST: db
+    USE_LOCMEM_CACHE: "False"
+    REDIS_URL: redis://redis:6379/0
+    CACHE_REDIS_URL: redis://redis:6379/1
+    CELERY_BROKER_URL: redis://redis:6379/0
+    CELERY_RESULT_BACKEND: redis://redis:6379/0
+    CELERY_TASK_ALWAYS_EAGER: "False"
+    CELERY_TASK_STORE_EAGER_RESULT: "False"
+    WB_SIMULATOR_URL: http://wb-simulator:8099
+    WB_SIMULATOR_PUBLIC_URL: http://127.0.0.1:8099
+    WB_SIMULATOR_CONTROL_KEY: ${WB_SIMULATOR_CONTROL_KEY:?Set a test control key of at least 16 characters}
+    SECRET_KEY: glado-wb-simulator-docker-isolated-secret
+    FIELD_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+    S3_ENABLED: "False"
+    SECURE_SSL_REDIRECT: "False"
+    ALLOWED_HOSTS: localhost,127.0.0.1,web
+    EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
+  networks: [sandbox]
+  volumes: [sim-artifacts:/artifacts]
+
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: glado_sim
+      POSTGRES_USER: glado_sim
+      POSTGRES_PASSWORD: simulator-only-password
+    volumes: [sim-postgres:/var/lib/postgresql/data]
+    networks: [sandbox]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U glado_sim -d glado_sim"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7.2-alpine
+    networks: [sandbox]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  wb-simulator:
+    build:
+      context: .
+      dockerfile: wb_simulator/Dockerfile
+    environment:
+      WB_SIMULATOR_CONTROL_KEY: ${WB_SIMULATOR_CONTROL_KEY:?Set a test control key}
+      WB_SIMULATOR_PUBLIC_URL: http://127.0.0.1:8099
+    volumes: [sim-wb-state:/state]
+    ports: ["127.0.0.1:8099:8099"]
+    networks: [sandbox]
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8099/health/', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  web:
+    <<: *app
+    command: [sh, -c, "python manage.py migrate --noinput && python manage.py seed_wb_sim && gunicorn glado_project.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 180"]
+    ports: ["127.0.0.1:8009:8000"]
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      wb-simulator: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health/', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 30s
+  worker:
+    <<: *app
+    command: [celery, -A, glado_project, worker, --loglevel=info, --concurrency=2, -Q, "browser,api,stats,long,automation"]
+    depends_on:
+      web: {condition: service_healthy}
+  frontend:
+    build:
+      context: ${GLADO_FRONTEND_PATH:-../glado-frontend}
+    environment:
+      BACKEND_ORIGIN: http://web:8000
+    ports: ["127.0.0.1:4183:80"]
+    networks: [sandbox]
+    depends_on:
+      web: {condition: service_healthy}
+
+networks:
+  sandbox:
+    internal: true
+
+volumes:
+  sim-postgres:
+  sim-wb-state:
+  sim-artifacts:

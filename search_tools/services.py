@@ -2,6 +2,7 @@ import random
 import time
 
 import requests
+from common.wb_transport import simulator_url, wb_transport_url
 from django.utils import timezone
 
 from .models import SeoTrackingRule, SeoTrackingSnapshot
@@ -98,7 +99,8 @@ def _search_page(session, keyword, page, destination):
     for attempt in range(SEO_REQUEST_RETRIES):
         try:
             response = session.get(
-                WB_SEARCH_URL,
+                wb_transport_url(WB_SEARCH_URL),
+                **({"allow_redirects": False} if simulator_url() else {}),
                 params={
                     "query": keyword,
                     "page": page,

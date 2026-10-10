@@ -10,6 +10,7 @@ from django.utils import timezone
 from accounts.entitlements import plan_limit
 from common.wb_api import WBAPIError, get_accessible_wb_tokens, is_demo_token, number, wb_request
 from statistics_app.models import Statics
+from unit_economics.execution_locks import locked_write
 
 from .models import AutoBidderLog, AutoBidderRule
 
@@ -567,7 +568,7 @@ def _demo_campaign_states(rule):
     return states
 
 
-def fetch_campaign_states(rule):
+def fetch_campaign_states(rule, *, fresh=False):
     if is_demo_token(rule.token):
         return _demo_campaign_states(rule)
 
@@ -581,7 +582,8 @@ def fetch_campaign_states(rule):
                 params={"ids": ",".join(campaign_batch)},
                 timeout=40,
                 expected=(200,),
-                cache_ttl=2,
+                cache_ttl=0 if fresh else 2,
+                **({"use_cache": False} if fresh else {}),
             )
             batch_adverts = payload.get("adverts") if isinstance(payload, dict) else None
             if not isinstance(batch_adverts, list):
@@ -787,6 +789,7 @@ def build_bid_payload(rule, decisions):
     return {"bids": payload}
 
 
+@locked_write("autobidder")
 def send_bid_updates(rule, decisions):
     payload = build_bid_payload(rule, decisions)
     if not payload["bids"]:
@@ -1052,8 +1055,10 @@ def _log_budget_pause(rule, budget, pause_result):
 
 
 def run_autobidder_rule(rule, *, dry_run=True, prepared=None):
+    from unit_economics.strategies import CommercialGuard
+
     prepared = prepared or prepare_autobidder_run(rule)
-    decisions = list(prepared.get("decisions") or [])
+    decisions = CommercialGuard(rule.token).apply(list(prepared.get("decisions") or []), "autobidder")
     budget = prepared.get("budget") or {}
     external_error = ""
 

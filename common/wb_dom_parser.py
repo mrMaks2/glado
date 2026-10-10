@@ -85,10 +85,12 @@ const cards = nodes.map((card) => {
         '[class*="product-card__price"]'
     );
     const nameNode = card.querySelector('[class*="product-card__name"]');
+    const priceBlock = priceNode?.closest('[class*="product-card__price"], [class*="price-wrap"], [class*="price-block"]');
     return {
         article: String(card.getAttribute('data-nm-id') || '').trim(),
         productName: String(nameNode?.textContent || '').trim(),
         priceText: String(priceNode?.textContent || '').trim(),
+        priceBlockText: String(priceBlock?.innerText || priceBlock?.textContent || '').trim(),
         fullText: String(card.innerText || card.textContent || '').trim()
     };
 });
@@ -615,7 +617,15 @@ def rows_from_snapshot(snapshot, article_ids=None):
         article = str(card.get("article") or "").strip()
         if not article or (target_ids and article not in target_ids):
             continue
-        price_data = parse_price_text(f"{card.get('priceText', '')} {card.get('fullText', '')}")
+        # Product names often end with numeric model/SKU IDs. MONEY_RE allows
+        # whitespace inside amounts, so combining a title and price across a
+        # newline can turn "Model 101\n900 ₽" into 101900. Prefer the price
+        # container and strip the exact title from legacy snapshots.
+        product_name = str(card.get("productName") or "").strip()
+        full_text = str(card.get("fullText") or "")
+        if product_name:
+            full_text = full_text.replace(product_name, "", 1)
+        price_data = parse_price_text(f"{card.get('priceText', '')} {card.get('priceBlockText') or full_text}")
         row = serialize_price(
             article,
             price_data,
@@ -628,10 +638,11 @@ def rows_from_snapshot(snapshot, article_ids=None):
 
 
 def parse_seller_page(page, seller_id, article_ids=None, max_scrolls=12):
+    from common.wb_transport import wb_transport_url
     target_ids = {str(item).strip() for item in (article_ids or []) if str(item).strip()}
     page_timeout = max(1.0, min(_float_env("WB_DOM_PAGE_TIMEOUT", DEFAULT_PAGE_TIMEOUT), 6.0))
     page.get(
-        f"https://www.wildberries.ru/seller/{seller_id}",
+        wb_transport_url(f"https://www.wildberries.ru/seller/{seller_id}"),
         retry=0,
         timeout=page_timeout,
     )

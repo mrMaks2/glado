@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -10,8 +10,11 @@ from accounts.models import Subscription, UserProfile
 from api_tokens.models import UserWBToken
 from catalog.services import sync_token_catalog
 from statistics_app.models import Statics
+from workspaces.models import Membership
+from workspaces.services import get_or_create_personal_workspace
 
 from .models import ProductCost
+from .services import CostResolver
 
 
 User = get_user_model()
@@ -175,3 +178,60 @@ class UnitEconomicsDataQualityTests(TestCase):
         self.assertEqual(invalid_response.status_code, 400)
         self.assertIn("не может превышать", invalid_response.json()["error"])
         self.assertFalse(ProductCost.objects.filter(user=self.user, article_number="1002").exists())
+
+    def test_dashboard_and_unit_economics_use_same_buyout_profit(self):
+        self.stat("1001", total_num_orders=12, total_sum_orders=12000, buyouts_num=10, buyouts_sum=10000, adv_expenses=1000)
+        ProductCost.objects.create(user=self.user, token=self.token, article_number="1001", cost_price=500,
+                                   tax_rate=6, wb_commission_rate=20, logistics_cost=50)
+        unit = self.client.post("/api/frontend/tools/unit-economics/summary/", {"token_id": self.token.id, "date_from": timezone.localdate().isoformat(), "date_to": timezone.localdate().isoformat()}, format="json")
+        dashboard = self.client.get("/api/frontend/dashboard/?period=14")
+        self.assertEqual(unit.status_code, 200)
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertEqual(unit.json()["summary"]["profit"], 900)
+        self.assertEqual(dashboard.json()["kpis"]["profit"]["value"], 900)
+        self.assertEqual(unit.json()["summary"]["order_profit"], 1280)
+
+    def test_costs_are_shared_with_teammates_but_isolated_from_other_cabinets(self):
+        cost = ProductCost.objects.create(user=self.user, token=self.token, article_number="1001", cost_price=500)
+        teammate = User.objects.create_user(username="unit-teammate")
+        UserProfile.objects.create(user=teammate)
+        workspace = get_or_create_personal_workspace(self.user)
+        Membership.objects.create(workspace=workspace, user=teammate, role="analyst")
+        other_token = UserWBToken.objects.create(user=self.user, token_name="Other cabinet", wb_api_token="demo-wb-token-other", articul_numbers=["1001"])
+        sync_token_catalog(other_token)
+        resolver = CostResolver([self.token, other_token])
+        self.assertEqual(resolver.get(self.token.id, "1001", timezone.localdate()).id, cost.id)
+        self.assertIsNone(resolver.get(other_token.id, "1001", timezone.localdate()))
+        self.client.force_authenticate(teammate)
+        response = self.client.get("/api/frontend/tools/unit-economics/costs/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["costs"][0]["cost_price"], 500)
+
+    def test_new_cost_versions_do_not_rewrite_past_periods(self):
+        for effective_from, price in ((date(2026, 9, 1), 100), (date(2026, 10, 1), 200)):
+            ProductCost.objects.create(user=self.user, token=self.token, article_number="1001", effective_from=effective_from, cost_price=price)
+        resolver = CostResolver([self.token])
+        self.assertEqual(resolver.get(self.token.id, "1001", date(2026, 9, 30)).cost_price, 100)
+        self.assertEqual(resolver.get(self.token.id, "1001", date(2026, 10, 1)).cost_price, 200)
+        self.assertIsNone(resolver.get(self.token.id, "1001", date(2026, 8, 31)))
+
+    def test_missing_day_in_amounts_does_not_become_complete_sum(self):
+        self.stat("1001", total_num_orders=1, total_sum_orders=100, buyouts_num=1, buyouts_sum=100, adv_expenses=0)
+        Statics.objects.create(user=self.user, token=self.token, date=timezone.localdate() - timedelta(days=1), article_number_WB="1001", buyouts_num=1, buyouts_sum=None, adv_expenses=0)
+        ProductCost.objects.create(user=self.user, token=self.token, article_number="1001", cost_price=10)
+        response = self.client.post("/api/frontend/tools/unit-economics/summary/", {"token_id": self.token.id}, format="json")
+        self.assertIsNone(response.json()["summary"]["buyouts_sum"])
+        self.assertIsNone(response.json()["summary"]["profit"])
+        dashboard = self.client.get("/api/frontend/dashboard/?period=14").json()
+        self.assertIsNone(dashboard["kpis"]["revenue"]["value"])
+        self.assertIsNone(dashboard["products"][0]["revenue"])
+
+    def test_cost_save_rejects_foreign_token_and_batch_is_atomic(self):
+        outsider = User.objects.create_user(username="unit-outsider")
+        foreign = UserWBToken.objects.create(user=outsider, token_name="Foreign", wb_api_token="demo-wb-token-foreign", articul_numbers=["1001"])
+        response = self.client.post("/api/frontend/tools/unit-economics/costs/", {"costs": [
+            {"token_id": self.token.id, "article_number": "1001", "cost_price": 100},
+            {"token_id": foreign.id, "article_number": "1001", "cost_price": 100},
+        ]}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(ProductCost.objects.count(), 0)

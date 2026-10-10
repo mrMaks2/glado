@@ -567,6 +567,11 @@ def _reserve_local_rate_limit_slot(context):
 def reserve_wb_api_slot(url, token_value, *, lock_timeout=2.0):
     """Reserve one distributed request slot and return seconds to wait."""
 
+    from common.wb_transport import simulator_url, wb_transport_url
+    if simulator_url():
+        wb_transport_url(url, token_value)
+        return 0
+
     context = wb_rate_limit_context(url, token_value)
     lock_key = f"{context['key']}:lock"
     next_key = f"{context['key']}:next"
@@ -693,6 +698,8 @@ def wb_request(
     use_cache=None,
     max_retries=2,
 ):
+    from common.wb_transport import wb_transport_url
+    transport_url = wb_transport_url(url, token_value)
     cached = get_wb_cached_response(
         method,
         url,
@@ -727,11 +734,12 @@ def wb_request(
         try:
             response = requests.request(
                 method,
-                url,
+                transport_url,
                 headers=headers,
                 params=params,
                 json=json,
                 timeout=timeout,
+                **({"allow_redirects": False} if transport_url != url else {}),
             )
         except requests.RequestException as exc:
             if method in {"GET", "HEAD"} and attempt < attempts - 1:

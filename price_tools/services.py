@@ -3,13 +3,14 @@ import os
 import uuid
 from collections import Counter
 from datetime import timedelta
-from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 
 import requests
+from common.wb_transport import simulator_url, wb_transport_url
 from django.core.exceptions import ValidationError
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Count, Sum
 from django.utils import timezone
 
 from common.wb_api import WBAPIError, get_accessible_wb_tokens, is_demo_token, number, resolve_wb_seller_id, wb_request
@@ -22,7 +23,10 @@ from common.wb_dom_parser import (
 from accounts.entitlements import plan_limit
 from catalog.services import normalized_article_ids
 from statistics_app.models import Statics
-from unit_economics.models import ProductCost
+from unit_economics.calculations import unit_profit
+from unit_economics.services import CostResolver
+from unit_economics.strategies import CommercialGuard
+from unit_economics.execution_locks import locked_write
 
 from .models import RepricerArticleRule, RepricerLog, RepricerRule, RepricerUpload
 
@@ -162,7 +166,7 @@ def resolve_cabinet_dom_seller_id(token):
         return ""
     try:
         response = requests.get(
-            PUBLIC_CARD_DETAIL_URL,
+            wb_transport_url(PUBLIC_CARD_DETAIL_URL),
             params={
                 "appType": 1,
                 "curr": "rub",
@@ -173,6 +177,7 @@ def resolve_cabinet_dom_seller_id(token):
             },
             headers={"User-Agent": DEFAULT_USER_AGENT},
             timeout=15,
+            **({"allow_redirects": False} if simulator_url() else {}),
         )
         response.raise_for_status()
         products = response.json().get("products") or []
@@ -306,7 +311,7 @@ def retry_transient_dom_batch(batch):
     }
 
 
-def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None):
+def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None, fresh=False):
     requested = set(split_articles(article_ids))
     rows = []
     seen = set()
@@ -335,6 +340,7 @@ def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None):
             token.wb_api_token,
             params=params,
             json=json_body,
+            **({"use_cache": False} if fresh else {}),
         )
         data_block = response.get("data", {}) if isinstance(response, dict) else {}
         goods = data_block.get("listGoods") or data_block.get("goods") or []
@@ -418,7 +424,7 @@ def fetch_price_rows(
                 article_ids or missing_articles,
                 max_articles=max_articles,
             )
-        except WBAPIError as exc:
+        except WBAPIError:
             if not dom_rows:
                 raise
             logger.warning("WB Prices API fallback failed for token %s; returning DOM rows", token.id)
@@ -780,31 +786,43 @@ def latest_repricer_logs(user, limit=30):
     ]
 
 
-def cost_map_for_articles(user, article_ids):
-    costs = ProductCost.objects.filter(user=user, article_number__in=article_ids)
+def cost_map_for_articles(user, article_ids, token=None):
+    tokens = [token] if token else list(get_accessible_wb_tokens(user))
+    if len(tokens) != 1:
+        return {}
+    token = tokens[0]
+    resolver = CostResolver(tokens)
+    costs = [resolver.get(token.id, article, timezone.localdate()) for article in article_ids]
     result = {}
     for cost in costs:
+        if cost is None:
+            continue
         result[str(cost.article_number)] = {
             "direct_cost": cost.direct_unit_cost,
             "wb_cost": cost.wb_unit_cost,
             "tax_rate": cost.tax_rate,
             "commission_rate": cost.wb_commission_rate,
-            "ad_cost": Decimal("0"),
+            "ad_cost": None,
         }
 
     date_from = timezone.localdate() - timedelta(days=30)
     ad_rows = (
-        Statics.objects.filter(user=user, article_number_WB__in=article_ids, date__gte=date_from)
+        Statics.objects.filter(token=token, article_number_WB__in=article_ids, date__gte=date_from)
         .values("article_number_WB")
-        .annotate(ad_spend=Sum("adv_expenses"), ad_orders=Sum("orders_num_PK"), total_orders=Sum("total_num_orders"))
+        .annotate(ad_spend=Sum("adv_expenses"), buyouts=Sum("buyouts_num"),
+                  row_count=Count("id"), ad_count=Count("adv_expenses"), buyout_count=Count("buyouts_num"))
     )
     for row in ad_rows:
         article = str(row["article_number_WB"])
         if article not in result:
             continue
-        orders = row.get("ad_orders") or row.get("total_orders") or 0
-        if orders:
-            result[article]["ad_cost"] = Decimal(str(row.get("ad_spend") or 0)) / Decimal(str(orders))
+        if row["ad_count"] != row["row_count"] or row["buyout_count"] != row["row_count"]:
+            continue
+        buyouts = row.get("buyouts")
+        if buyouts:
+            result[article]["ad_cost"] = Decimal(str(row["ad_spend"])) / Decimal(str(buyouts))
+        elif row["ad_spend"] == 0:
+            result[article]["ad_cost"] = Decimal("0")
     return result
 
 
@@ -884,6 +902,14 @@ def decide_reprice(row, rule, costs):
         }
 
     target_price = old_price
+    if getattr(rule, "include_ad_cost", False) and cost_info.get("ad_cost") is None:
+        return {
+            "article_id": article, "old_price": old_price, "new_price": old_price,
+            "old_base_price": old_base_price, "new_base_price": old_base_price,
+            "old_discount": old_discount, "discount": old_discount,
+            "decision": "blocked: недостаточно данных для рекламных расходов на выкуп", "status": "skipped",
+            "metrics": {"seller_price_verified": seller_verified, "ad_cost": None},
+        }
     if rule.strategy == "corridor":
         if rule.min_price and old_price < rule.min_price:
             target_price = rule.min_price
@@ -896,7 +922,7 @@ def decide_reprice(row, rule, costs):
         target_price = min(ceiling, old_price + rule.price_step)
         decision = "increase toward max"
     elif rule.strategy == "target_margin":
-        if fixed_cost > 0:
+        if article in costs:
             variable_rate = (tax_rate + commission_rate) / Decimal("100")
             target_margin_rate = rule.target_margin / Decimal("100")
             margin_denominator = Decimal("1") - variable_rate - target_margin_rate
@@ -932,31 +958,48 @@ def decide_reprice(row, rule, costs):
                 "status": "skipped",
             }
 
-    target_price = clamp_price(target_price, rule)
-    target_price = limit_price_change(old_price, target_price, rule.max_change_percent)
-    target_price = clamp_price(target_price, rule)
-
-    if abs(target_price - old_price) < Decimal("0.01"):
-        target_price = old_price
-        decision = "hold: inside limits"
-
-    if rule.keep_discount and discount > 0 and discount < 95:
-        new_base_price = target_price / (Decimal("1") - discount / Decimal("100"))
+    minimum_profit = max(decimal_number(getattr(rule, "minimum_profit", 0)), Decimal("0"))
+    enforce_profit = rule.strategy == "target_margin" or minimum_profit > 0
+    lower = max(Decimal("1"), decimal_number(rule.min_price))
+    upper = decimal_number(rule.max_price) or Decimal("Infinity")
+    max_delta = old_price * decimal_number(rule.max_change_percent) / 100
+    lower = max(lower, old_price - max_delta)
+    upper = min(upper, old_price + max_delta)
+    blocked = ""
+    if enforce_profit:
+        if article not in costs:
+            blocked = "blocked: product costs are missing"
+        elif tax_rate + commission_rate >= 100:
+            blocked = "blocked: tax and commission reach 100%"
+        else:
+            lower = max(lower, (fixed_cost + minimum_profit) / (1 - (tax_rate + commission_rate) / 100))
+    if rule.keep_discount and 0 < discount < 95:
+        discount = discount.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     else:
-        new_base_price = target_price
         discount = Decimal("0")
-
-    target_price = target_price.quantize(Decimal("0.01"), rounding=ROUND_CEILING)
-    new_base_price = new_base_price.quantize(Decimal("0.01"), rounding=ROUND_CEILING)
-    changed = (
-        abs(new_base_price - old_base_price) >= Decimal("0.01")
-        or abs(discount - old_discount) >= Decimal("0.01")
-    )
+    discount_factor = Decimal("1") - discount / 100
+    # WB accepts integer base prices and discounts. Check the exact submitted price.
+    minimum_base = (lower / discount_factor).quantize(Decimal("1"), rounding=ROUND_CEILING)
+    maximum_base = (upper / discount_factor).quantize(Decimal("1"), rounding=ROUND_FLOOR)
+    if minimum_base > maximum_base:
+        blocked = blocked or "blocked: price limits, maximum change and minimum profit are incompatible"
+    if blocked:
+        projected_profit = unit_profit(old_price, fixed_cost, tax_rate, commission_rate)
+        return {
+            "article_id": article, "old_price": old_price, "new_price": old_price,
+            "old_base_price": old_base_price, "new_base_price": old_base_price,
+            "old_discount": old_discount, "discount": old_discount,
+            "decision": blocked, "status": "skipped",
+            "metrics": {"seller_price_verified": seller_verified, "projected_profit": float(projected_profit),
+                        "minimum_profit": float(minimum_profit), "constraint_violated": True},
+        }
+    new_base_price = (target_price / discount_factor).quantize(Decimal("1"), rounding=ROUND_CEILING)
+    new_base_price = max(minimum_base, min(maximum_base, new_base_price))
+    target_price = new_base_price * discount_factor
+    changed = new_base_price != old_base_price or discount != old_discount
     if not changed:
         decision = "hold: inside limits"
-    commission_cost = target_price * commission_rate / Decimal("100")
-    tax_cost = target_price * tax_rate / Decimal("100")
-    projected_profit = target_price - fixed_cost - commission_cost - tax_cost
+    projected_profit = unit_profit(target_price, fixed_cost, tax_rate, commission_rate)
     return {
         "article_id": article,
         "old_price": old_price.quantize(Decimal("0.01")),
@@ -1036,6 +1079,7 @@ def _extract_upload_id(payload):
     return ""
 
 
+@locked_write("repricer")
 def upload_reprice_task(rule, decisions):
     payload = build_price_upload_payload(decisions)
     if not payload["data"]:
@@ -1265,17 +1309,21 @@ def run_repricer_rule(rule, *, dry_run=True, prepared=None, use_cached_prices=Fa
                 {"article_ids": article_ids},
             )
         row_map = {str(row.get("article")): row for row in rows}
-        costs = cost_map_for_articles(rule.user, article_ids)
+        costs = cost_map_for_articles(rule.user, article_ids, token=rule.token)
         decisions = []
         for article_rule in article_rules:
             article = article_rule.article_id
             row = row_map.get(article) or {"article": article, "status": "not_found"}
             decisions.append(decide_reprice(row, article_rule, costs))
 
+    decisions = CommercialGuard(rule.token).apply(decisions, "repricer")
     status = "preview" if dry_run else "processing"
     external_error = ""
     upload = None
-    if not dry_run and rule.is_enabled and not is_demo_token(rule.token):
+    if not any(item.get("status") != "skipped" for item in decisions):
+        status = "skipped"
+        external_error = "Нет безопасных изменений для отправки в WB"
+    elif not dry_run and rule.is_enabled and not is_demo_token(rule.token):
         try:
             upload_result = upload_reprice_task(rule, decisions)
             if upload_result.get("skipped"):

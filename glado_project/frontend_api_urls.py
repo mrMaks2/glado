@@ -9,12 +9,22 @@ from promotion_tools import views as promotion_views
 from ab_tests import views as ab_test_views
 from workspaces import api as workspace_views
 from support_chat import api as support_views
+from leftovers import planning_api
+from unit_economics import strategy_api
+from unit_economics import financial_api
+from leftovers import procurement_api
+from unit_economics import action_plan_api
 
 from . import frontend_api
 
 app_name = "frontend_api"
 
 urlpatterns = [
+    path("tools/commercial-plans/", action_plan_api.action_plans_api, name="commercial_plans"),
+    path("leftovers/procurement/", procurement_api.procurement_api, name="procurement"),
+    path("tools/unit-economics/financial-reports/", financial_api.financial_report_api, name="financial_reports"),
+    path("tools/unit-economics/strategies/", strategy_api.product_strategy_api, name="product_strategy"),
+    path("leftovers/purchase-plan/", planning_api.purchase_plan_api, name="purchase_plan"),
     path("bootstrap/", frontend_api.bootstrap, name="bootstrap"),
     path("dashboard/", workspace_views.dashboard_api, name="dashboard"),
     path("products/<str:article_id>/", workspace_views.product_detail_api, name="product_detail"),

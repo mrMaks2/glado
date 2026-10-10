@@ -10,6 +10,7 @@ from tempfile import SpooledTemporaryFile
 from urllib.parse import unquote, urlparse
 
 import requests
+from common.wb_transport import simulator_url, wb_download_url, wb_transport_url
 from django.conf import settings
 from django.core.files import File
 from django.core.files.storage import default_storage
@@ -660,7 +661,8 @@ def _archive_remote_product_video(token, nm_id, video_url):
 
     response = None
     try:
-        response = requests.get(video_url, stream=True, timeout=(10, 60))
+        response = requests.get(wb_download_url(video_url), stream=True, timeout=(10, 60),
+                                **({"allow_redirects": False} if simulator_url() else {}))
         response.raise_for_status()
     except requests.RequestException as exc:
         if response is not None:
@@ -767,7 +769,7 @@ def upload_product_media(token, file, nm_id, photo_number):
     try:
         acquire_wb_api_slot(PRODUCT_MEDIA_UPLOAD_URL, token.wb_api_token)
         response = requests.post(
-            PRODUCT_MEDIA_UPLOAD_URL,
+            wb_transport_url(PRODUCT_MEDIA_UPLOAD_URL, token.wb_api_token),
             headers=wb_authorization_headers(
                 token.wb_api_token,
                 {
@@ -783,6 +785,7 @@ def upload_product_media(token, file, nm_id, photo_number):
                 )
             },
             timeout=60,
+            **({"allow_redirects": False} if simulator_url() else {}),
         )
         observe_wb_api_response(
             PRODUCT_MEDIA_UPLOAD_URL,

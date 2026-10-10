@@ -139,6 +139,9 @@ def record_automation_run(
         can_rollback=can_rollback,
         rollback_of=rollback_of,
     )
+    if policy.automation_type == "autobidder" and status == "pending":
+        from unit_economics.execution_locks import attach_pending_bid_run
+        attach_pending_bid_run(policy, run)
     AuditEvent.objects.create(
         workspace=policy.workspace,
         actor=actor,

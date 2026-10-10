@@ -275,8 +275,8 @@ class RepricerPriceSourceTests(SimpleTestCase):
             {},
         )
 
-        self.assertEqual(result["new_price"], Decimal("123.45"))
-        self.assertEqual(result["new_base_price"], Decimal("123.45"))
+        self.assertEqual(result["new_price"], Decimal("124.00"))
+        self.assertEqual(result["new_base_price"], Decimal("124.00"))
 
     @patch(
         "price_tools.services.fetch_wb_prices_api_rows",

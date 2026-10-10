@@ -87,6 +87,8 @@ def reconcile_autobidder_runs(self, rule_id, run_ids, *, snapshot_key=""):
             new_bid=(run.after or {}).get("bid", 0),
             status="processing",
         ).update(status="rejected", error="WB не подтвердил новую ставку")
+    from unit_economics.execution_locks import release_verified
+    release_verified(rule.token, [(run.after or {}).get("article_id") for run in verified], "autobidder", run_ids=[run.id for run in verified])
     if verified:
         rule.last_applied_at = now
         rule.last_snapshot_key = snapshot_key

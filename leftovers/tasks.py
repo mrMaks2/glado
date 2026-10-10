@@ -3,7 +3,7 @@ from celery import shared_task
 import logging
 from statistics_app.tasks import make_async_request
 from api_tokens.models import UserWBToken
-from catalog.services import normalized_article_ids
+from catalog.services import normalized_article_ids, record_stock_snapshots
 import aiohttp
 import asyncio
 from asgiref.sync import sync_to_async
@@ -500,11 +500,22 @@ async def get_stocks_data(cab_num, date_from_str):
             return _demo_stocks_data()
         
         headers = {'Authorization': jwt_token}
-        return await _load_warehouse_remains_data(headers, cab_num, date_from_str, nm_ids)
+        rows = await _load_warehouse_remains_data(headers, cab_num, date_from_str, nm_ids)
+        try:
+            await capture_loaded_stock_snapshots(cab_num, rows)
+        except Exception:
+            logger.exception("Could not persist stock snapshots for cabinet %s", cab_num)
+        return rows
         
     except Exception as exc:
         logger.error(f"Ошибка при получении остатков: {exc}")
         return []
+
+@sync_to_async
+def capture_loaded_stock_snapshots(cab_num, rows):
+    token = UserWBToken.objects.get(pk=cab_num)
+    return record_stock_snapshots(token, rows)
+
 
 async def get_orders_data(cab_num, date_from_str):
     """

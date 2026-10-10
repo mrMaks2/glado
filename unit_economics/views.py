@@ -1,7 +1,9 @@
 from decimal import Decimal, InvalidOperation
 
-from django.core.exceptions import ValidationError
-from django.db.models import Sum
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
+from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.http import JsonResponse
 from rest_framework.decorators import api_view, permission_classes
 
@@ -9,8 +11,12 @@ from common.frontend_api import HasUnitEconomicsAccess, json_safe, parse_payload
 from common.wb_api import get_accessible_wb_tokens, get_user_wb_token, parse_date_pair
 from catalog.services import normalized_article_ids
 from statistics_app.models import Statics
+from workspaces.services import ensure_token_role
+from workspaces.models import AuditEvent
 
 from .models import ProductCost
+from .calculations import aggregate_economics
+from .services import CostResolver, economics_for_stat
 
 
 COST_FIELDS = {
@@ -48,6 +54,8 @@ def _parse_cost_values(item):
 def _serialize_cost(cost):
     return {
         "article_number": cost.article_number,
+        "token_id": cost.token_id,
+        "effective_from": cost.effective_from,
         "cost_price": cost.cost_price,
         "packaging_cost": cost.packaging_cost,
         "other_cost": cost.other_cost,
@@ -63,37 +71,85 @@ def _serialize_cost(cost):
 @api_view(["GET", "POST"])
 @permission_classes([HasUnitEconomicsAccess])
 def product_costs_api(request):
+    tokens = []
+    for candidate in get_accessible_wb_tokens(request.user):
+        try:
+            ensure_token_role(request.user, candidate, "unit_economics")
+        except PermissionDenied:
+            continue
+        tokens.append(candidate)
+    resolver = CostResolver(tokens)
     if request.method == "GET":
-        costs = ProductCost.objects.filter(user=request.user).order_by("article_number")
-        return JsonResponse({"success": True, "costs": json_safe([_serialize_cost(cost) for cost in costs])})
+        token_id = request.GET.get("token_id")
+        if token_id:
+            try:
+                selected = get_user_wb_token(request.user, token_id)
+                ensure_token_role(request.user, selected, "unit_economics")
+            except PermissionDenied as exc:
+                return JsonResponse({"success": False, "error": str(exc)}, status=403)
+            except (ValidationError, ValueError, TypeError) as exc:
+                return JsonResponse({"success": False, "error": str(exc)}, status=400)
+            tokens = [selected]
+        as_of = parse_date(request.GET.get("as_of") or "") or timezone.localdate()
+        costs = []
+        permitted_legacy = set()
+        for token in tokens:
+            articles = set(normalized_article_ids(token))
+            permitted_legacy.update((token.user_id, article) for article in articles)
+            for article in sorted(articles):
+                cost = resolver.get(token.id, article, as_of)
+                if cost:
+                    costs.append({**_serialize_cost(cost), "token_id": token.id, "legacy": cost.token_id is None})
+        history = [
+            _serialize_cost(cost)
+            for versions in resolver.versions.values() for cost in versions
+            if cost.token_id in {token.id for token in tokens} or (cost.token_id is None and (cost.user_id, cost.article_number) in permitted_legacy)
+        ]
+        return JsonResponse(json_safe({"success": True, "costs": costs, "history": history, "as_of": as_of}))
 
     data = parse_payload(request)
     items = data.get("costs") or []
     if isinstance(items, dict):
         items = [items]
-    if not isinstance(items, list):
-        return JsonResponse({"success": False, "error": "Поле costs должно быть списком расходов."}, status=400)
+    if not isinstance(items, list) or len(items) > 1000:
+        return JsonResponse({"success": False, "error": "Поле costs должно содержать до 1000 настроек расходов."}, status=400)
     prepared = []
-    for item in items:
-        if not isinstance(item, dict):
-            return JsonResponse({"success": False, "error": "Каждая настройка расходов должна быть объектом."}, status=400)
-        article = str(item.get("article_number") or item.get("article") or "").strip()
-        if not article:
-            continue
-        try:
-            values = _parse_cost_values(item)
-        except ValidationError as exc:
-            return JsonResponse({"success": False, "error": exc.messages[0]}, status=400)
-        prepared.append((article, values))
+    try:
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValidationError("Каждая настройка расходов должна быть объектом.")
+            article = str(item.get("article_number") or item.get("article") or "").strip()
+            if not article or len(article) > 100:
+                raise ValidationError("Укажите артикул WB длиной до 100 символов.")
+            token_id = item.get("token_id") or data.get("token_id")
+            if not token_id and len(tokens) != 1:
+                raise ValidationError("Выберите кабинет для сохранения расходов.")
+            token = get_user_wb_token(request.user, token_id) if token_id else tokens[0]
+            ensure_token_role(request.user, token, "unit_economics")
+            if article not in normalized_article_ids(token):
+                raise ValidationError(f"Артикул {article} не относится к выбранному кабинету.")
+            effective_from = parse_date(str(item.get("effective_from") or data.get("effective_from") or timezone.localdate()))
+            if effective_from is None:
+                raise ValidationError("Укажите дату начала действия расходов в формате YYYY-MM-DD.")
+            prepared.append((token, article, effective_from, _parse_cost_values(item)))
+    except PermissionDenied as exc:
+        return JsonResponse({"success": False, "error": str(exc)}, status=403)
+    except (ValidationError, ValueError, TypeError) as exc:
+        message = exc.messages[0] if isinstance(exc, ValidationError) else "Некорректный кабинет или дата расходов."
+        return JsonResponse({"success": False, "error": message}, status=400)
 
     saved = []
-    for article, values in prepared:
-        cost, _ = ProductCost.objects.update_or_create(
-            user=request.user,
-            article_number=article,
-            defaults=values,
-        )
-        saved.append(_serialize_cost(cost))
+    with transaction.atomic():
+        for token, article, effective_from, values in prepared:
+            cost, _ = ProductCost.objects.update_or_create(
+                token=token, article_number=article, effective_from=effective_from,
+                defaults={**values, "user": token.user},
+            )
+            if hasattr(token, "cabinet"):
+                AuditEvent.objects.create(workspace=token.cabinet.workspace, actor=request.user,
+                    action="product_cost_updated", entity_type="product", entity_id=article,
+                    reason="Сохранена версия расходов товара.", after=json_safe(_serialize_cost(cost)))
+            saved.append(_serialize_cost(cost))
     return JsonResponse({"success": True, "costs": json_safe(saved)})
 
 
@@ -137,128 +193,20 @@ def unit_economics_summary_api(request):
     elif token_articles == []:
         queryset = queryset.none()
 
-    stats = (
-        queryset.values("article_number_WB", "product_name")
-        .annotate(
-            revenue=Sum("total_sum_orders"),
-            buyouts_sum=Sum("buyouts_sum"),
-            buyouts_num=Sum("buyouts_num"),
-            orders=Sum("total_num_orders"),
-            ad_cost=Sum("adv_expenses"),
-        )
-        .order_by("article_number_WB")
-    )
-    costs = {item.article_number: item for item in ProductCost.objects.filter(user=request.user)}
+    tokens = [token] if token_id else list(get_accessible_wb_tokens(request.user))
+    resolver = CostResolver(tokens)
+    grouped = {}
+    for stat in queryset.order_by("token_id", "article_number_WB", "date"):
+        key = (stat.token_id, stat.article_number_WB)
+        group = grouped.setdefault(key, {"article": stat.article_number_WB, "token_id": stat.token_id, "product_name": stat.product_name, "days": []})
+        group["days"].append(economics_for_stat(stat, resolver))
     rows = []
-    total_fields = (
-        "revenue",
-        "buyouts_sum",
-        "cogs",
-        "tax",
-        "wb_commission",
-        "logistics",
-        "storage",
-        "penalties",
-        "paid_acceptance",
-        "wb_expenses",
-        "ad_cost",
-        "gross_profit",
-        "profit",
-    )
-    totals = {field: Decimal("0") for field in total_fields}
-    complete = {field: True for field in total_fields}
-    for row in stats:
-        article = row["article_number_WB"]
-        cost = costs.get(article)
-        unit_cost = cost.direct_unit_cost if cost else None
-        wb_unit_cost = cost.wb_unit_cost if cost else None
-        tax_rate = cost.tax_rate if cost else None
-        wb_commission_rate = cost.wb_commission_rate if cost else None
-        buyouts_num = row.get("buyouts_num")
-        buyouts_sum = row.get("buyouts_sum")
-        revenue = row.get("revenue")
-        ad_cost = row.get("ad_cost")
-        cogs = buyouts_num * unit_cost if buyouts_num is not None and unit_cost is not None else None
-        tax = buyouts_sum * tax_rate / 100 if buyouts_sum is not None and tax_rate is not None else None
-        wb_commission = (
-            buyouts_sum * wb_commission_rate / 100
-            if buyouts_sum is not None and wb_commission_rate is not None
-            else None
-        )
-        logistics = buyouts_num * cost.logistics_cost if buyouts_num is not None and cost else None
-        storage = buyouts_num * cost.storage_cost if buyouts_num is not None and cost else None
-        penalties = buyouts_num * cost.penalty_cost if buyouts_num is not None and cost else None
-        paid_acceptance = buyouts_num * cost.paid_acceptance_cost if buyouts_num is not None and cost else None
-        expense_parts = (wb_commission, logistics, storage, penalties, paid_acceptance)
-        wb_expenses = sum(expense_parts, Decimal("0")) if None not in expense_parts else None
-        gross_profit = (
-            buyouts_sum - cogs - tax - wb_expenses
-            if None not in (buyouts_sum, cogs, tax, wb_expenses)
-            else None
-        )
-        profit = gross_profit - ad_cost if gross_profit is not None and ad_cost is not None else None
-        margin = profit / buyouts_sum * 100 if profit is not None and buyouts_sum not in (None, 0) else None
-        break_even_drr = gross_profit / buyouts_sum * 100 if gross_profit is not None and buyouts_sum not in (None, 0) else None
-        rows.append(
-            {
-                "article": article,
-                "product_name": row["product_name"],
-                "orders": row.get("orders"),
-                "buyouts_num": buyouts_num,
-                "revenue": revenue,
-                "buyouts_sum": buyouts_sum,
-                "unit_cost": unit_cost,
-                "wb_unit_cost": wb_unit_cost,
-                "full_unit_cost": unit_cost + wb_unit_cost if None not in (unit_cost, wb_unit_cost) else None,
-                "cogs": round(cogs, 2) if cogs is not None else None,
-                "tax": round(tax, 2) if tax is not None else None,
-                "wb_commission": round(wb_commission, 2) if wb_commission is not None else None,
-                "logistics": round(logistics, 2) if logistics is not None else None,
-                "storage": round(storage, 2) if storage is not None else None,
-                "penalties": round(penalties, 2) if penalties is not None else None,
-                "paid_acceptance": round(paid_acceptance, 2) if paid_acceptance is not None else None,
-                "wb_expenses": round(wb_expenses, 2) if wb_expenses is not None else None,
-                "ad_cost": ad_cost,
-                "gross_profit": round(gross_profit, 2) if gross_profit is not None else None,
-                "profit": round(profit, 2) if profit is not None else None,
-                "margin": round(margin, 2) if margin is not None else None,
-                "break_even_drr": round(break_even_drr, 2) if break_even_drr is not None else None,
-                "data_quality": "estimated" if profit is not None else "missing",
-            }
-        )
-        values = {
-            "revenue": revenue,
-            "buyouts_sum": buyouts_sum,
-            "cogs": cogs,
-            "tax": tax,
-            "wb_commission": wb_commission,
-            "logistics": logistics,
-            "storage": storage,
-            "penalties": penalties,
-            "paid_acceptance": paid_acceptance,
-            "wb_expenses": wb_expenses,
-            "ad_cost": ad_cost,
-            "gross_profit": gross_profit,
-            "profit": profit,
-        }
-        for field, value in values.items():
-            if value is None:
-                complete[field] = False
-            else:
-                totals[field] += value
-
-    for field in total_fields:
-        if not rows or not complete[field]:
-            totals[field] = None
-    totals["margin"] = (
-        round(totals["profit"] / totals["buyouts_sum"] * 100, 2)
-        if totals["profit"] is not None and totals["buyouts_sum"] not in (None, 0)
-        else None
-    )
-    totals["break_even_drr"] = (
-        round(totals["gross_profit"] / totals["buyouts_sum"] * 100, 2)
-        if totals["gross_profit"] is not None and totals["buyouts_sum"] not in (None, 0)
-        else None
-    )
-    totals["data_quality"] = "estimated" if totals["profit"] is not None else "missing"
+    for group in grouped.values():
+        days = group.pop("days")
+        metrics = aggregate_economics(days)
+        for field in ("unit_cost", "wb_unit_cost", "full_unit_cost"):
+            values = {day[field] for day in days}
+            metrics[field] = values.pop() if len(values) == 1 else None
+        rows.append({**group, **metrics})
+    totals = aggregate_economics(rows)
     return JsonResponse(json_safe({"success": True, "date_from": date_from, "date_to": date_to, "summary": totals, "rows": rows}))

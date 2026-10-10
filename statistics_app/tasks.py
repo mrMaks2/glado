@@ -7,6 +7,7 @@ import datetime
 import logging
 import uuid
 from collections import defaultdict
+from decimal import Decimal, InvalidOperation
 from contextvars import ContextVar
 from functools import wraps
 from io import BytesIO
@@ -132,6 +133,8 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
     Улучшенная версия с повторными попытками для временных ошибок
     """
     token_value = (headers or {}).get('Authorization', '')
+    from common.wb_transport import wb_transport_url
+    transport_url = wb_transport_url(url, token_value)
     request_headers = wb_authorization_headers(token_value, headers)
     cache_ttl = wb_cache_ttl(method, url)
     if cache_ttl > 0:
@@ -161,7 +164,7 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
                 if cached is not None:
                     return cached
             if method.upper() == 'POST':
-                async with session.post(url, headers=request_headers, json=data, timeout=aiohttp.ClientTimeout(total=30)) as response:
+                async with session.post(transport_url, headers=request_headers, json=data, timeout=aiohttp.ClientTimeout(total=30), allow_redirects=transport_url == url) as response:
                     response_status = response.status
                     response_headers = dict(response.headers)
                     if expect_json:
@@ -172,7 +175,7 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
                     else:
                         result = await response.read()
             else:
-                async with session.get(url, headers=request_headers, params=params, timeout=aiohttp.ClientTimeout(total=30)) as response:
+                async with session.get(transport_url, headers=request_headers, params=params, timeout=aiohttp.ClientTimeout(total=30), allow_redirects=transport_url == url) as response:
                     response_status = response.status
                     response_headers = dict(response.headers)
                     if expect_json:
@@ -1491,7 +1494,7 @@ def calculate_buyouts_from_sales(sales_data):
     """
     Рассчитывает количество и сумму выкупов из данных о продажах
     """
-    buyouts_by_date_article = defaultdict(lambda: {'count': 0, 'sum': 0.0})
+    buyouts_by_date_article = defaultdict(lambda: {'count': 0, 'sum': Decimal('0'), 'missing_price_count': 0})
     
     if not sales_data or not isinstance(sales_data, list):
         logger.warning("Нет данных о продажах для расчета выкупов")
@@ -1503,7 +1506,7 @@ def calculate_buyouts_from_sales(sales_data):
                 continue
                 
             # Проверяем, что это реальная продажа (не возврат и т.д.)
-            if not sale.get('isRealization', True):
+            if not sale.get('isRealization', True) or str(sale.get('saleID', '')).startswith('R'):
                 continue
                 
             # Извлекаем дату из поля date
@@ -1521,13 +1524,19 @@ def calculate_buyouts_from_sales(sales_data):
             if not nm_id:
                 continue
             
-            # Используем priceWithDisc как сумму выкупа
-            price_with_disc = float(sale.get('priceWithDisc', 2))
-            
-            # Учитываем только положительные суммы
-            if price_with_disc > 0:
-                buyouts_by_date_article[(sale_date, nm_id)]['count'] += 1
-                buyouts_by_date_article[(sale_date, nm_id)]['sum'] += price_with_disc
+            bucket = buyouts_by_date_article[(sale_date, nm_id)]
+            bucket['count'] += 1
+            try:
+                price_with_disc = Decimal(str(sale.get('priceWithDisc')))
+                if not price_with_disc.is_finite() or price_with_disc < 0:
+                    raise ValueError('invalid sale amount')
+            except (InvalidOperation, ValueError, TypeError):
+                bucket['missing_price_count'] += 1
+                bucket['sum'] = None
+                logger.warning('Missing or invalid sale price for article %s on %s', nm_id, sale_date)
+                continue
+            if bucket['sum'] is not None:
+                bucket['sum'] += price_with_disc
                 
         except (KeyError, ValueError, TypeError) as e:
             logger.warning(f"Ошибка при обработке продажи {sale}: {e}")
@@ -2037,7 +2046,7 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                                 'total_basket', 'basket_PK', 'orders_num_PK', 'orders_sum_PK', 'avg_spp',
                                 'views_AYK', 'clicks_AYK', 'basket_AYK', 'orders_AYK', 'cost_AYK',
                                 'views_APK', 'clicks_APK', 'basket_APK', 'orders_APK', 'cost_APK',
-                                'buyouts_num', 'buyouts_sum', 'openCardCount', 'addToCartCount',
+                                'buyouts_num', 'buyouts_sum', 'buyouts_missing_price_count', 'openCardCount', 'addToCartCount',
                                 'img_url', 'article_number_seller', 'token_name', 'product_name'
                             ],
                             unique_fields=['user_id', 'token_id', 'date', 'article_number_WB']
@@ -2198,6 +2207,7 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                             avg_spp=article_stats.get('avg_spp', 0),
                             buyouts_num=buyouts_num,
                             buyouts_sum=buyouts_sum,
+                            buyouts_missing_price_count=buyouts_data.get('missing_price_count', 0),
                             openCardCount=article_stats.get('openCardCount', 0),
                             addToCartCount=article_stats.get('addToCartCount', 0),
                         )

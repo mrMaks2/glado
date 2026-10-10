@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Count, F, IntegerField, OuterRef, Q, Subquery, Value
+from django.db.models import Count, F, IntegerField, Max, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
@@ -238,14 +238,18 @@ def conversations_api(request):
         queryset = _with_unread_counts(queryset, request.user)
         conversations = list(queryset[:100])
         conversation_ids = [conversation.id for conversation in conversations]
+        latest_message_ids = (
+            SupportMessage.objects.filter(conversation_id__in=conversation_ids)
+            .values("conversation_id")
+            .annotate(last_id=Max("id"))
+            .values("last_id")
+        )
         latest_messages = {
             message.conversation_id: message
             for message in SupportMessage.objects.filter(
-                conversation_id__in=conversation_ids
+                pk__in=Subquery(latest_message_ids)
             )
             .select_related("sender")
-            .order_by("conversation_id", "-id")
-            .distinct("conversation_id")
         }
         for conversation in conversations:
             conversation._latest_message_value = latest_messages.get(conversation.id)

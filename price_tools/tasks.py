@@ -1,4 +1,5 @@
 from celery import shared_task
+from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
@@ -20,7 +21,6 @@ from .services import (
     latest_repricer_logs,
     decimal_number,
     fetch_wb_prices_api_rows,
-    fetch_price_rows,
     resolve_cabinet_dom_seller_id,
     run_repricer_rule,
     serialize_repricer_rule,
@@ -75,6 +75,8 @@ def reconcile_repricer_upload(self, upload_id):
     logs.filter(article_id__in=unresolved).update(
         status="rejected", error="WB не подтвердил применение цены"
     )
+    from unit_economics.execution_locks import release_verified
+    release_verified(upload.token, verified | rejected, "repricer", upload_id=upload.id)
 
     for run in AutomationRun.objects.filter(pk__in=upload.automation_run_ids or []):
         if run.entity_id in verified:

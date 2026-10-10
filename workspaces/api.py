@@ -23,7 +23,9 @@ from common.frontend_api import (
     parse_payload,
 )
 from statistics_app.models import Statics
-from unit_economics.models import ProductCost
+from common.wb_api import get_accessible_wb_tokens
+from unit_economics.calculations import aggregate_economics
+from unit_economics.services import CostResolver, economics_for_stat
 
 from .alerts import (
     MANAGED_OPERATIONAL_ALERT_PREFIXES,
@@ -84,40 +86,17 @@ def _add_present(target, key, value):
 
 
 def _summary(rows, costs):
-    rows = list(rows)
-    if not rows:
-        return {"revenue": None, "orders": None, "ad_spend": None, "profit": None, "margin": None, "drr": None}
-    revenue = _sum_present(rows, "total_sum_orders")
-    orders = _sum_present(rows, "total_num_orders")
-    ad_spend = _sum_present(rows, "adv_expenses")
-    profit = Decimal("0")
-    profit_complete = True
-    for row in rows:
-        cost = costs.get(str(row.article_number_WB))
-        if cost is None:
-            profit_complete = False
-            continue
-        if row.total_sum_orders is None or row.total_num_orders is None or row.adv_expenses is None:
-            profit_complete = False
-            continue
-        gross = _number(row.total_sum_orders)
-        row_orders = _number(row.total_num_orders)
-        profit += gross - _number(row.adv_expenses) - cost * row_orders - gross * Decimal("0.06")
+    summary = aggregate_economics(economics_for_stat(row, costs) for row in rows)
+    revenue = summary["revenue"]
+    ad_spend = summary["ad_cost"]
     return {
-        "revenue": revenue,
-        "orders": orders,
-        "ad_spend": ad_spend,
-        "profit": profit if profit_complete else None,
-        "margin": (profit / revenue * 100) if profit_complete and revenue else None,
-        "drr": (ad_spend / revenue * 100) if ad_spend is not None and revenue else None,
+        **summary, "ad_spend": ad_spend,
+        "drr": ad_spend / revenue * 100 if ad_spend is not None and revenue not in (None, 0) else None,
     }
 
 
 def _costs_for_user(user):
-    return {
-        str(item.article_number): _number(item.cost_price) + _number(item.packaging_cost) + _number(item.other_cost)
-        for item in ProductCost.objects.filter(user=user)
-    }
+    return CostResolver(get_accessible_wb_tokens(user))
 
 
 def _cabinet_queryset(user):
@@ -379,18 +358,28 @@ def dashboard_api(request):
     previous = _summary(previous_rows, costs)
 
     daily = {}
+    daily_stats = {}
     for row in current_rows:
+        daily_stats.setdefault(row.date.isoformat(), []).append(row)
         bucket = daily.setdefault(row.date.isoformat(), {"date": row.date, "revenue": None, "orders": None, "ad_spend": None})
         _add_present(bucket, "revenue", row.total_sum_orders)
         _add_present(bucket, "orders", row.total_num_orders)
         _add_present(bucket, "ad_spend", row.adv_expenses)
+    for day, rows in daily_stats.items():
+        for target, source in (("revenue", "total_sum_orders"), ("orders", "total_num_orders"), ("ad_spend", "adv_expenses")):
+            values = [getattr(row, source) for row in rows]
+            daily[day][target] = sum(values) if None not in values else None
 
     product_rows = {}
+    product_stats = {}
     for row in current_rows:
+        product_key = (row.token_id, str(row.article_number_WB))
+        product_stats.setdefault(product_key, []).append(row)
         item = product_rows.setdefault(
-            str(row.article_number_WB),
+            product_key,
             {
                 "article_id": str(row.article_number_WB),
+                "token_id": row.token_id,
                 "vendor_code": row.article_number_seller or "",
                 "name": row.product_name or "",
                 "image": row.img_url or "",
@@ -411,15 +400,16 @@ def dashboard_api(request):
 
     attention = operational_attention_items(workspace=workspace, cabinets=cabinets)
     for item in product_rows.values():
+        economics = _summary(product_stats[(item["token_id"], item["article_id"])], costs)
+        item.update(revenue=economics["revenue"], orders=economics["orders"], ad_spend=economics["ad_spend"])
         item["drr"] = item["ad_spend"] / item["revenue"] * 100 if item["ad_spend"] is not None and item["revenue"] else None
         item["ctr"] = item["clicks"] / item["views"] * 100 if item["clicks"] is not None and item["views"] else None
         item["cr"] = item["orders"] / item["baskets"] * 100 if item["orders"] is not None and item["baskets"] else None
-        cost = costs.get(item["article_id"])
-        item["profit"] = (
-            float(_number(item["revenue"]) - _number(item["ad_spend"]) - cost * _number(item["orders"]) - _number(item["revenue"]) * Decimal("0.06"))
-            if cost is not None and item["revenue"] is not None and item["ad_spend"] is not None and item["orders"] is not None
-            else None
-        )
+        item["profit"] = economics["profit"]
+        item["buyouts_sum"] = economics["buyouts_sum"]
+        item["order_profit"] = economics["order_profit"]
+        item["profit_basis"] = "buyouts"
+        item["missing_inputs"] = economics["missing_inputs"]
         if item["drr"] is not None and item["drr"] >= 20:
             attention.append(
                 {
@@ -490,6 +480,7 @@ def dashboard_api(request):
     quality = "actual" if current_rows else "missing"
     payload = {
         "success": True,
+        "economics": {"profit_basis": "buyouts", "order_profit": current["order_profit"], "buyouts_sum": current["buyouts_sum"], "missing_inputs": current["missing_inputs"]},
         "filters": {
             "workspace_id": workspace.id,
             "cabinet_id": cabinet_id,

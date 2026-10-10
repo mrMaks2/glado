@@ -1,4 +1,5 @@
 from datetime import datetime, time
+from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
@@ -8,6 +9,32 @@ from accounts.entitlements import plan_limit
 from workspaces.services import get_or_create_personal_workspace
 
 from .models import CabinetProduct, MarketplaceCabinet, Product, ProductSnapshot, ProductVariant, SyncState
+
+
+def record_stock_snapshots(token, rows, *, captured_at=None):
+    """Capture available stock from a successful WB stock response, excluding transit."""
+    if not isinstance(rows, list) or not rows:
+        return 0
+    amounts, invalid = {}, set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        article = str(row.get("nmId") or row.get("nmID") or "")
+        try:
+            amount = Decimal(str(row.get("quantity")))
+            if not amount.is_finite() or amount < 0 or amount != amount.to_integral_value():
+                raise ValueError()
+        except (InvalidOperation, ValueError, TypeError):
+            invalid.add(article)
+            continue
+        amounts[article] = amounts.get(article, 0) + int(amount)
+    captured_at = captured_at or timezone.now()
+    products = CabinetProduct.objects.filter(cabinet__token=token, is_active=True, product__external_id__in=amounts).select_related("product")
+    snapshots = [ProductSnapshot(cabinet_product=product, captured_at=captured_at,
+        stock=amounts[product.product.external_id], data_quality="actual", metrics={"source": "wb_available_stock"})
+        for product in products if product.product.external_id not in invalid]
+    ProductSnapshot.objects.bulk_create(snapshots, batch_size=500)
+    return len(snapshots)
 
 
 def normalized_article_ids(token):

@@ -182,7 +182,7 @@ def process_rule(rule, *, dry_run=False, limit=None, prepared=None):
         error = ""
         if not dry_run and not is_demo_token(rule.token):
             try:
-                wb_request("POST", FEEDBACK_ANSWER_URL, rule.token.wb_api_token, json={"id": feedback_id, "text": response_text}, timeout=40)
+                wb_request("POST", FEEDBACK_ANSWER_URL, rule.token.wb_api_token, json={"id": feedback_id, "text": response_text}, timeout=40, expected=(200, 204))
             except WBAPIError as exc:
                 status = "error"
                 error = str(exc)

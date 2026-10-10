@@ -34,3 +34,5 @@ redis-data/
 *.7z
 backups/
 exports/
+.wb-sim/
+!wb_simulator/empty.env
