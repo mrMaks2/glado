@@ -19,7 +19,7 @@ services:
     command: sh -c "python manage.py migrate && python manage.py collectstatic --noinput && gunicorn glado_project.wsgi:application --bind 0.0.0.0:8000"
     volumes:
       - .:/app
-      - static:/app/static
+      - static:/app/staticfiles
       - media:/app/media
     environment:
       - DJANGO_SETTINGS_MODULE=glado_project.settings
@@ -28,7 +28,7 @@ services:
     networks:
       - app-network
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/', timeout=5)\""]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; request = urllib.request.Request('http://localhost:8000/health/', headers={'X-Forwarded-Proto': 'https'}); urllib.request.urlopen(request, timeout=5)\""]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -42,7 +42,9 @@ services:
 
   worker:
     container_name: worker
-    build: .
+    build:
+      context: .
+      target: runtime
     env_file:
       - dev.env
     depends_on:
@@ -52,7 +54,7 @@ services:
         condition: service_healthy
     links:
       - redis:redis
-    command: celery -A glado_project.celery worker -l info # --concurrency=12 --max-tasks-per-child=50
+    command: celery -A glado_project.celery worker -l info -Q api,stats,automation,long --concurrency=2
     volumes:
       - .:/app
       - media:/app/media
@@ -65,6 +67,28 @@ services:
     #       cpus: '4.0'
     #       memory: 6G
 
+  browser-worker:
+    container_name: browser-worker
+    init: true
+    build:
+      context: .
+      target: browser
+    env_file:
+      - dev.env
+    depends_on:
+      redis:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    command: celery -A glado_project.celery worker -l info -Q browser --concurrency=1 --max-tasks-per-child=10
+    volumes:
+      - .:/app
+      - media:/app/media
+    shm_size: 512m
+    networks:
+      - app-network
+    restart: unless-stopped
+
   beat:
     container_name: beat
     build: .
@@ -74,6 +98,8 @@ services:
       redis:
         condition: service_healthy
       worker:
+        condition: service_started
+      browser-worker:
         condition: service_started
     links:
       - redis:redis
@@ -143,7 +169,7 @@ services:
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf
       - /etc/letsencrypt/:/etc/letsencrypt/
-      - static:/app/static
+      - static:/app/staticfiles
       - media:/app/media
     networks:
       - app-network

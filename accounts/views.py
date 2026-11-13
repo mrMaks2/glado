@@ -6,7 +6,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 from django.views.decorators.csrf import csrf_exempt
 import logging
-from .models import TrafficSource
+from .utils.traffic_analysis import mark_visitor_converted
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('accounts.views')
@@ -24,14 +24,8 @@ def login_view(request):
             login(request, user)
             
             try:
-                traffic_sources = TrafficSource.objects.select_related('user').filter(
-                    session_key=request.session.session_key,
-                    user=user
-                )
-                for traffic_source in traffic_sources:
-                    if not traffic_source.converted:
-                        traffic_source.mark_converted()
-                        logger.info(f"Пользователь {user.username} был авторизован через вход в систему из {traffic_source.utm_source}.")
+                mark_visitor_converted(request, user)
+                logger.info("Пользователь %s авторизован", user.username)
             except Exception as e:
                 logger.info(f"Ошибка при маркировке преобразования входа в систему: {e}")
             
@@ -51,14 +45,8 @@ def registration_view(request):
             new_user = form.save()
             
             try:
-                traffic_sources = TrafficSource.objects.select_related('user').filter(
-                    session_key=request.session.session_key
-                )
-                for traffic_source in traffic_sources:
-                    if not traffic_source.converted:
-                        traffic_source.user = new_user  # Привязываем пользователя
-                        traffic_source.mark_converted()
-                        logger.info(f"User {new_user.username} converted from {traffic_source.utm_source}")
+                mark_visitor_converted(request, new_user)
+                logger.info("User %s converted", new_user.username)
             except Exception as e:
                 logger.error(f"Ошибка преобразования маркировки: {e}")
             

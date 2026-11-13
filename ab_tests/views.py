@@ -2,7 +2,9 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view, permission_classes
 
-from common.frontend_api import HasPremiumAccess, json_safe, parse_payload
+from common.frontend_api import HasAbTestsAccess, json_safe, parse_payload
+from common.wb_api import get_accessible_wb_tokens, get_user_wb_token
+from workspaces.services import ensure_token_role
 
 from .models import ABTest
 from .services import (
@@ -33,12 +35,12 @@ def user_test(request, test_id):
     return get_object_or_404(
         ABTest.objects.select_related("token", "current_variant"),
         id=test_id,
-        user=request.user,
+        token__in=get_accessible_wb_tokens(request.user),
     )
 
 
 @api_view(["GET", "POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasAbTestsAccess])
 def ab_tests_api(request):
     if request.method == "GET":
         active = [
@@ -47,7 +49,7 @@ def ab_tests_api(request):
                 "token",
                 "current_variant",
             )
-            .filter(user=request.user, archived_at__isnull=True)
+            .filter(token__in=get_accessible_wb_tokens(request.user), archived_at__isnull=True)
             .prefetch_related("variants")
         ]
         archive = [
@@ -56,15 +58,18 @@ def ab_tests_api(request):
                 "token",
                 "current_variant",
             )
-            .filter(user=request.user, archived_at__isnull=False)
+            .filter(token__in=get_accessible_wb_tokens(request.user), archived_at__isnull=False)
             .prefetch_related("variants")[:100]
         ]
         return JsonResponse(json_safe({"success": True, "tests": active, "archive": archive}))
 
     try:
+        data = parse_payload(request)
+        token = get_user_wb_token(request.user, data.get("token_id"))
+        ensure_token_role(request.user, token, "ab_tests")
         test = create_test(
             request.user,
-            parse_payload(request),
+            data,
             variant_files=request.FILES.getlist("variant_files"),
         )
         enqueue_test(test, countdown=1)
@@ -74,16 +79,17 @@ def ab_tests_api(request):
 
 
 @api_view(["GET"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasAbTestsAccess])
 def ab_test_detail_api(request, test_id):
     test = user_test(request, test_id)
     return JsonResponse(json_safe({"success": True, "test": serialize_test(test, detail=True)}))
 
 
 @api_view(["POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasAbTestsAccess])
 def ab_test_action_api(request, test_id):
     test = user_test(request, test_id)
+    ensure_token_role(request.user, test.token, "ab_tests")
     data = parse_payload(request)
     action = str(data.get("action") or "").strip()
     try:

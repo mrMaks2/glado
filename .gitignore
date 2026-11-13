@@ -134,6 +134,8 @@ celerybeat.pid
 
 # Environments
 .env
+*.env
+!.env.example
 .venv
 env/
 venv/
@@ -384,5 +386,16 @@ reviews\.env
 venv
 product.json
 dump.sql
+staticfiles/
+redis-data/
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+backups/
+exports/
 
 invertible-pipe-472411-t0-06a8dea828be.json
+.wb-sim/
+!wb_simulator/empty.env

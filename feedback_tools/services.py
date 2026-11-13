@@ -3,9 +3,11 @@ from datetime import timedelta
 
 from django.utils import timezone
 
+from accounts.entitlements import plan_limit
+from catalog.services import normalized_article_ids
 from common.wb_api import WBAPIError, is_demo_token, wb_request
 
-from .models import AutoReplyRule, FeedbackReplyLog
+from .models import FeedbackReplyLog
 
 
 FEEDBACKS_URL = "https://feedbacks-api.wildberries.ru/api/v1/feedbacks"
@@ -26,7 +28,31 @@ def normalize_article_pools(value):
     return {str(article).strip(): normalize_text_pool(pool) for article, pool in value.items() if str(article).strip()}
 
 
+def article_pool_capacity(rule):
+    token_articles = list(
+        dict.fromkeys(
+            str(article).strip()
+            for article in normalized_article_ids(rule.token)
+            if str(article).strip()
+        )
+    )
+    token_article_count = len(token_articles)
+    sku_limit = plan_limit(rule.user, "auto_reply_skus", default=0)
+    article_pool_limit = (
+        token_article_count
+        if sku_limit is None
+        else min(token_article_count, max(int(sku_limit), 0))
+    )
+    return {
+        "token_article_count": token_article_count,
+        "sku_limit": sku_limit,
+        "article_pool_limit": article_pool_limit,
+        "article_pool_limited_by_plan": sku_limit is not None and int(sku_limit) < token_article_count,
+    }
+
+
 def serialize_rule(rule):
+    capacity = article_pool_capacity(rule)
     return {
         "id": rule.id,
         "token_id": rule.token_id,
@@ -36,6 +62,7 @@ def serialize_rule(rule):
         "ratings": rule.ratings or [],
         "only_unanswered": rule.only_unanswered,
         "daily_limit": rule.daily_limit,
+        **capacity,
         "common_pool": rule.common_pool or [],
         "article_pools": rule.article_pools or {},
         "last_run_at": rule.last_run_at,
@@ -44,7 +71,7 @@ def serialize_rule(rule):
 
 
 def build_demo_feedbacks(rule):
-    articles = list((rule.article_pools or {}).keys()) or [str(item) for item in rule.token.articul_numbers or []] or ["1001001"]
+    articles = list((rule.article_pools or {}).keys()) or normalized_article_ids(rule.token) or ["1001001"]
     feedbacks = []
     for index, article in enumerate(articles[:4], start=1):
         feedbacks.append(
@@ -67,14 +94,58 @@ def choose_response(rule, nm_id):
     return random.choice(pool)
 
 
-def process_rule(rule, *, dry_run=False, limit=None):
+def process_rule(rule, *, dry_run=False, limit=None, prepared=None):
     today = timezone.now() - timedelta(hours=24)
     sent_today = FeedbackReplyLog.objects.filter(rule=rule, status="sent", created_at__gte=today).count()
-    allowed = max(0, min(limit or rule.daily_limit, rule.daily_limit) - sent_today)
-    if allowed <= 0:
-        return {"processed": 0, "sent_today": sent_today, "items": [], "message": "Дневной лимит уже исчерпан"}
+    sku_limit = plan_limit(rule.user, "auto_reply_skus", default=0)
+    known_skus = normalized_article_ids(rule.token)
+    if not known_skus:
+        known_skus = list(
+            dict.fromkeys(
+                str(value).strip()
+                for value in rule.token.articul_numbers or []
+                if str(value).strip()
+            )
+        )
+    if not known_skus:
+        known_skus = list((rule.article_pools or {}).keys())
+    eligible_skus = known_skus if sku_limit is None else known_skus[: max(int(sku_limit), 0)]
+    eligible_sku_set = {str(value) for value in eligible_skus}
 
-    if is_demo_token(rule.token):
+    daily_remaining = max(0, min(limit or rule.daily_limit, rule.daily_limit) - sent_today)
+    allowed = daily_remaining
+    if allowed <= 0:
+        return {
+            "processed": 0,
+            "sent_today": sent_today,
+            "sku_limit": sku_limit,
+            "eligible_skus": len(eligible_sku_set),
+            "items": [],
+            "message": "Дневной лимит уже исчерпан",
+        }
+
+    if not eligible_sku_set:
+        return {
+            "processed": 0,
+            "sent_today": sent_today,
+            "sku_limit": sku_limit,
+            "eligible_skus": 0,
+            "items": [],
+            "message": "Для автоответов нет доступных товаров",
+        }
+
+    if prepared is not None:
+        feedbacks = [
+            {
+                "id": item.get("feedback_id"),
+                "productValuation": item.get("rating"),
+                "productDetails": {"nmId": item.get("nm_id")},
+                "preparedResponse": item.get("response_text"),
+            }
+            for item in prepared.get("items", [])
+            if item.get("feedback_id") and item.get("response_text")
+        ]
+    elif is_demo_token(rule.token):
         feedbacks = build_demo_feedbacks(rule)
     else:
         params = {"take": min(5000, max(allowed * 5, 100)), "skip": 0}
@@ -97,12 +168,12 @@ def process_rule(rule, *, dry_run=False, limit=None):
         feedback_id = str(feedback.get("id") or "")
         details = feedback.get("productDetails") or {}
         nm_id = str(details.get("nmId") or details.get("nmID") or "")
-        if not feedback_id:
+        if not feedback_id or nm_id not in eligible_sku_set:
             continue
         if FeedbackReplyLog.objects.filter(user=rule.user, token=rule.token, feedback_id=feedback_id, status="sent").exists():
             continue
 
-        response_text = choose_response(rule, nm_id)
+        response_text = feedback.get("preparedResponse") or choose_response(rule, nm_id)
         if not response_text:
             items.append({"feedback_id": feedback_id, "nm_id": nm_id, "rating": rating, "status": "skipped", "error": "Нет подходящего пула ответов"})
             continue
@@ -111,7 +182,7 @@ def process_rule(rule, *, dry_run=False, limit=None):
         error = ""
         if not dry_run and not is_demo_token(rule.token):
             try:
-                wb_request("POST", FEEDBACK_ANSWER_URL, rule.token.wb_api_token, json={"id": feedback_id, "text": response_text}, timeout=40)
+                wb_request("POST", FEEDBACK_ANSWER_URL, rule.token.wb_api_token, json={"id": feedback_id, "text": response_text}, timeout=40, expected=(200, 204))
             except WBAPIError as exc:
                 status = "error"
                 error = str(exc)
@@ -133,4 +204,10 @@ def process_rule(rule, *, dry_run=False, limit=None):
 
     rule.last_run_at = timezone.now()
     rule.save(update_fields=["last_run_at", "updated_at"])
-    return {"processed": processed, "sent_today": sent_today, "items": items}
+    return {
+        "processed": processed,
+        "sent_today": sent_today,
+        "sku_limit": sku_limit,
+        "eligible_skus": len(eligible_sku_set),
+        "items": items,
+    }

@@ -1,3 +1,517 @@
-from django.test import TestCase
+import base64
+import json
+from datetime import datetime, timedelta
+from unittest.mock import patch
 
-# Create your tests here.
+from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from accounts.models import Subscription, UserProfile
+from common.wb_api import (
+    WBAPIError,
+    WB_TOKEN_CATEGORY_BITS,
+    inspect_wb_token_permissions,
+    resolve_wb_seller_id,
+    resolve_wb_seller_id_from_token_value,
+    validate_glado_wb_token,
+    wb_authorization_headers,
+    wb_rate_limit_context,
+    wb_token_access_profile,
+)
+from glado_project.frontend_api import build_article_suggestions, get_all_wb_articles, get_base_options
+
+from .models import UserWBToken
+from .services import (
+    TokenSyncAlreadyRunning,
+    reconcile_stale_token_sync,
+    schedule_token_initial_sync,
+    schedule_token_missing_sync,
+    token_sync_gap,
+)
+
+
+def make_wb_token(*, categories=None, read_only=False, acc=1):
+    scope = 0
+    for category in categories or WB_TOKEN_CATEGORY_BITS:
+        scope |= 1 << WB_TOKEN_CATEGORY_BITS[category]
+    if read_only:
+        scope |= 1 << 30
+    payload = {
+        "acc": acc,
+        "t": False,
+        "s": scope,
+        "exp": int((datetime.now() + timedelta(days=30)).timestamp()),
+    }
+    if acc == 3:
+        payload["for"] = "self"
+    encoded = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+    return f"header.{encoded}.signature"
+
+
+class WBTokenPermissionTests(TestCase):
+    def test_full_basic_token_is_accepted_without_service_secret(self):
+        info = validate_glado_wb_token(make_wb_token())
+
+        self.assertEqual(info["token_type"], "basic")
+        self.assertTrue(info["is_basic"])
+        self.assertFalse(info["read_only"])
+        self.assertEqual(info["missing_categories"], [])
+
+    def test_personal_token_is_rejected_for_cloud_service(self):
+        with self.assertRaisesMessage(ValidationError, "Basic Token"):
+            validate_glado_wb_token(make_wb_token(acc=3))
+
+    def test_basic_token_headers_never_include_service_secret(self):
+        token = make_wb_token()
+
+        headers = wb_authorization_headers(
+            token,
+            {"X-Client-Secret": "must-not-be-sent", "X-Test": "ok"},
+        )
+
+        self.assertEqual(headers["Authorization"], f"Bearer {token}")
+        self.assertEqual(headers["X-Test"], "ok")
+        self.assertNotIn("X-Client-Secret", headers)
+
+    def test_basic_token_uses_reduced_rate_limit_tier(self):
+        basic = wb_rate_limit_context(
+            "https://content-api.wildberries.ru/content/v2/get/cards/list",
+            make_wb_token(acc=1),
+        )
+        personal = wb_rate_limit_context(
+            "https://content-api.wildberries.ru/content/v2/get/cards/list",
+            make_wb_token(acc=3),
+        )
+
+        self.assertEqual(basic["token_type"], "basic")
+        self.assertEqual(basic["interval"], personal["interval"] * 2)
+
+    def test_read_only_token_is_rejected(self):
+        with self.assertRaisesMessage(ValidationError, "Read Only"):
+            validate_glado_wb_token(make_wb_token(read_only=True))
+
+    def test_missing_categories_are_reported(self):
+        token = make_wb_token(categories=["Контент", "Аналитика"])
+
+        info = inspect_wb_token_permissions(token)
+
+        self.assertIn("Цены и скидки", info["missing_categories"])
+        with self.assertRaisesMessage(ValidationError, "отсутствуют категории"):
+            validate_glado_wb_token(token)
+
+    def test_partial_basic_token_can_be_inspected_for_individual_tools(self):
+        info = validate_glado_wb_token(
+            make_wb_token(categories=["Аналитика"]),
+            require_full_access=False,
+        )
+
+        access = wb_token_access_profile(info)
+        self.assertFalse(access["full_access"])
+        self.assertTrue(access["data_sync_allowed"])
+        self.assertIn("search_seo", access["capabilities"])
+        self.assertNotIn("autobidder", access["capabilities"])
+        self.assertIn("Продвижение", access["missing_categories"])
+
+    @patch("common.wb_api.get_wb_seller_info", return_value={"sid": "seller-id-from-api"})
+    def test_seller_id_is_parsed_from_wb_seller_info(self, seller_info_mock):
+        seller_id = resolve_wb_seller_id_from_token_value(make_wb_token())
+
+        self.assertEqual(seller_id, "seller-id-from-api")
+        seller_info_mock.assert_called_once()
+
+    @patch("common.wb_api.resolve_wb_seller_id_from_token_value")
+    def test_saved_seller_id_has_priority(self, token_value_resolver_mock):
+        token = type("Token", (), {"seller_id": "saved-seller-id", "wb_api_token": "token"})()
+
+        seller_id = resolve_wb_seller_id(token)
+
+        self.assertEqual(seller_id, "saved-seller-id")
+        token_value_resolver_mock.assert_not_called()
+
+
+class InitialTokenDataTests(TestCase):
+    @patch("catalog.wb_catalog.wb_request")
+    def test_all_articles_are_paginated_deduplicated_and_cleaned(self, request_mock):
+        first_cards = [{"nmID": index} for index in range(1, 101)]
+        request_mock.side_effect = [
+            {
+                "cards": first_cards,
+                "cursor": {"total": 100, "updatedAt": "2026-07-16T00:00:00Z", "nmID": 100},
+            },
+            {
+                "cards": [{"nmID": 100}, {"nmID": 101}, {"nmID": 0}, {"nmID": "bad"}],
+                "cursor": {"total": 4, "updatedAt": "2026-07-16T00:00:01Z", "nmID": 101},
+            },
+        ]
+
+        articles = get_all_wb_articles(make_wb_token())
+
+        self.assertEqual(articles, list(range(1, 102)))
+        self.assertEqual(request_mock.call_count, 2)
+        self.assertFalse(request_mock.call_args_list[0].kwargs["use_cache"])
+
+    def test_article_dropdown_contains_token_articles_before_stats_finish(self):
+        user = User.objects.create_user(username="initial-sync-user")
+        UserWBToken.objects.create(
+            user=user,
+            token_name="Основной",
+            wb_api_token=make_wb_token(),
+            articul_numbers=[12345678],
+        )
+
+        suggestions = build_article_suggestions(user)
+
+        self.assertEqual(len(suggestions), 1)
+        self.assertEqual(suggestions[0]["article"], "12345678")
+        self.assertEqual(suggestions[0]["product_name"], "")
+
+        token_option = get_base_options(user)["tokens"][0]
+        self.assertEqual(token_option["value"], str(token_option["id"]))
+        self.assertEqual(token_option["label"], token_option["name"])
+        self.assertEqual(token_option["articul_numbers"], [12345678])
+
+    @patch("api_tokens.services.process_single_user_token.apply_async")
+    def test_initial_sync_is_scheduled_for_the_exact_token(self, apply_async_mock):
+        apply_async_mock.return_value.id = "task-123"
+        user = User.objects.create_user(username="sync-scheduler-user")
+        token = UserWBToken.objects.create(
+            user=user,
+            token_name="Основной",
+            wb_api_token=make_wb_token(),
+            articul_numbers=[12345678],
+            has_jem=True,
+        )
+
+        schedule_token_initial_sync(token)
+
+        token.refresh_from_db()
+        self.assertEqual(token.initial_sync_status, "pending")
+        self.assertEqual(token.initial_sync_task_id, "task-123")
+        apply_async_mock.assert_called_once_with(args=[token.id, 30])
+
+
+class MissingTokenSyncTests(TestCase):
+    @patch("api_tokens.services.process_single_user_token.apply_async")
+    def test_missing_sync_uses_exact_gap_instead_of_initial_window(self, apply_async_mock):
+        apply_async_mock.return_value.id = "backfill-task-123"
+        now = timezone.make_aware(datetime(2026, 7, 20, 13, 58))
+        user = User.objects.create_user(username="backfill-user")
+        token = UserWBToken.objects.create(
+            user=user,
+            token_name="Основной",
+            wb_api_token=make_wb_token(),
+            articul_numbers=[12345678],
+            articles_synced_at=now - timedelta(days=3),
+            initial_sync_status="completed",
+        )
+        from catalog.services import sync_token_catalog
+
+        cabinet = sync_token_catalog(token)
+        cabinet.last_synced_at = now - timedelta(days=3, hours=2, minutes=18)
+        cabinet.save(update_fields=["last_synced_at"])
+
+        token, task, gap = schedule_token_missing_sync(token.id, now=now)
+
+        self.assertEqual(task.id, "backfill-task-123")
+        self.assertEqual(gap.elapsed_label, "74 ч 18 мин")
+        self.assertEqual(gap.missing_days, 3)
+        self.assertEqual(gap.date_from.isoformat(), "2026-07-17")
+        self.assertEqual(gap.date_to.isoformat(), "2026-07-19")
+        apply_async_mock.assert_called_once_with(
+            args=[token.id, 3],
+            kwargs={"date_from": "2026-07-17", "date_to": "2026-07-19"},
+        )
+        token.refresh_from_db()
+        self.assertEqual(token.initial_sync_status, "pending")
+
+        with self.assertRaises(TokenSyncAlreadyRunning):
+            schedule_token_missing_sync(token.id, now=now)
+
+    def test_sync_gap_reports_real_hours_and_minutes(self):
+        now = timezone.make_aware(datetime(2026, 7, 20, 13, 58))
+        token = type(
+            "Token",
+            (),
+            {
+                "cabinet": type("Cabinet", (), {"last_synced_at": now - timedelta(hours=73, minutes=18)})(),
+                "articles_synced_at": None,
+                "initial_sync_completed_at": None,
+                "created_at": now,
+            },
+        )()
+
+        gap = token_sync_gap(token, now=now)
+
+        self.assertTrue(gap.is_stale)
+        self.assertEqual(gap.elapsed_label, "73 ч 18 мин")
+        self.assertEqual(gap.missing_days, 3)
+
+    def test_orphaned_running_sync_becomes_retryable_after_timeout(self):
+        now = timezone.make_aware(datetime(2026, 7, 24, 10, 0))
+        user = User.objects.create_user(username="stale-sync-user")
+        token = UserWBToken.objects.create(
+            user=user,
+            token_name="Основной",
+            wb_api_token=make_wb_token(),
+            articul_numbers=[12345678],
+            initial_sync_status="running",
+            initial_sync_started_at=now - timedelta(minutes=31),
+        )
+
+        changed = reconcile_stale_token_sync(token, now=now)
+
+        self.assertTrue(changed)
+        token.refresh_from_db()
+        self.assertEqual(token.initial_sync_status, "failed")
+        self.assertIn("не завершилась за 30 минут", token.initial_sync_error)
+        self.assertEqual(token.initial_sync_completed_at, now)
+
+    def test_recent_running_sync_is_not_interrupted(self):
+        now = timezone.make_aware(datetime(2026, 7, 24, 10, 0))
+        user = User.objects.create_user(username="active-sync-user")
+        token = UserWBToken.objects.create(
+            user=user,
+            token_name="Основной",
+            wb_api_token=make_wb_token(),
+            articul_numbers=[12345678],
+            initial_sync_status="running",
+            initial_sync_started_at=now - timedelta(minutes=10),
+        )
+
+        changed = reconcile_stale_token_sync(token, now=now)
+
+        self.assertFalse(changed)
+        token.refresh_from_db()
+        self.assertEqual(token.initial_sync_status, "running")
+
+
+class MissingTokenSyncApiTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_superuser(username="sync-api-user", password="test-password")
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        self.token = UserWBToken.objects.create(
+            user=self.user,
+            token_name="Основной",
+            wb_api_token=make_wb_token(),
+            articul_numbers=[12345678],
+            articles_synced_at=timezone.now() - timedelta(days=3),
+            initial_sync_status="completed",
+        )
+        from catalog.services import sync_token_catalog
+
+        self.cabinet = sync_token_catalog(self.token)
+        self.cabinet.last_synced_at = timezone.now() - timedelta(days=3)
+        self.cabinet.save(update_fields=["last_synced_at"])
+
+    @patch("api_tokens.services.process_single_user_token.apply_async")
+    @patch("glado_project.frontend_api.check_redis_connection", return_value=True)
+    def test_stale_token_can_sync_only_the_missing_dates(self, _redis_mock, apply_async_mock):
+        apply_async_mock.return_value.id = "api-backfill-task"
+
+        response = self.client.post(f"/api/frontend/tokens/{self.token.id}/sync-missing/")
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["missing_days"], 3)
+        self.assertEqual(response.json()["task_id"], "api-backfill-task")
+        apply_async_mock.assert_called_once_with(
+            args=[self.token.id, 3],
+            kwargs={
+                "date_from": response.json()["date_from"],
+                "date_to": response.json()["date_to"],
+            },
+        )
+
+    @patch("glado_project.frontend_api.check_redis_connection", return_value=True)
+    def test_recent_token_does_not_start_redundant_backfill(self, _redis_mock):
+        self.cabinet.last_synced_at = timezone.now() - timedelta(hours=24)
+        self.cabinet.save(update_fields=["last_synced_at"])
+
+        response = self.client.post(f"/api/frontend/tokens/{self.token.id}/sync-missing/")
+
+        self.assertEqual(response.status_code, 409)
+
+
+class TokenSellerIDPersistenceTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_superuser(
+            username="seller-id-user",
+            email="seller-id@example.test",
+            password="test-password",
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    @patch("glado_project.frontend_api.schedule_token_initial_sync", return_value=None)
+    @patch("glado_project.frontend_api.resolve_wb_seller_id_from_token_value", return_value="seller-uuid-from-wb")
+    @patch("glado_project.frontend_api.get_all_wb_articles", return_value=[12345678])
+    @patch("glado_project.frontend_api.check_redis_connection", return_value=True)
+    def test_seller_id_is_saved_when_token_is_created(
+        self,
+        _redis_mock,
+        _articles_mock,
+        seller_id_mock,
+        _sync_mock,
+    ):
+        response = self.client.post(
+            "/api/frontend/tokens/",
+            {
+                "api_token_wb": make_wb_token(),
+                "token_name": "Основной",
+                "has_jem": False,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        token = UserWBToken.objects.get(user=self.user, token_name="Основной")
+        self.assertEqual(token.seller_id, "seller-uuid-from-wb")
+        self.assertEqual(token.articul_numbers, [12345678])
+        seller_id_mock.assert_called_once_with(token.wb_api_token)
+
+    @patch("glado_project.frontend_api.schedule_token_initial_sync")
+    @patch("glado_project.frontend_api.resolve_wb_seller_id_from_token_value", return_value="limited-seller")
+    @patch("glado_project.frontend_api.get_all_wb_articles")
+    @patch("glado_project.frontend_api.check_redis_connection", return_value=True)
+    def test_partial_token_without_articles_is_saved_without_data_sync(
+        self,
+        _redis_mock,
+        articles_mock,
+        _seller_id_mock,
+        sync_mock,
+    ):
+        response = self.client.post(
+            "/api/frontend/tokens/",
+            {
+                "api_token_wb": make_wb_token(categories=["Аналитика"]),
+                "token_name": "Ограниченный",
+                "has_jem": False,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertIn("ограниченными правами", response.json()["message"])
+        self.assertTrue(response.json()["warning"])
+        token = UserWBToken.objects.get(user=self.user, token_name="Ограниченный")
+        self.assertEqual(token.initial_sync_status, "completed")
+        self.assertTrue(response.json()["token"]["permission_bypass"])
+        self.assertIn("autobidder", response.json()["token"]["capabilities"])
+        self.assertEqual(
+            response.json()["token"]["feature_missing_permissions"]["autobidder"],
+            ["Продвижение"],
+        )
+        articles_mock.assert_not_called()
+        sync_mock.assert_not_called()
+
+    def test_superuser_can_open_tool_with_partial_token(self):
+        token = UserWBToken.objects.create(
+            user=self.user,
+            token_name="Только аналитика",
+            wb_api_token=make_wb_token(categories=["Аналитика"]),
+            token_permissions=["Аналитика"],
+        )
+
+        response = self.client.get(f"/api/frontend/tools/autobidder/rules/?token_id={token.id}")
+
+        self.assertEqual(response.status_code, 200, response.content)
+
+    def test_regular_user_is_still_rejected_for_partial_token(self):
+        user = User.objects.create_user(username="regular-token-user", password="test-password")
+        UserProfile.objects.create(user=user, subscription_plan="advanced")
+        Subscription.objects.create(
+            user=user,
+            plan="advanced",
+            is_active=True,
+            end_date=timezone.now() + timedelta(days=30),
+        )
+        token = UserWBToken.objects.create(
+            user=user,
+            token_name="Только аналитика",
+            wb_api_token=make_wb_token(categories=["Аналитика"]),
+            token_permissions=["Аналитика"],
+        )
+        self.client.force_authenticate(user)
+
+        response = self.client.get(f"/api/frontend/tools/autobidder/rules/?token_id={token.id}")
+
+        self.assertEqual(response.status_code, 403)
+        message = response.json().get("detail") or response.json().get("error", "")
+        self.assertIn("недостаточно прав", message)
+        self.assertIn(token.token_name, message)
+
+    @patch("glado_project.frontend_api.schedule_token_initial_sync")
+    @patch("glado_project.frontend_api.resolve_wb_seller_id_from_token_value", return_value="seller-uuid")
+    @patch("glado_project.frontend_api.get_all_wb_articles")
+    def test_partial_token_update_preserves_articles_and_schedules_available_sync(
+        self,
+        articles_mock,
+        _seller_id_mock,
+        sync_mock,
+    ):
+        token = UserWBToken.objects.create(
+            user=self.user,
+            token_name="Основной",
+            wb_api_token=make_wb_token(),
+            articul_numbers=["1001", "1002"],
+            seller_id="seller-uuid",
+            token_permissions=list(WB_TOKEN_CATEGORY_BITS),
+        )
+        partial_value = make_wb_token(
+            categories=["Аналитика", "Статистика", "Продвижение"],
+            read_only=True,
+        )
+
+        response = self.client.put(
+            f"/api/frontend/tokens/{token.id}/",
+            {"api_token_wb": partial_value, "has_jem": False},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        token.refresh_from_db()
+        self.assertEqual(token.articul_numbers, ["1001", "1002"])
+        self.assertEqual(token.wb_api_token, partial_value)
+        self.assertTrue(response.json()["initial_sync_scheduled"])
+        articles_mock.assert_not_called()
+        sync_mock.assert_called_once_with(token)
+
+    @patch("glado_project.frontend_api.schedule_token_initial_sync")
+    @patch(
+        "glado_project.frontend_api.resolve_wb_seller_id_from_token_value",
+        side_effect=WBAPIError("unauthorized", status_code=401),
+    )
+    @patch(
+        "glado_project.frontend_api.get_all_wb_articles",
+        side_effect=WBAPIError("unauthorized", status_code=401),
+    )
+    def test_rejected_wb_connection_does_not_prevent_token_update(
+        self,
+        _articles_mock,
+        _seller_id_mock,
+        sync_mock,
+    ):
+        token = UserWBToken.objects.create(
+            user=self.user,
+            token_name="Основной",
+            wb_api_token=make_wb_token(),
+            articul_numbers=["1001"],
+            token_permissions=list(WB_TOKEN_CATEGORY_BITS),
+        )
+        replacement = make_wb_token(read_only=True)
+
+        response = self.client.put(
+            f"/api/frontend/tokens/{token.id}/",
+            {"api_token_wb": replacement, "has_jem": False},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        token.refresh_from_db()
+        self.assertEqual(token.wb_api_token, replacement)
+        self.assertIn("отклонил авторизацию", token.last_auth_error)
+        self.assertTrue(response.json()["warning"])
+        sync_mock.assert_not_called()

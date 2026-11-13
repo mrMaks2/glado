@@ -2,19 +2,25 @@ from django.contrib.auth.models import User as AuthUser
 from django.db import models
 from django.utils import timezone
 
+from .plans import PLAN_CHOICES
+
 class UserProfile(models.Model):
-    SUB_PLANS = (
-        ('free', 'Бесплатный'), 
-        ('beginner', 'Базовый'), 
-        ('advanced', 'Премиум'), 
-        ('expired', 'Истекший')
-    )
+    # Kept for compatibility with existing migrations and admin/forms. Access
+    # decisions must use Subscription through accounts.entitlements.
+    SUB_PLANS = PLAN_CHOICES
 
     user = models.OneToOneField(AuthUser, on_delete=models.CASCADE, related_name='profile')
     subscription_plan = models.CharField(max_length=20, choices=SUB_PLANS, default='free', verbose_name='Тариф подписки')
     user_agreement = models.BooleanField(default=False, verbose_name='Пользовательское соглашение')
     is_active = models.BooleanField(default=True, verbose_name='Активность пользователя')
     subscription_end = models.DateTimeField(null=True, blank=True, verbose_name='Окончание подписки')
+    email_verified_at = models.DateTimeField(null=True, blank=True, verbose_name='Email подтверждён')
+    email_verification_pending = models.BooleanField(default=False, verbose_name='Ожидает подтверждения email')
+    pending_email = models.EmailField(blank=True, default='', verbose_name='Новый email ожидает подтверждения')
+    agreement_version = models.CharField(max_length=40, blank=True, default='', verbose_name='Версия документов')
+    agreement_accepted_at = models.DateTimeField(null=True, blank=True, verbose_name='Документы приняты')
+    agreement_ip = models.GenericIPAddressField(null=True, blank=True, verbose_name='IP принятия документов')
+    agreement_user_agent = models.TextField(blank=True, default='', verbose_name='User-Agent принятия документов')
 
     class Meta:
         verbose_name = "Профиль пользователя"
@@ -32,6 +38,10 @@ class Subscription(models.Model):
     start_date = models.DateTimeField(auto_now_add=True, verbose_name='Начало подписки')
     end_date = models.DateTimeField(verbose_name='Окончание подписки')
     is_active = models.BooleanField(default=True, verbose_name='Активна')
+    auto_renew = models.BooleanField(default=False, verbose_name='Автопродление')
+    cancel_at_period_end = models.BooleanField(default=False, verbose_name='Отключить в конце периода')
+    next_plan = models.CharField(max_length=20, choices=PLAN_CHOICES, null=True, blank=True, verbose_name='Следующий тариф')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='Обновлена')
     
     class Meta:
         verbose_name = "Подписка"
@@ -90,26 +100,15 @@ class User(AuthUser):
             return None
             
     def has_active_subscription(self):
-        """Проверяет есть ли активная подписка"""
-        # Проверяем через модель Subscription
-        try:
-            subscription = self.subscription
-            if subscription and subscription.is_active:
-                return subscription.end_date > timezone.now()
-        except Subscription.DoesNotExist:
-            pass
-        
-        # Дополнительная проверка через профиль
-        profile = self.profile
-        if profile.subscription_end:
-            return (profile.subscription_end > timezone.now() and 
-                    profile.subscription_plan not in ['free', 'expired'])
-        
-        return False
+        """Check the canonical Subscription record, never the profile cache."""
+        from .entitlements import has_entitlement
+
+        return has_entitlement(self)
 
     def can_access_premium_features(self):
-        """Метод для проверки доступа к премиум функциям"""
-        return self.has_active_subscription() or self.subscription_plan not in ['free', 'expired']
+        from .entitlements import has_entitlement
+
+        return has_entitlement(self)
     
 
 class TrafficSource(models.Model):
@@ -126,10 +125,11 @@ class TrafficSource(models.Model):
     utm_content = models.CharField(max_length=100, blank=True, null=True, verbose_name='Контент')
     
     # Дополнительные данные
-    referer = models.URLField(blank=True, null=True, verbose_name='URL предыдущей страницы')
-    landing_page = models.URLField(verbose_name='Целевая страница входа')
+    referer = models.URLField(max_length=2048, blank=True, null=True, verbose_name='URL предыдущей страницы')
+    landing_page = models.URLField(max_length=2048, verbose_name='Целевая страница входа')
     ip_address = models.GenericIPAddressField(blank=True, null=True, verbose_name='IP адрес')
     user_agent = models.TextField(blank=True, null=True, verbose_name='User Agent')
+    is_human = models.BooleanField(default=False, verbose_name='Реальный посетитель')
     
     # Временные метки
     first_visit = models.DateTimeField(auto_now_add=True, verbose_name='Первый визит')
@@ -146,6 +146,20 @@ class TrafficSource(models.Model):
             models.Index(fields=['utm_source', 'utm_medium']),
             models.Index(fields=['first_visit']),
             models.Index(fields=['converted']),
+            models.Index(fields=['is_human', 'first_visit']),
+            models.Index(fields=['is_human', 'last_activity']),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['visitor_id'],
+                condition=models.Q(visitor_id__isnull=False),
+                name='unique_traffic_visitor_id',
+            ),
+            models.UniqueConstraint(
+                fields=['user'],
+                condition=models.Q(user__isnull=False),
+                name='unique_traffic_user',
+            ),
         ]
     
     def __str__(self):

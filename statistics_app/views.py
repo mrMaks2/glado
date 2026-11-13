@@ -10,7 +10,6 @@ from common.decorators import subscription_required
 from django.core.cache import cache
 import hashlib
 import json
-from django_redis import get_redis_connection
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.views')
@@ -258,7 +257,7 @@ def make_stats_cache_key(user_id, queryset, date_start, date_end):
     key_hash = hashlib.md5(raw.encode()).hexdigest()[:16]
 
     # Сам ключ
-    return f"stats_u{user_id}_{key_hash}"
+    return f"stats_u{user_id}_v2_{key_hash}"
 
 
 def prepare_statistics_data(queryset, date_start, date_end):
@@ -347,7 +346,7 @@ def prepare_statistics_data(queryset, date_start, date_end):
             stats_data['totals'][metric_type]['orders_count'] += metrics.get('orders_count', 0)
             stats_data['totals'][metric_type]['orders_sum'] += metrics.get('orders_sum', 0)
             stats_data['totals'][metric_type]['buyouts_count'] += metrics.get('buyouts_count', 0)
-            stats_data['totals'][metric_type]['buyouts_sum'] += metrics.get('buyouts_sum', 0)
+            _add_nullable_metric(stats_data['totals'][metric_type], 'buyouts_sum', metrics.get('buyouts_sum', 0))
             stats_data['totals'][metric_type]['organic_orders_count'] += metrics.get('organic_orders_count', 0)
             stats_data['totals'][metric_type]['organic_orders_sum'] += metrics.get('organic_orders_sum', 0)
     
@@ -427,10 +426,10 @@ def prepare_statistics_data(queryset, date_start, date_end):
             total['drr_orders'] = 0
         
         # ДРР от выкупов = затраты / сумма выкупов * 100
-        if total['buyouts_sum'] > 0:
+        if total['buyouts_sum'] is not None and total['buyouts_sum'] > 0:
             total['drr_buyouts'] = round((total['ad_cost'] / total['buyouts_sum']) * 100, 2)
         else:
-            total['drr_buyouts'] = 0
+            total['drr_buyouts'] = None if total['buyouts_sum'] is None else 0
         
         # Средняя цена заказа = общая сумма заказов / количество заказов
         if total['orders_count'] > 0:
@@ -476,7 +475,7 @@ def prepare_statistics_data(queryset, date_start, date_end):
                 article_totals[metric_type]['orders_count'] += metrics.get('orders_count', 0)
                 article_totals[metric_type]['orders_sum'] += metrics.get('orders_sum', 0)
                 article_totals[metric_type]['buyouts_count'] += metrics.get('buyouts_count', 0)
-                article_totals[metric_type]['buyouts_sum'] += metrics.get('buyouts_sum', 0)
+                _add_nullable_metric(article_totals[metric_type], 'buyouts_sum', metrics.get('buyouts_sum', 0))
         
         # Теперь пересчитываем процентные показатели на основе суммарных значений
         for metric_type in ['all', 'search', 'rack']:
@@ -554,10 +553,10 @@ def prepare_statistics_data(queryset, date_start, date_end):
                 total['drr_orders'] = 0
             
             # ДРР от выкупов = затраты / сумма выкупов * 100
-            if total['buyouts_sum'] > 0:
+            if total['buyouts_sum'] is not None and total['buyouts_sum'] > 0:
                 total['drr_buyouts'] = round((total['ad_cost'] / total['buyouts_sum']) * 100, 2)
             else:
-                total['drr_buyouts'] = 0
+                total['drr_buyouts'] = None if total['buyouts_sum'] is None else 0
             
             # Средняя цена заказа = общая сумма заказов / количество заказов
             if total['orders_count'] > 0:
@@ -580,6 +579,13 @@ def prepare_statistics_data(queryset, date_start, date_end):
     
     return stats_data
 
+def _add_nullable_metric(target, field, value):
+    if value is None or target[field] is None:
+        target[field] = None
+    else:
+        target[field] += value
+
+
 def calculate_detailed_metrics(stat, metric_type):
     """Расчет всех метрик для конкретного типа данных"""
     metrics = {}
@@ -592,7 +598,8 @@ def calculate_detailed_metrics(stat, metric_type):
         metrics['orders_sum'] = stat.total_sum_orders or 0
         metrics['avg_order_price'] = round(metrics['orders_sum'] / metrics['orders_count'], 2) if metrics['orders_count'] > 0 else 0
         metrics['buyouts_count'] = stat.buyouts_num or 0
-        metrics['buyouts_sum'] = stat.buyouts_sum or 0
+        metrics['buyouts_sum'] = float(stat.buyouts_sum) if stat.buyouts_sum is not None else None
+        metrics['buyouts_missing_price_count'] = stat.buyouts_missing_price_count
         metrics['views'] = stat.total_views or 0
         metrics['clicks'] = stat.total_clicks or 0
         metrics['basket'] = stat.total_basket or 0
@@ -672,7 +679,8 @@ def calculate_detailed_metrics(stat, metric_type):
     metrics['drr_orders'] = round((metrics.get('ad_cost', 0) / metrics.get('orders_sum', 1)) * 100, 2) if metrics.get('orders_sum', 0) > 0 else 0
     metrics['drr_ad_orders'] = round((metrics.get('ad_cost', 0) / metrics.get('ad_orders_sum', 1)) * 100, 2) if metrics.get('ad_orders_sum', 0) > 0 else 0
     metrics['drr_organic_orders'] = round((metrics.get('ad_cost', 0) / metrics.get('organic_orders_sum', 1)) * 100, 2) if metrics.get('organic_orders_sum', 0) > 0 else 0
-    metrics['drr_buyouts'] = round((metrics.get('ad_cost', 0) / metrics.get('buyouts_sum', 1)) * 100, 2) if metrics.get('buyouts_sum', 0) > 0 else 0
+    buyouts_sum = metrics.get('buyouts_sum', 0)
+    metrics['drr_buyouts'] = None if buyouts_sum is None else (round(metrics.get('ad_cost', 0) / buyouts_sum * 100, 2) if buyouts_sum > 0 else 0)
     
     return metrics
 
@@ -692,15 +700,13 @@ def get_russian_day_name(date_obj):
 
 def invalidate_user_stats_cache(user_id):
     """Удаляет все кеши статистики для пользователя"""
-    try:
-        conn = get_redis_connection("default")
-        pattern = f"*stats_u{user_id}_*"
-        keys = conn.keys(pattern)
-        if keys:
-            conn.delete(*keys)
-            logger.info(f"Deleted {len(keys)} cache keys for user {user_id}")
-    except Exception as e:
-        logger.error(f"Error invalidating cache for user {user_id}: {e}")
+    delete_pattern = getattr(cache, "delete_pattern", None)
+    if not callable(delete_pattern):
+        # LocMemCache is used in tests/local demos and has no safe key scan.
+        return 0
+    deleted = delete_pattern(f"*stats_u{user_id}_*")
+    logger.info("Deleted %s cache keys for user %s", deleted, user_id)
+    return deleted
 
 def restore_defaultdicts_from_cache(cached_data):
     """Восстанавливает defaultdict структуры из кешированных данных"""

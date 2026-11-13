@@ -1,6 +1,7 @@
 from django import forms
 from django.core.exceptions import ValidationError
 from api_tokens.models import UserWBToken
+from common.wb_api import normalize_wb_token_value
 
 
 class UserWbAPITokenForm(forms.Form):
@@ -24,6 +25,12 @@ class UserWbAPITokenForm(forms.Form):
         required=False,
         help_text='Если подписки нет — соберем воронку только за последнюю неделю. Если есть - за месяц.'
     )
+
+    def clean_api_token_wb(self):
+        token_value = normalize_wb_token_value(self.cleaned_data.get("api_token_wb"))
+        if not token_value:
+            raise ValidationError("Введите Basic Token WB API.")
+        return token_value
 
     def clean(self):
         cleaned_data = super().clean()
@@ -59,7 +66,9 @@ class UserWbAPITokenEditForm(forms.Form):
         super().__init__(*args, **kwargs)
 
     def clean_api_token_wb(self):
-        api_token_wb = self.cleaned_data.get('api_token_wb')
+        api_token_wb = normalize_wb_token_value(self.cleaned_data.get('api_token_wb'))
+        if not api_token_wb:
+            raise ValidationError("Введите Basic Token WB API.")
         
         if self.token_instance and self.token_instance.user:
             # Проверяем, не используется ли уже этот токен у других активных токенов пользователя

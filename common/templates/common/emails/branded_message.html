@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="supported-color-schemes" content="light">
+  <title>{{ title }}</title>
+  <style>
+    @media only screen and (max-width: 640px) {
+      .email-shell { padding: 16px 8px !important; }
+      .email-card { border-radius: 16px !important; }
+      .email-header { padding: 22px 20px !important; }
+      .email-content { padding: 28px 20px 24px !important; }
+      .email-footer { padding: 20px !important; }
+      .email-button { display: block !important; text-align: center !important; }
+    }
+  </style>
+</head>
+<body style="margin:0; padding:0; background:#f3f2f6; color:#171421; font-family:Arial, Helvetica, sans-serif;">
+  <div style="display:none; max-height:0; overflow:hidden; opacity:0; color:transparent;">
+    {{ preheader }}
+  </div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%; background:#f3f2f6;">
+    <tr>
+      <td class="email-shell" align="center" style="padding:32px 12px;">
+        <table role="presentation" class="email-card" width="600" cellspacing="0" cellpadding="0" border="0" style="width:100%; max-width:600px; overflow:hidden; background:#ffffff; border:1px solid #e3e0e9; border-radius:20px; box-shadow:0 12px 32px rgba(36,33,50,.08);">
+          <tr>
+            <td class="email-header" style="padding:24px 32px; background:#242132; border-bottom:4px solid #ff8fda;">
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td style="padding-right:12px; vertical-align:middle;">
+                    <img src="{{ logo_url }}" width="48" height="48" alt="GlaDO" style="display:block; width:48px; height:48px; border:0; border-radius:12px;">
+                  </td>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:24px; line-height:26px; font-weight:800; letter-spacing:.2px; color:#ffffff;">GlaDO</div>
+                    <div style="font-size:11px; line-height:15px; font-weight:800; letter-spacing:2.2px; color:#ff8fda;">SYSTEM</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td class="email-content" style="padding:36px 32px 30px;">
+              <div style="display:inline-block; margin:0 0 14px; padding:6px 10px; border-radius:999px; background:#f8e9f5; color:#8f3474; font-size:12px; line-height:16px; font-weight:700;">
+                Уведомление сервиса
+              </div>
+              <h1 style="margin:0 0 20px; color:#171421; font-size:28px; line-height:34px; font-weight:800;">{{ title }}</h1>
+              {% if greeting %}
+                <p style="margin:0 0 16px; color:#302c3d; font-size:16px; line-height:25px;">{{ greeting }}</p>
+              {% endif %}
+              {% for paragraph in paragraphs %}
+                <p style="margin:0 0 16px; color:#514b60; font-size:16px; line-height:25px;">{{ paragraph|linebreaksbr }}</p>
+              {% endfor %}
+              {% if action_url and action_label %}
+                <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:26px 0 22px;">
+                  <tr>
+                    <td style="border-radius:12px; background:#ff8fda;">
+                      <a class="email-button" href="{{ action_url }}" style="display:inline-block; padding:14px 22px; color:#241f2f; font-size:16px; line-height:20px; font-weight:800; text-decoration:none; border-radius:12px;">{{ action_label }}</a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:0 0 18px; color:#777083; font-size:12px; line-height:18px;">
+                  Если кнопка не открывается, скопируйте ссылку в браузер:<br>
+                  <a href="{{ action_url }}" style="color:#9a3f80; text-decoration:underline; word-break:break-all;">{{ action_url }}</a>
+                </p>
+              {% endif %}
+              {% if note %}
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:22px;">
+                  <tr>
+                    <td style="padding:14px 16px; background:#f2edff; border-left:4px solid #c16ffb; border-radius:10px; color:#554c68; font-size:13px; line-height:20px;">
+                      {{ note|linebreaksbr }}
+                    </td>
+                  </tr>
+                </table>
+              {% endif %}
+            </td>
+          </tr>
+          <tr>
+            <td class="email-footer" style="padding:22px 32px; background:#f8f7fa; border-top:1px solid #ebe8ef; color:#7a7484; font-size:12px; line-height:19px;">
+              Это автоматическое письмо от GlaDO System. Отвечать на него не нужно.<br>
+              <a href="{{ frontend_url }}" style="color:#9a3f80; text-decoration:none;">Перейти в GlaDO System</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

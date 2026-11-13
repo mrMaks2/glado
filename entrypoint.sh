@@ -1,32 +1,20 @@
-#!/bin/bash
+#!/bin/sh
 
-set -e  # Выход при ошибке
+set -eu
 
-# Ожидание доступности базы данных
-echo "Waiting for database..."
-while ! nc -z db 5432; do
-  sleep 1
-done
-echo "Database started"
+if [ "${RUN_MIGRATIONS:-false}" = "true" ]; then
+  echo "Waiting for database ${DB_HOST:-db}:${DB_PORT:-5432}..."
+  while ! nc -z "${DB_HOST:-db}" "${DB_PORT:-5432}"; do
+    sleep 1
+  done
 
-# Проверка доступности БД через Django
-echo "Checking database connection..."
-until python manage.py check --database default 2>/dev/null; do
-  echo "Database not ready, waiting..."
-  sleep 2
-done
+  echo "Applying database migrations..."
+  python manage.py migrate --noinput
+fi
 
-# Создание миграций только если есть изменения
-echo "Checking for migrations..."
-python manage.py makemigrations --check --dry-run || {
-  echo "Creating migrations..."
-  python manage.py makemigrations
-}
+if [ "${RUN_COLLECTSTATIC:-false}" = "true" ]; then
+  echo "Collecting static files..."
+  python manage.py collectstatic --noinput
+fi
 
-# Применение миграций
-echo "Applying migrations..."
-python manage.py migrate
-
-# Запуск основного процесса
-echo "Starting application..."
 exec "$@"

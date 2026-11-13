@@ -26,15 +26,15 @@ class UserAdmin(BaseUserAdmin):
 
 @admin.register(UserProfile)
 class UserProfileAdmin(admin.ModelAdmin):
-    list_display = ('user', 'subscription_plan', 'user_agreement', 'is_active', 'subscription_end')
-    search_fields = ('user__username',)
-    list_filter = ('subscription_plan', 'is_active', 'user_agreement')
+    list_display = ('user', 'subscription_plan', 'pending_email', 'user_agreement', 'is_active', 'email_verified_at', 'email_verification_pending', 'subscription_end')
+    search_fields = ('user__username', 'user__email', 'pending_email')
+    list_filter = ('subscription_plan', 'is_active', 'user_agreement', 'email_verification_pending', 'email_verified_at')
 
 @admin.register(TrafficSource)
 class TrafficSourceAdmin(admin.ModelAdmin):
-    list_display = ['user', 'utm_source', 'utm_medium', 'converted', 'first_visit']
-    list_filter = ['utm_source', 'utm_medium', 'converted', 'first_visit']
-    search_fields = ['user__username', 'utm_source', 'utm_campaign']
+    list_display = ['user', 'utm_source', 'utm_medium', 'is_human', 'converted', 'first_visit']
+    list_filter = ['is_human', 'utm_source', 'utm_medium', 'converted', 'first_visit']
+    search_fields = ['user__username', 'visitor_id', 'utm_source', 'utm_campaign']
     readonly_fields = ['first_visit', 'last_activity']
     
     def get_queryset(self, request):

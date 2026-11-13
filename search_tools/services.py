@@ -1,10 +1,21 @@
+import random
+import time
+
 import requests
+from common.wb_transport import simulator_url, wb_transport_url
 from django.utils import timezone
 
 from .models import SeoTrackingRule, SeoTrackingSnapshot
 
 
 WB_SEARCH_URL = "https://search.wb.ru/exactmatch/ru/common/v18/search"
+SEO_MAX_KEYWORDS = 25
+SEO_REQUEST_TIMEOUT = 12
+SEO_REQUEST_RETRIES = 3
+SEO_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+)
 
 
 def normalize_keywords(value):
@@ -23,7 +34,15 @@ def normalize_keywords(value):
         if text and key not in seen:
             seen.add(key)
             keywords.append(text)
-    return keywords
+    return keywords[:SEO_MAX_KEYWORDS]
+
+
+def boolean_value(value, default=False):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
 def serialize_seo_rule(rule):
@@ -36,6 +55,10 @@ def serialize_seo_rule(rule):
         "keywords": rule.keywords or [],
         "is_enabled": rule.is_enabled,
         "max_pages": rule.max_pages,
+        "region_name": rule.region_name,
+        "destination": rule.destination,
+        "last_status": rule.last_status,
+        "last_error": rule.last_error,
         "last_run_at": rule.last_run_at,
         "updated_at": rule.updated_at,
     }
@@ -47,69 +70,130 @@ def upsert_seo_rule(user, token, data):
         raise ValueError("Укажите артикул WB для SEO-трекинга")
 
     name = data.get("name") or "SEO-трекинг WB"
-    rule, _ = SeoTrackingRule.objects.get_or_create(
-        user=user,
-        token=token,
-        article_id=article_id,
-        name=name,
-    )
+    rule_id = data.get("id") or data.get("rule_id")
+    if rule_id:
+        rule = SeoTrackingRule.objects.get(pk=rule_id, user=token.user, token=token)
+        rule.article_id = article_id
+        rule.name = str(name).strip()[:120]
+    else:
+        rule, _ = SeoTrackingRule.objects.get_or_create(
+            user=token.user,
+            token=token,
+            article_id=article_id,
+            name=name,
+        )
     rule.keywords = normalize_keywords(data.get("keywords"))
-    rule.is_enabled = bool(data.get("is_enabled"))
+    rule.is_enabled = boolean_value(data.get("is_enabled"), rule.is_enabled)
     rule.max_pages = max(1, min(10, int(data.get("max_pages") or rule.max_pages or 3)))
+    rule.region_name = str(data.get("region_name") or rule.region_name or "Москва").strip()[:120]
+    destination = str(data.get("destination") or rule.destination or "-1257786").strip()
+    if not destination.lstrip("-").isdigit() or len(destination) > 40:
+        raise ValueError("Код региона WB должен быть числом")
+    rule.destination = destination
     rule.save()
     return rule
 
 
-def find_article_rank(keyword, article_id, *, max_pages=3):
-    article_text = str(article_id)
-    for page in range(1, max_pages + 1):
-        response = requests.get(
-            WB_SEARCH_URL,
-            params={
-                "query": keyword,
-                "page": page,
-                "resultset": "catalog",
-                "curr": "rub",
-                "dest": "-1257786",
-                "spp": "30",
-            },
-            timeout=30,
-        )
-        if response.status_code >= 400:
-            raise ValueError(f"WB search returned {response.status_code}")
-        data = response.json()
-        products = ((data.get("data") or {}).get("products") or [])
-        for index, product in enumerate(products, start=1):
-            nm_id = str(product.get("id") or product.get("nmId") or "")
-            if nm_id == article_text:
-                return {
-                    "rank": (page - 1) * len(products) + index,
+def _search_page(session, keyword, page, destination):
+    last_error = None
+    for attempt in range(SEO_REQUEST_RETRIES):
+        try:
+            response = session.get(
+                wb_transport_url(WB_SEARCH_URL),
+                **({"allow_redirects": False} if simulator_url() else {}),
+                params={
+                    "query": keyword,
                     "page": page,
-                    "position": index,
-                    "raw_payload": {"name": product.get("name"), "brand": product.get("brand")},
-                }
+                    "resultset": "catalog",
+                    "curr": "rub",
+                    "dest": destination,
+                    "spp": "30",
+                },
+                headers={"User-Agent": SEO_USER_AGENT, "Accept": "application/json"},
+                timeout=SEO_REQUEST_TIMEOUT,
+            )
+            if response.status_code == 429 or response.status_code >= 500:
+                last_error = ValueError(f"WB search returned {response.status_code}")
+                if attempt < SEO_REQUEST_RETRIES - 1:
+                    retry_after = response.headers.get("Retry-After")
+                    try:
+                        delay = min(10, max(1, float(retry_after)))
+                    except (TypeError, ValueError):
+                        delay = min(5, 2**attempt)
+                    time.sleep(delay + random.uniform(0.05, 0.2))
+                    continue
+            if response.status_code >= 400:
+                raise ValueError(f"WB search returned {response.status_code}")
+            payload = response.json()
+            if not isinstance(payload, dict):
+                raise ValueError("WB search returned invalid JSON")
+            return payload
+        except (requests.RequestException, ValueError) as exc:
+            last_error = exc
+            if attempt < SEO_REQUEST_RETRIES - 1:
+                time.sleep(min(5, 2**attempt) + random.uniform(0.05, 0.2))
+                continue
+    raise ValueError(str(last_error or "WB search is unavailable"))
+
+
+def find_article_rank(keyword, article_id, *, max_pages=3, destination="-1257786"):
+    article_text = str(article_id)
+    rank_offset = 0
+    with requests.Session() as session:
+        for page in range(1, max_pages + 1):
+            data = _search_page(session, keyword, page, destination)
+            products = ((data.get("data") or {}).get("products") or [])
+            for index, product in enumerate(products, start=1):
+                nm_id = str(product.get("id") or product.get("nmId") or "")
+                if nm_id == article_text:
+                    return {
+                        "rank": rank_offset + index,
+                        "page": page,
+                        "position": index,
+                        "raw_payload": {"name": product.get("name"), "brand": product.get("brand")},
+                    }
+            rank_offset += len(products)
+            if not products:
+                break
     return {"rank": None, "page": None, "position": None, "raw_payload": {}}
 
 
 def run_seo_tracking_rule(rule):
     snapshots = []
-    for keyword in normalize_keywords(rule.keywords):
-        result = find_article_rank(keyword, rule.article_id, max_pages=rule.max_pages)
-        snapshot = SeoTrackingSnapshot.objects.create(
-            user=rule.user,
-            token=rule.token,
-            rule=rule,
-            article_id=rule.article_id,
-            keyword=keyword,
-            rank=result["rank"],
-            page=result["page"],
-            position=result["position"],
-            raw_payload=result.get("raw_payload", {}),
-        )
-        snapshots.append(snapshot)
-
-    rule.last_run_at = timezone.now()
-    rule.save(update_fields=["last_run_at", "updated_at"])
+    rule.last_status = "running"
+    rule.last_error = ""
+    rule.save(update_fields=["last_status", "last_error", "updated_at"])
+    try:
+        for keyword in normalize_keywords(rule.keywords):
+            result = find_article_rank(
+                keyword,
+                rule.article_id,
+                max_pages=rule.max_pages,
+                destination=rule.destination,
+            )
+            snapshot = SeoTrackingSnapshot.objects.create(
+                user=rule.user,
+                token=rule.token,
+                rule=rule,
+                article_id=rule.article_id,
+                keyword=keyword,
+                rank=result["rank"],
+                page=result["page"],
+                position=result["position"],
+                source="wb_search_unofficial",
+                region_name=rule.region_name,
+                destination=rule.destination,
+                raw_payload=result.get("raw_payload", {}),
+            )
+            snapshots.append(snapshot)
+        rule.last_status = "success"
+    except Exception as exc:
+        rule.last_status = "error"
+        rule.last_error = str(exc)[:2000]
+        raise
+    finally:
+        rule.last_run_at = timezone.now()
+        rule.save(update_fields=["last_status", "last_error", "last_run_at", "updated_at"])
     return [serialize_seo_snapshot(snapshot) for snapshot in snapshots]
 
 
@@ -122,12 +206,16 @@ def serialize_seo_snapshot(snapshot):
         "page": snapshot.page,
         "position": snapshot.position,
         "source": snapshot.source,
+        "region_name": snapshot.region_name,
+        "destination": snapshot.destination,
         "created_at": snapshot.created_at,
     }
 
 
 def latest_seo_snapshots(user, limit=50):
+    from common.wb_api import get_accessible_wb_tokens
+
     return [
         serialize_seo_snapshot(snapshot)
-        for snapshot in SeoTrackingSnapshot.objects.filter(user=user).select_related("token", "rule").order_by("-created_at")[:limit]
+        for snapshot in SeoTrackingSnapshot.objects.filter(token__in=get_accessible_wb_tokens(user)).select_related("token", "rule").order_by("-created_at")[:limit]
     ]

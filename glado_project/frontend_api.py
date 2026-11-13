@@ -1,7 +1,6 @@
 import hashlib
 import json
 import logging
-import time
 import uuid
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -11,9 +10,14 @@ import redis
 import requests
 from celery.result import AsyncResult
 from django.conf import settings
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, get_user_model, login, logout, update_session_auth_hash
+from django.contrib.auth.forms import SetPasswordForm
+from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
+from django.core.validators import validate_email
+from django.db import DatabaseError, transaction
+from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -24,16 +28,67 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.forms import UserLoginForm, UserRegistrationForm
-from accounts.models import Subscription, TrafficSource
-from accounts.utils.traffic_analysis import get_traffic_stats
+from accounts.entitlements import get_entitlement_context, has_entitlement, plan_limit
+from accounts.identity import user_avatar_initial, user_display_name
+from accounts.models import Subscription, UserProfile
+from accounts.plans import PLAN_DEFINITIONS, public_plan_catalog
+from accounts.services import (
+    EMAIL_VERIFICATION_RESEND_RESPONSE,
+    PASSWORD_RESET_RESPONSE,
+    email_action_allowed,
+    get_user_from_uid,
+    normalize_email,
+    revoke_user_refresh_tokens,
+    send_email_verification,
+    send_password_reset,
+)
+from accounts.tokens import email_verification_token_generator
+from accounts.utils.traffic_analysis import (
+    get_traffic_stats,
+    human_traffic_sources,
+    mark_visitor_converted,
+    normalize_period_days,
+)
+from accounts.utils.traffic_presence import (
+    ONLINE_WINDOW_SECONDS,
+    get_online_visitor_count,
+    touch_online_visitor,
+)
 from api_tokens.forms import UserWbAPITokenForm
 from api_tokens.models import UserWBToken
+from api_tokens.services import (
+    TokenSyncAlreadyRunning,
+    TokenSyncNotRequired,
+    reconcile_stale_token_sync,
+    schedule_token_initial_sync,
+    schedule_token_missing_sync,
+    token_sync_gap,
+)
+from catalog.services import normalized_article_ids, sync_token_catalog
+from catalog.wb_catalog import get_all_wb_articles, split_wb_catalog_result
 from leftovers.forms import StocksOrdersForm
 from leftovers.models import UserResidual
 from leftovers.views import prepare_report_data
 from payments.models import Payment as PaymentModel
+from payments.models import SubscriptionChange
+from payments.services import payment_quote, schedule_downgrade
 from payments.views import TBankPayment
-from common.wb_api import WBAPIError, get_user_wb_token, resolve_wb_seller_id_from_token_value, wb_request
+from common.frontend_api import HasBillingAccess, HasTaskManagementAccess, feature_permission
+from common.wb_api import (
+    WBAPIError,
+    GLADO_REQUIRED_TOKEN_CATEGORIES,
+    WB_FEATURE_TOKEN_REQUIREMENTS,
+    get_accessible_wb_tokens,
+    get_user_wb_token,
+    resolve_wb_seller_id_from_token_value,
+    validate_glado_wb_token,
+    wb_token_access_profile,
+)
+from workspaces.services import (
+    claim_pending_workspace_invitations,
+    workspace_switcher_context,
+)
+from workspaces.access import user_has_workspace_capability, workspace_billing_user
 from product_cards.services import (
     ProductCardAPIError,
     fetch_product_card,
@@ -44,8 +99,7 @@ from product_cards.services import (
     upload_product_media,
 )
 from statistics_app.forms import RabochkaForm, StatisticsForm
-from statistics_app.models import Statics, User
-from statistics_app.tasks import process_all_users_advertising_stats
+from statistics_app.models import Statics
 from statistics_app.views import (
     invalidate_user_stats_cache,
     prepare_statistics_data,
@@ -55,11 +109,10 @@ from trafic_statistic.views import (
     get_daily_traffic_stats,
     get_today_traffic_stats,
 )
+from workspaces.services import ensure_token_role
 
 logger = logging.getLogger("frontend_api")
-
-WB_PRODUCT_CARDS_LIST_URL = "https://content-api.wildberries.ru/content/v2/get/cards/list"
-
+AuthUser = get_user_model()
 
 REPORT_TYPE_CHOICES = [
     {"value": "stocks", "label": "Остатки по складам"},
@@ -68,6 +121,10 @@ REPORT_TYPE_CHOICES = [
     {"value": "needs", "label": "Потребности"},
     {"value": "turnover", "label": "Оборачиваемость"},
 ]
+
+
+class RegistrationEmailDeliveryError(RuntimeError):
+    """Rollback a registration when its mandatory verification mail cannot be queued."""
 
 PERIOD_MULTIPLIER_CHOICES = [
     {"value": 1, "label": "14 дней"},
@@ -108,37 +165,48 @@ def parse_payload(request):
     return request.POST.copy()
 
 
-def json_error(message, status=400, errors=None):
-    payload = {"success": False, "error": message}
+def json_error(message, status=400, errors=None, code="request_failed"):
+    payload = {"success": False, "error": message, "code": code}
     if errors:
         payload["errors"] = errors
     return JsonResponse(payload, status=status)
+
+
+def history_limit_error(user, *dates):
+    history_days = plan_limit(user, "history_days", default=0)
+    if history_days is None:
+        return None
+    earliest = timezone.localdate() - timedelta(days=max(int(history_days), 1) - 1)
+    requested_dates = [value for value in dates if value]
+    if requested_dates and min(requested_dates) < earliest:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": f"Тариф предоставляет историю за последние {history_days} дней",
+                "code": "plan_limit",
+                "earliest_available_date": earliest.isoformat(),
+            },
+            status=409,
+        )
+    return None
 
 
 def form_errors(form):
     return json_safe(json.loads(form.errors.as_json()))
 
 
+def first_form_error(form, default):
+    for field_name, errors in form.errors.items():
+        if not errors:
+            continue
+        message = str(errors[0])
+        field = form.fields.get(field_name)
+        return f"{field.label}: {message}" if field and field.label else message
+    return default
+
+
 def is_premium_user(user):
-    if not user or not user.is_authenticated:
-        return False
-    if user.is_staff or user.is_superuser:
-        return True
-
-    try:
-        subscription = getattr(user, "subscription", None)
-        if subscription and subscription.is_active and subscription.end_date > timezone.now():
-            return True
-    except Subscription.DoesNotExist:
-        pass
-
-    try:
-        profile = user.profile
-        if profile.subscription_end and profile.subscription_end > timezone.now():
-            return profile.subscription_plan not in ["free", "expired", None, ""]
-        return profile.subscription_plan not in ["free", "expired", None, ""]
-    except Exception:
-        return False
+    return has_entitlement(user)
 
 
 class HasPremiumAccess(BasePermission):
@@ -146,6 +214,13 @@ class HasPremiumAccess(BasePermission):
 
     def has_permission(self, request, view):
         return is_premium_user(request.user)
+
+
+HasDashboardAccess = feature_permission("dashboard")
+HasSalesFunnelAccess = feature_permission("sales_funnel")
+HasDailyAnalyticsAccess = feature_permission("daily_analytics")
+HasLeftoversAccess = feature_permission("leftovers")
+HasProductCardsAccess = feature_permission("product_cards")
 
 
 class IsStaffUser(BasePermission):
@@ -158,11 +233,119 @@ class IsStaffUser(BasePermission):
 
 def build_jwt_payload(user):
     refresh = RefreshToken.for_user(user)
+    return {"token_type": "Bearer", "access": str(refresh.access_token)}, str(refresh)
+
+
+def account_refresh_cookie_name(user_id):
+    return f"{settings.JWT_ACCOUNT_COOKIE_PREFIX}{int(user_id)}"
+
+
+def _set_refresh_cookie(response, name, refresh_token):
+    response.set_cookie(
+        name,
+        refresh_token,
+        max_age=int(settings.SIMPLE_JWT["REFRESH_TOKEN_LIFETIME"].total_seconds()),
+        httponly=True,
+        secure=settings.JWT_REFRESH_COOKIE_SECURE,
+        samesite=settings.JWT_REFRESH_COOKIE_SAMESITE,
+        path=settings.JWT_REFRESH_COOKIE_PATH,
+    )
+
+
+def set_refresh_cookie(response, refresh_token, *, user_id=None):
+    if user_id is None:
+        try:
+            user_id = RefreshToken(refresh_token)["user_id"]
+        except (TokenError, KeyError, TypeError, ValueError):
+            user_id = None
+    _set_refresh_cookie(response, settings.JWT_REFRESH_COOKIE_NAME, refresh_token)
+    if user_id is not None:
+        _set_refresh_cookie(response, account_refresh_cookie_name(user_id), refresh_token)
+    return response
+
+
+def clear_account_refresh_cookie(response, user_id):
+    response.delete_cookie(
+        account_refresh_cookie_name(user_id),
+        path=settings.JWT_REFRESH_COOKIE_PATH,
+        samesite=settings.JWT_REFRESH_COOKIE_SAMESITE,
+    )
+    return response
+
+
+def clear_refresh_cookie(response, *, account_user_id=None):
+    response.delete_cookie(
+        settings.JWT_REFRESH_COOKIE_NAME,
+        path=settings.JWT_REFRESH_COOKIE_PATH,
+        samesite=settings.JWT_REFRESH_COOKIE_SAMESITE,
+    )
+    if account_user_id is not None:
+        clear_account_refresh_cookie(response, account_user_id)
+    return response
+
+
+def _account_plan_label(user):
+    entitlement = get_entitlement_context(user)
+    if entitlement.privileged:
+        return "Административный"
+    return PLAN_DEFINITIONS.get(entitlement.plan, {}).get("name", "Бесплатный")
+
+
+def serialize_connected_account(user, *, active=False):
     return {
-        "token_type": "Bearer",
-        "access": str(refresh.access_token),
-        "refresh": str(refresh),
+        "id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "display_name": user_display_name(user),
+        "avatar_initial": user_avatar_initial(user),
+        "plan_label": _account_plan_label(user),
+        "is_active": bool(active),
     }
+
+
+def connected_account_sessions(request):
+    sessions = {}
+    for cookie_name, token_value in request.COOKIES.items():
+        if not cookie_name.startswith(settings.JWT_ACCOUNT_COOKIE_PREFIX):
+            continue
+        raw_user_id = cookie_name.removeprefix(settings.JWT_ACCOUNT_COOKIE_PREFIX)
+        try:
+            cookie_user_id = int(raw_user_id)
+            refresh = RefreshToken(token_value)
+            token_user_id = int(refresh["user_id"])
+        except (TokenError, KeyError, TypeError, ValueError):
+            continue
+        if cookie_user_id == token_user_id:
+            sessions[token_user_id] = token_value
+    return sessions
+
+
+def connected_accounts_context(request, *, active_user=None):
+    account_ids = set(connected_account_sessions(request))
+
+    if active_user and getattr(active_user, "is_authenticated", False):
+        account_ids.add(active_user.id)
+
+    users = {
+        user.id: user
+        for user in AuthUser.objects.filter(id__in=account_ids, is_active=True).order_by("username", "id")
+    }
+    active_id = active_user.id if active_user and getattr(active_user, "is_authenticated", False) else None
+    items = [serialize_connected_account(user, active=user.id == active_id) for user in users.values()]
+    items.sort(key=lambda item: (not item["is_active"], item["display_name"].lower(), item["id"]))
+    return {"active_id": active_id, "items": items, "can_switch": len(items) > 1}
+
+
+def blacklist_refresh_token(token_value, *, user_id=None):
+    if not token_value:
+        return
+    try:
+        refresh = RefreshToken(token_value)
+        if user_id is not None and int(refresh["user_id"]) != int(user_id):
+            return
+        refresh.blacklist()
+    except (TokenError, KeyError, TypeError, ValueError):
+        pass
 
 
 def frontend_task_cache_key(user_id, task_id):
@@ -217,6 +400,10 @@ def serialize_subscription(user):
         "start_date": subscription.start_date,
         "end_date": subscription.end_date,
         "is_active": subscription.is_active,
+        "auto_renew": subscription.auto_renew,
+        "cancel_at_period_end": subscription.cancel_at_period_end,
+        "next_plan": subscription.next_plan,
+        "next_plan_label": subscription.get_next_plan_display() if subscription.next_plan else None,
     }
 
 
@@ -226,9 +413,10 @@ def serialize_user(user):
 
     try:
         profile = user.profile
-    except Exception:
+    except UserProfile.DoesNotExist:
         profile = None
 
+    entitlement = get_entitlement_context(user)
     return json_safe(
         {
             "is_authenticated": True,
@@ -237,48 +425,124 @@ def serialize_user(user):
             "email": user.email,
             "first_name": user.first_name,
             "last_name": user.last_name,
+            "display_name": user_display_name(user),
+            "avatar_initial": user_avatar_initial(user),
             "is_staff": user.is_staff,
             "is_superuser": user.is_superuser,
             "can_access_premium": is_premium_user(user),
+            "entitlements": {
+                "active": entitlement.active,
+                "plan": entitlement.plan,
+                "features": sorted(entitlement.features),
+                "limits": entitlement.limits,
+                "reason": entitlement.reason,
+                "end_date": entitlement.end_date,
+                "privileged": entitlement.privileged,
+            },
             "profile": {
                 "subscription_plan": profile.subscription_plan if profile else "free",
                 "subscription_end": profile.subscription_end if profile else None,
                 "user_agreement": profile.user_agreement if profile else False,
                 "is_active": profile.is_active if profile else user.is_active,
+                "email_verified": bool(profile.email_verified_at) if profile else bool(user.is_active),
+                "email_verified_at": profile.email_verified_at if profile else None,
+                "email_verification_pending": profile.email_verification_pending if profile else False,
+                "pending_email": profile.pending_email if profile else "",
             },
             "subscription": serialize_subscription(user),
         }
     )
 
 
-def serialize_token(token):
+def token_access_for_user(user, token):
+    access = wb_token_access_profile(token)
+    if getattr(user, "is_superuser", False):
+        return {
+            **access,
+            "capabilities": sorted(WB_FEATURE_TOKEN_REQUIREMENTS),
+            "permission_bypass": True,
+        }
+    return {**access, "permission_bypass": False}
+
+
+def serialize_token(token, *, user=None):
+    reconcile_stale_token_sync(token)
+    articles = normalized_article_ids(token)
+    access = token_access_for_user(user, token) if user else wb_token_access_profile(token)
+    sync_available = access["data_sync_allowed"] and bool(articles)
+    gap = (
+        token_sync_gap(token)
+        if token.is_active and token.deleted_at is None and sync_available
+        else None
+    )
     return json_safe(
         {
             "id": token.id,
             "token_name": token.token_name,
-            "articul_numbers": token.articul_numbers or [],
+            "articul_numbers": articles,
             "is_active": token.is_active,
             "has_jem": token.has_jem,
             "seller_id": token.seller_id,
+            "articles_count": len(articles),
             "created_at": token.created_at,
             "updated_at": token.updated_at,
             "deleted_at": token.deleted_at,
             "restore_until": token.deleted_at + timedelta(days=7) if token.deleted_at else None,
+            "articles_synced_at": token.articles_synced_at,
+            "initial_sync_status": token.initial_sync_status,
+            "initial_sync_task_id": token.initial_sync_task_id,
+            "initial_sync_error": token.initial_sync_error,
+            "initial_sync_started_at": token.initial_sync_started_at,
+            "initial_sync_completed_at": token.initial_sync_completed_at,
+            "permissions": token.token_permissions,
+            "read_only": token.token_read_only,
+            "token_type": token.token_type,
+            "expires_at": token.token_expires_at,
+            "last_auth_error": token.last_auth_error,
+            "full_access": access["full_access"],
+            "permission_bypass": access.get("permission_bypass", False),
+            "sync_available": sync_available,
+            "capabilities": access["capabilities"],
+            "missing_permissions": access["missing_categories"],
+            "feature_missing_permissions": access["missing_by_feature"],
+            "access_warning": access["warning"],
+            "sync_gap": (
+                {
+                    "last_synced_at": gap.last_synced_at,
+                    "elapsed_minutes": gap.elapsed_minutes,
+                    "elapsed_hours": gap.elapsed_hours,
+                    "elapsed_label": gap.elapsed_label,
+                    "required": gap.is_stale,
+                    "missing_days": gap.missing_days,
+                    "date_from": gap.date_from,
+                    "date_to": gap.date_to,
+                }
+                if gap
+                else None
+            ),
         }
     )
 
 
+def can_manage_workspace_tokens(user):
+    return user_has_workspace_capability(user, "manage_tokens")
+
+
 def serialize_tokens(user):
     if not user.is_authenticated:
-        return {"active": [], "deleted": [], "active_count": 0, "max_tokens": 5}
+        return {"active": [], "deleted": [], "active_count": 0, "max_tokens": 0, "can_manage": False}
 
-    active = UserWBToken.objects.get_active_tokens(user=user).order_by("-created_at")
-    deleted = UserWBToken.objects.get_deleted_tokens(user=user).order_by("-deleted_at")
+    active = get_accessible_wb_tokens(user).select_related("cabinet").order_by("-created_at")
+    deleted = UserWBToken.objects.get_deleted_tokens(user=user).select_related("cabinet").order_by("-deleted_at")
+    active_workspace_id = getattr(user, "_glado_active_workspace_id", None)
+    if active_workspace_id:
+        deleted = deleted.filter(Q(cabinet__workspace_id=active_workspace_id) | Q(cabinet__isnull=True))
     return {
-        "active": [serialize_token(token) for token in active],
-        "deleted": [serialize_token(token) for token in deleted],
+        "active": [serialize_token(token, user=user) for token in active],
+        "deleted": [serialize_token(token, user=user) for token in deleted],
         "active_count": active.count(),
-        "max_tokens": 5,
+        "max_tokens": plan_limit(user, "wb_cabinets", default=0),
+        "can_manage": can_manage_workspace_tokens(user),
     }
 
 
@@ -293,6 +557,12 @@ def serialize_payment(payment):
             "status_label": payment.get_status_display(),
             "can_be_deleted": payment.can_be_deleted(),
             "payment_url": payment.payment_url,
+            "action": payment.action,
+            "action_label": payment.get_action_display(),
+            "period_start": payment.period_start,
+            "period_end": payment.period_end,
+            "refunded_amount": payment.refunded_amount,
+            "refunded_at": payment.refunded_at,
             "created_at": payment.created_at,
             "updated_at": payment.updated_at,
         }
@@ -306,10 +576,22 @@ def get_base_options(user):
             {
                 "id": token.id,
                 "name": token.token_name,
+                "value": str(token.id),
+                "label": token.token_name,
                 "seller_id": token.seller_id,
-                "articul_numbers": token.articul_numbers or [],
+                "read_only": token.token_read_only,
+                "full_access": access["full_access"],
+                "capabilities": access["capabilities"],
+                "missing_permissions": access["missing_categories"],
+                "feature_missing_permissions": access["missing_by_feature"],
+                "access_warning": access["warning"],
+                "articul_numbers": [
+                    int(article) if str(article).isdigit() else article
+                    for article in normalized_article_ids(token)
+                ],
             }
-            for token in UserWBToken.objects.get_active_tokens(user=user).order_by("token_name")
+            for token in get_accessible_wb_tokens(user).order_by("token_name")
+            for access in [token_access_for_user(user, token)]
         ]
 
     min_residual = 50
@@ -340,47 +622,11 @@ def check_redis_connection():
         return False
 
 
-def get_all_wb_articles(api_token_wb):
-    headers = {"Authorization": api_token_wb}
-    results = []
-    params = {
-        "settings": {
-            "cursor": {"limit": 100},
-            "filter": {"withPhoto": -1},
-        }
-    }
-
-    while True:
-        response_json = wb_request("POST", WB_PRODUCT_CARDS_LIST_URL, api_token_wb, json=params, timeout=30, use_cache=True)
-        if False:
-            raise ValidationError("WB API request failed")
-
-        response_json = response_json
-        cursor = response_json.get("cursor", {})
-        for card in response_json.get("cards", []):
-            results.append(card.get("nmID", 0))
-
-        if cursor.get("total", 0) <= 99:
-            break
-
-        params = {
-            "settings": {
-                "cursor": {
-                    "limit": 100,
-                    "updatedAt": cursor.get("updatedAt", ""),
-                    "nmID": cursor.get("nmID", 0),
-                },
-                "filter": {"withPhoto": -1},
-            }
-        }
-
-    return results
-
-
 def build_article_suggestions(user):
     article_map = {}
 
-    stats_rows = Statics.objects.filter(user=user, token__deleted_at__isnull=True).order_by("-date").values(
+    accessible_tokens = get_accessible_wb_tokens(user)
+    stats_rows = Statics.objects.filter(token__in=accessible_tokens, token__deleted_at__isnull=True).order_by("-date").values(
         "article_number_WB",
         "article_number_seller",
         "product_name",
@@ -414,16 +660,24 @@ def build_article_suggestions(user):
         if token_id and str(token_id) not in item["token_ids"]:
             item["token_ids"].append(str(token_id))
 
-    tokens = UserWBToken.objects.get_active_tokens(user=user).only("id", "token_name", "articul_numbers")
+    tokens = accessible_tokens.only("id", "token_name", "articul_numbers")
     for token in tokens:
-        for raw_article in token.articul_numbers or []:
+        for raw_article in normalized_article_ids(token):
             article = str(raw_article or "").strip()
             if not article:
                 continue
 
-            item = article_map.get(article)
-            if not item:
-                continue
+            item = article_map.setdefault(
+                article,
+                {
+                    "article": article,
+                    "product_name": "",
+                    "supplier_article": "",
+                    "img_url": "",
+                    "token_names": [],
+                    "token_ids": [],
+                },
+            )
 
             if token.token_name and token.token_name not in item["token_names"]:
                 item["token_names"].append(token.token_name)
@@ -431,7 +685,7 @@ def build_article_suggestions(user):
             if token_id not in item["token_ids"]:
                 item["token_ids"].append(token_id)
 
-    return [item for item in article_map.values() if item["product_name"]]
+    return list(article_map.values())
 
 
 def rank_article_suggestion(item, query):
@@ -466,15 +720,21 @@ def rank_article_suggestion(item, query):
 @permission_classes([AllowAny])
 def bootstrap(request):
     session = getattr(request, "session", {})
+    workspaces = (
+        workspace_switcher_context(request, create=True)
+        if getattr(request.user, "is_authenticated", False)
+        else {"active_id": None, "active": None, "items": [], "can_switch": False}
+    )
     return JsonResponse(
         json_safe(
             {
                 "success": True,
                 "theme": session.get("theme", "light"),
+                "workspaces": workspaces,
                 "user": serialize_user(request.user),
                 "tokens": serialize_tokens(request.user),
                 "options": get_base_options(request.user),
-                "plans": PaymentModel.SUBSCRIPTION_PLANS,
+                "plans": public_plan_catalog(),
             }
         )
     )
@@ -486,7 +746,11 @@ def login_api(request):
     data = parse_payload(request)
     form = UserLoginForm(data)
     if not form.is_valid():
-        return json_error("Проверьте логин и пароль", errors=form_errors(form))
+        non_field_errors = form.errors.as_data().get("__all__", [])
+        error_code = non_field_errors[0].code if non_field_errors else ""
+        message = str(non_field_errors[0].message) if non_field_errors else "Проверьте логин и пароль"
+        status = 403 if error_code in ("email_unverified", "account_disabled") else 401 if error_code == "invalid_login" else 400
+        return json_error(message, status=status, errors=form_errors(form))
 
     user = authenticate(
         username=form.cleaned_data.get("username"),
@@ -495,26 +759,24 @@ def login_api(request):
     if not user:
         return json_error("Не удалось авторизоваться", status=401)
 
+    blacklist_refresh_token(request.COOKIES.get(account_refresh_cookie_name(user.id), ""))
     login(request, user)
     try:
-        traffic_sources = TrafficSource.objects.select_related("user").filter(
-            session_key=request.session.session_key,
-            user=user,
-        )
-        for traffic_source in traffic_sources:
-            if not traffic_source.converted:
-                traffic_source.mark_converted()
-    except Exception as exc:
+        mark_visitor_converted(request, user)
+    except DatabaseError as exc:
         logger.info("Traffic conversion mark failed on login: %s", exc)
 
-    return JsonResponse(
+    auth, refresh_token = build_jwt_payload(user)
+    response = JsonResponse(
         {
             "success": True,
-            "auth": build_jwt_payload(user),
+            "auth": auth,
             "user": serialize_user(user),
             "tokens": serialize_tokens(user),
         }
     )
+    set_refresh_cookie(response, refresh_token, user_id=user.id)
+    return response
 
 
 @api_view(["POST"])
@@ -523,50 +785,352 @@ def register_api(request):
     data = parse_payload(request)
     form = UserRegistrationForm(data)
     if not form.is_valid():
-        return json_error("Не удалось зарегистрировать пользователя", errors=form_errors(form))
-
-    new_user = form.save()
-    try:
-        traffic_sources = TrafficSource.objects.select_related("user").filter(
-            session_key=request.session.session_key
+        return json_error(
+            first_form_error(form, "Не удалось зарегистрировать пользователя"),
+            errors=form_errors(form),
         )
-        for traffic_source in traffic_sources:
-            if not traffic_source.converted:
-                traffic_source.user = new_user
-                traffic_source.mark_converted()
-    except Exception as exc:
+
+    try:
+        with transaction.atomic():
+            new_user = form.save()
+            try:
+                send_email_verification(new_user)
+            except Exception as exc:
+                logger.exception("Registration email delivery failed")
+                raise RegistrationEmailDeliveryError from exc
+    except RegistrationEmailDeliveryError:
+        return json_error(
+            "Не удалось отправить письмо подтверждения. Повторите попытку позже или свяжитесь с поддержкой.",
+            status=503,
+        )
+
+    try:
+        mark_visitor_converted(request, new_user)
+    except DatabaseError as exc:
         logger.info("Traffic conversion mark failed on registration: %s", exc)
 
-    user = authenticate(
-        username=form.cleaned_data["username"],
-        password=form.cleaned_data["password"],
+    profile = new_user.profile
+    profile.agreement_version = settings.LEGAL_DOCUMENTS_VERSION
+    profile.agreement_accepted_at = timezone.now()
+    profile.agreement_ip = request.META.get("REMOTE_ADDR") or None
+    profile.agreement_user_agent = (request.META.get("HTTP_USER_AGENT") or "")[:1000]
+    profile.save(
+        update_fields=[
+            "agreement_version",
+            "agreement_accepted_at",
+            "agreement_ip",
+            "agreement_user_agent",
+        ]
     )
-    if user:
-        login(request, user)
 
     return JsonResponse(
         {
             "success": True,
-            "auth": build_jwt_payload(user or new_user),
+            "requires_email_verification": True,
+            "email": new_user.email,
+            "message": "Регистрация завершена. Мы отправили ссылку подтверждения на указанный email.",
             "trial_days": 14,
-            "subscription_plan": "Базовый",
-            "user": serialize_user(user or new_user),
+            "subscription_plan": "Пробный",
+        },
+        status=201,
+    )
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def verify_email_api(request):
+    data = parse_payload(request)
+    uid = data.get("uid")
+    token = data.get("token")
+    user = get_user_from_uid(uid)
+    if not user or not token:
+        return json_error("Ссылка подтверждения недействительна или устарела.", status=400)
+
+    try:
+        profile = user.profile
+    except ObjectDoesNotExist:
+        profile = None
+    if user.is_active and profile and profile.email_verified_at and not profile.pending_email:
+        return JsonResponse({"success": True, "already_verified": True, "message": "Email уже подтверждён."})
+    if not profile or not profile.email_verification_pending or not email_verification_token_generator.check_token(user, token):
+        return json_error("Ссылка подтверждения недействительна или устарела.", status=400)
+
+    accepted_memberships = []
+    with transaction.atomic():
+        user = AuthUser.objects.select_for_update().get(pk=user.pk)
+        profile = UserProfile.objects.select_for_update().filter(user=user).first()
+        if not profile or not profile.email_verification_pending or not email_verification_token_generator.check_token(user, token):
+            return json_error("Ссылка подтверждения недействительна или устарела.", status=400)
+        pending_email = normalize_email(profile.pending_email)
+        if pending_email:
+            if AuthUser.objects.filter(email__iexact=pending_email).exclude(pk=user.pk).exists():
+                return json_error("Этот email уже используется другим аккаунтом.", status=409)
+            user.email = pending_email
+        user.is_active = True
+        user.save(update_fields=["email", "is_active"])
+        profile.email_verified_at = timezone.now()
+        profile.email_verification_pending = False
+        profile.pending_email = ""
+        profile.is_active = True
+        profile.save(update_fields=["email_verified_at", "email_verification_pending", "pending_email", "is_active"])
+        accepted_memberships = claim_pending_workspace_invitations(user)
+
+    message = (
+        "Email подтверждён. Приглашение принято — после входа откроется кабинет вашей команды."
+        if accepted_memberships
+        else "Email подтверждён и сохранён."
+    )
+    return JsonResponse(
+        {
+            "success": True,
+            "message": message,
+            "joined_workspaces": len(accepted_memberships),
         }
     )
 
 
 @api_view(["POST"])
+@permission_classes([AllowAny])
+def resend_email_verification_api(request):
+    data = parse_payload(request)
+    email = normalize_email(data.get("email"))
+    try:
+        validate_email(email)
+    except ValidationError:
+        return json_error("Введите корректный email.", status=400)
+
+    if email_action_allowed("verify", email, request):
+        users = AuthUser.objects.filter(profile__email_verification_pending=True).filter(
+            Q(email__iexact=email, is_active=False) | Q(profile__pending_email__iexact=email)
+        ).order_by("id")
+        for user in users:
+            try:
+                send_email_verification(user)
+            except Exception:
+                logger.exception("Verification email resend failed for user %s", user.pk)
+
+    return JsonResponse({"success": True, "message": EMAIL_VERIFICATION_RESEND_RESPONSE})
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def password_reset_request_api(request):
+    data = parse_payload(request)
+    email = normalize_email(data.get("email"))
+    try:
+        validate_email(email)
+    except ValidationError:
+        return json_error("Введите корректный email.", status=400)
+
+    if email_action_allowed("password-reset", email, request):
+        users = AuthUser.objects.filter(email__iexact=email, is_active=True).order_by("id")
+        for user in users:
+            if not user.has_usable_password():
+                continue
+            try:
+                send_password_reset(user)
+            except Exception:
+                logger.exception("Password reset email delivery failed for user %s", user.pk)
+
+    return JsonResponse({"success": True, "message": PASSWORD_RESET_RESPONSE})
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def password_reset_confirm_api(request):
+    data = parse_payload(request)
+    user = get_user_from_uid(data.get("uid"))
+    token = data.get("token")
+    if not user or not token or not user.is_active or not default_token_generator.check_token(user, token):
+        return json_error("Ссылка восстановления недействительна или устарела.", status=400)
+
+    form = SetPasswordForm(
+        user,
+        data={
+            "new_password1": data.get("password"),
+            "new_password2": data.get("password2"),
+        },
+    )
+    if not form.is_valid():
+        return json_error(first_form_error(form, "Проверьте новый пароль."), errors=form_errors(form))
+
+    with transaction.atomic():
+        user = AuthUser.objects.select_for_update().get(pk=user.pk)
+        if not default_token_generator.check_token(user, token):
+            return json_error("Ссылка восстановления недействительна или устарела.", status=400)
+        form = SetPasswordForm(
+            user,
+            data={
+                "new_password1": data.get("password"),
+                "new_password2": data.get("password2"),
+            },
+        )
+        if not form.is_valid():
+            return json_error(first_form_error(form, "Проверьте новый пароль."), errors=form_errors(form))
+        form.save()
+        revoke_user_refresh_tokens(user)
+
+    logout(request)
+    return clear_refresh_cookie(JsonResponse({"success": True, "message": "Пароль изменён. Войдите с новым паролем."}))
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def refresh_token_api(request):
+    token_value = request.COOKIES.get(settings.JWT_REFRESH_COOKIE_NAME, "")
+    if not token_value:
+        return json_error("Сессия истекла. Войдите снова.", status=401)
+    try:
+        old_refresh = RefreshToken(token_value)
+        user = AuthUser.objects.filter(pk=old_refresh["user_id"], is_active=True).first()
+        if not user:
+            raise TokenError("User is inactive")
+        old_refresh.blacklist()
+        auth, refresh_token = build_jwt_payload(user)
+    except (TokenError, KeyError):
+        return clear_refresh_cookie(json_error("Сессия истекла. Войдите снова.", status=401))
+
+    response = JsonResponse({"success": True, **auth})
+    set_refresh_cookie(response, refresh_token, user_id=user.id)
+    return response
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def connected_accounts_api(request):
+    response = JsonResponse(
+        {
+            "success": True,
+            "accounts": connected_accounts_context(request, active_user=request.user),
+        }
+    )
+    active_refresh = request.COOKIES.get(settings.JWT_REFRESH_COOKIE_NAME, "")
+    if active_refresh:
+        try:
+            refresh = RefreshToken(active_refresh)
+            if int(refresh["user_id"]) == request.user.id:
+                _set_refresh_cookie(response, account_refresh_cookie_name(request.user.id), active_refresh)
+        except (TokenError, KeyError, TypeError, ValueError):
+            pass
+    return response
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def switch_account_api(request):
+    data = parse_payload(request)
+    try:
+        account_id = int(data.get("account_id"))
+    except (TypeError, ValueError):
+        return json_error("Выберите аккаунт.", status=400)
+
+    cookie_name = account_refresh_cookie_name(account_id)
+    token_value = request.COOKIES.get(cookie_name, "")
+    try:
+        old_refresh = RefreshToken(token_value)
+        token_user_id = int(old_refresh["user_id"])
+        if token_user_id != account_id:
+            raise TokenError("Account does not match refresh token")
+        user = AuthUser.objects.filter(pk=account_id, is_active=True).first()
+        if not user:
+            raise TokenError("User is inactive")
+        old_refresh.blacklist()
+        auth, refresh_token = build_jwt_payload(user)
+    except (TokenError, KeyError, TypeError, ValueError):
+        response = json_error(
+            "Сессия аккаунта истекла. Войдите в него снова.",
+            status=409,
+            code="account_session_expired",
+        )
+        return clear_account_refresh_cookie(response, account_id)
+
+    login(request, user)
+    response = JsonResponse(
+        {
+            "success": True,
+            "auth": auth,
+            "user": serialize_user(user),
+            "tokens": serialize_tokens(user),
+        }
+    )
+    set_refresh_cookie(response, refresh_token, user_id=user.id)
+    return response
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def logout_account_api(request):
+    data = parse_payload(request)
+    try:
+        account_id = int(data.get("account_id"))
+    except (TypeError, ValueError):
+        return json_error("Выберите аккаунт.", status=400)
+
+    active_account_id = request.user.id
+    token_value = request.COOKIES.get(account_refresh_cookie_name(account_id), "")
+    if account_id == active_account_id and not token_value:
+        token_value = request.COOKIES.get(settings.JWT_REFRESH_COOKIE_NAME, "")
+    blacklist_refresh_token(token_value, user_id=account_id)
+
+    if account_id != active_account_id:
+        response = JsonResponse(
+            {
+                "success": True,
+                "signed_out_account_id": account_id,
+                "active_account_id": active_account_id,
+                "has_active_account": True,
+            }
+        )
+        return clear_account_refresh_cookie(response, account_id)
+
+    remaining_sessions = connected_account_sessions(request)
+    remaining_sessions.pop(account_id, None)
+    for next_account_id in sorted(remaining_sessions):
+        try:
+            old_refresh = RefreshToken(remaining_sessions[next_account_id])
+            user = AuthUser.objects.filter(pk=next_account_id, is_active=True).first()
+            if not user or int(old_refresh["user_id"]) != next_account_id:
+                continue
+            old_refresh.blacklist()
+            auth, refresh_token = build_jwt_payload(user)
+        except (TokenError, KeyError, TypeError, ValueError):
+            continue
+
+        login(request, user)
+        response = JsonResponse(
+            {
+                "success": True,
+                "signed_out_account_id": account_id,
+                "active_account_id": user.id,
+                "has_active_account": True,
+                "auth": auth,
+                "user": serialize_user(user),
+                "tokens": serialize_tokens(user),
+            }
+        )
+        set_refresh_cookie(response, refresh_token, user_id=user.id)
+        return clear_account_refresh_cookie(response, account_id)
+
+    logout(request)
+    response = JsonResponse(
+        {
+            "success": True,
+            "signed_out_account_id": account_id,
+            "active_account_id": None,
+            "has_active_account": False,
+        }
+    )
+    return clear_refresh_cookie(response, account_user_id=account_id)
+
+
+@api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def logout_api(request):
-    data = parse_payload(request)
-    refresh_token = data.get("refresh")
-    if refresh_token:
-        try:
-            RefreshToken(refresh_token).blacklist()
-        except TokenError:
-            pass
+    current_user_id = request.user.id
+    refresh_token = request.COOKIES.get(settings.JWT_REFRESH_COOKIE_NAME, "")
+    blacklist_refresh_token(refresh_token)
     logout(request)
-    return JsonResponse({"success": True})
+    return clear_refresh_cookie(JsonResponse({"success": True}), account_user_id=current_user_id)
 
 
 @api_view(["POST"])
@@ -578,16 +1142,310 @@ def theme_api(request):
     return JsonResponse({"success": True, "theme": theme})
 
 
+@api_view(["GET", "PATCH"])
+@permission_classes([IsAuthenticated])
+def profile_api(request):
+    if request.method == "GET":
+        return JsonResponse({"success": True, "user": serialize_user(request.user)})
+
+    data = parse_payload(request)
+    user = request.user
+    username = str(data.get("username", user.username)).strip()
+    first_name = str(data.get("first_name", user.first_name)).strip()
+    last_name = str(data.get("last_name", user.last_name)).strip()
+    requested_email = normalize_email(data.get("email", user.email))
+
+    if not username:
+        return json_error("Укажите логин.", status=400)
+    username_field = AuthUser._meta.get_field("username")
+    if len(username) > username_field.max_length:
+        return json_error(f"Логин должен быть не длиннее {username_field.max_length} символов.", status=400)
+    try:
+        username_field.run_validators(username)
+    except ValidationError as exc:
+        return json_error("Логин содержит недопустимые символы.", status=400, errors={"username": exc.messages})
+    if AuthUser.objects.filter(username__iexact=username).exclude(pk=user.pk).exists():
+        return json_error("Этот логин уже занят.", status=409)
+    if len(first_name) > AuthUser._meta.get_field("first_name").max_length:
+        return json_error("Имя слишком длинное.", status=400)
+    if len(last_name) > AuthUser._meta.get_field("last_name").max_length:
+        return json_error("Фамилия слишком длинная.", status=400)
+    try:
+        validate_email(requested_email)
+    except ValidationError:
+        return json_error("Введите корректный email.", status=400)
+    if AuthUser.objects.filter(email__iexact=requested_email).exclude(pk=user.pk).exists():
+        return json_error("Этот email уже используется другим аккаунтом.", status=409)
+    if UserProfile.objects.filter(pending_email__iexact=requested_email).exclude(user=user).exists():
+        return json_error("Этот email уже ожидает подтверждения в другом аккаунте.", status=409)
+
+    current_email = normalize_email(user.email)
+    current_pending_email = normalize_email(getattr(getattr(user, "profile", None), "pending_email", ""))
+    effective_email = current_pending_email or current_email
+    username_changed = username.casefold() != str(user.username or "").casefold()
+    email_changed = requested_email.casefold() != current_email.casefold()
+    email_value_changed = requested_email.casefold() != effective_email.casefold()
+    sensitive_email_changed = email_value_changed and requested_email.casefold() != current_email.casefold()
+    if (username_changed or sensitive_email_changed) and not user.check_password(str(data.get("current_password") or "")):
+        return json_error(
+            "Для смены логина или email укажите текущий пароль.",
+            status=400,
+            errors={"current_password": [{"message": "Текущий пароль указан неверно.", "code": "invalid"}]},
+        )
+
+    changed_fields = []
+    if username_changed:
+        changed_fields.append("логин")
+    if email_value_changed:
+        changed_fields.append("email")
+    if first_name != user.first_name or last_name != user.last_name:
+        changed_fields.append("ФИО")
+
+    try:
+        with transaction.atomic():
+            locked_user = AuthUser.objects.select_for_update().get(pk=user.pk)
+            if (username_changed or sensitive_email_changed) and not locked_user.check_password(
+                str(data.get("current_password") or "")
+            ):
+                return json_error("Текущий пароль указан неверно.", status=400)
+            profile, _created = UserProfile.objects.select_for_update().get_or_create(user=locked_user)
+            locked_user.username = username
+            locked_user.first_name = first_name
+            locked_user.last_name = last_name
+            locked_user.save(update_fields=["username", "first_name", "last_name"])
+
+            if email_changed:
+                should_send = profile.pending_email.casefold() != requested_email.casefold()
+                profile.pending_email = requested_email
+                profile.email_verification_pending = True
+                profile.save(update_fields=["pending_email", "email_verification_pending"])
+                if should_send:
+                    send_email_verification(locked_user)
+            elif profile.pending_email:
+                profile.pending_email = ""
+                profile.email_verification_pending = False
+                profile.save(update_fields=["pending_email", "email_verification_pending"])
+    except Exception:
+        logger.exception("Profile update failed for user %s", user.pk)
+        return json_error("Не удалось сохранить профиль или отправить письмо. Повторите попытку позже.", status=503)
+
+    user.refresh_from_db()
+    if changed_fields:
+        try:
+            from workspaces.models import AuditEvent, Membership
+
+            memberships = Membership.objects.filter(user=user, is_active=True).select_related("workspace")
+            AuditEvent.objects.bulk_create(
+                [
+                    AuditEvent(
+                        workspace=item.workspace,
+                        actor=user,
+                        action="profile_updated",
+                        entity_type="user",
+                        entity_id=str(user.pk),
+                        reason=f"Изменены: {', '.join(changed_fields)}",
+                        after={"fields": changed_fields},
+                    )
+                    for item in memberships
+                ]
+            )
+        except DatabaseError:
+            logger.warning("Profile audit write failed for user %s", user.pk, exc_info=True)
+    message = (
+        f"Основные данные сохранены. Подтвердите новый email {requested_email}."
+        if email_changed
+        else "Профиль сохранён."
+    )
+    return JsonResponse({"success": True, "message": message, "user": serialize_user(user)})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def profile_email_verification_api(request):
+    user = request.user
+    profile, _created = UserProfile.objects.get_or_create(user=user)
+    if profile.email_verified_at and not profile.pending_email:
+        return JsonResponse(
+            {
+                "success": True,
+                "already_verified": True,
+                "message": "Email уже подтверждён.",
+                "user": serialize_user(user),
+            }
+        )
+
+    recipient = normalize_email(profile.pending_email or user.email)
+    try:
+        validate_email(recipient)
+    except ValidationError:
+        return json_error(
+            "Сначала укажите корректный email и сохраните профиль.",
+            status=400,
+            code="email_required",
+        )
+
+    if not email_action_allowed("verify", recipient, request):
+        return json_error(
+            "Письмо уже отправлялось недавно. Повторите попытку через минуту.",
+            status=429,
+            code="email_rate_limited",
+        )
+
+    try:
+        with transaction.atomic():
+            locked_user = AuthUser.objects.select_for_update().get(pk=user.pk)
+            locked_profile, _created = UserProfile.objects.select_for_update().get_or_create(user=locked_user)
+            if locked_profile.email_verified_at and not locked_profile.pending_email:
+                return JsonResponse(
+                    {
+                        "success": True,
+                        "already_verified": True,
+                        "message": "Email уже подтверждён.",
+                        "user": serialize_user(locked_user),
+                    }
+                )
+            if not locked_profile.email_verification_pending:
+                locked_profile.email_verification_pending = True
+                locked_profile.save(update_fields=["email_verification_pending"])
+            send_email_verification(locked_user)
+    except Exception:
+        logger.exception("Profile verification email delivery failed for user %s", user.pk)
+        return json_error(
+            "Не удалось отправить письмо. Повторите попытку позже.",
+            status=503,
+            code="email_delivery_failed",
+        )
+
+    locked_user.refresh_from_db()
+    return JsonResponse(
+        {
+            "success": True,
+            "message": f"Письмо с подтверждением отправлено на {recipient}.",
+            "user": serialize_user(locked_user),
+        }
+    )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def profile_password_api(request):
+    data = parse_payload(request)
+    user = request.user
+    if not user.check_password(str(data.get("current_password") or "")):
+        return json_error("Текущий пароль указан неверно.", status=400)
+    if user.check_password(str(data.get("password") or "")):
+        return json_error("Новый пароль должен отличаться от текущего.", status=400)
+
+    form = SetPasswordForm(
+        user,
+        data={
+            "new_password1": data.get("password"),
+            "new_password2": data.get("password2"),
+        },
+    )
+    if not form.is_valid():
+        return json_error(first_form_error(form, "Проверьте новый пароль."), errors=form_errors(form))
+
+    with transaction.atomic():
+        user = AuthUser.objects.select_for_update().get(pk=user.pk)
+        if not user.check_password(str(data.get("current_password") or "")):
+            return json_error("Текущий пароль указан неверно.", status=400)
+        if user.check_password(str(data.get("password") or "")):
+            return json_error("Новый пароль должен отличаться от текущего.", status=400)
+        form = SetPasswordForm(
+            user,
+            data={
+                "new_password1": data.get("password"),
+                "new_password2": data.get("password2"),
+            },
+        )
+        if not form.is_valid():
+            return json_error(first_form_error(form, "Проверьте новый пароль."), errors=form_errors(form))
+        form.save()
+        revoke_user_refresh_tokens(user)
+
+    update_session_auth_hash(request, user)
+    auth, refresh_token = build_jwt_payload(user)
+    response = JsonResponse(
+        {
+            "success": True,
+            "message": "Пароль изменён. Остальные сеансы завершены.",
+            "auth": auth,
+            "user": serialize_user(user),
+        }
+    )
+    set_refresh_cookie(response, refresh_token, user_id=user.id)
+    return response
+
+
+def inspect_token_connection(
+    api_token_wb,
+    token_info,
+    *,
+    fallback_articles=(),
+    fallback_seller_id="",
+):
+    """Read what the token allows without preventing the token itself from being saved."""
+    token_info = {**token_info, "categories": list(token_info["categories"])}
+    articles = list(fallback_articles or [])
+    product_details = []
+    seller_id = str(fallback_seller_id or "")
+    auth_error = ""
+    warnings = []
+
+    if "Контент" in token_info["categories"]:
+        try:
+            articles, product_details = split_wb_catalog_result(
+                get_all_wb_articles(api_token_wb, include_details=True)
+            )
+        except WBAPIError as exc:
+            if exc.status_code == 401:
+                auth_error = "WB отклонил авторизацию токена"
+            elif exc.status_code == 403:
+                token_info["categories"].remove("Контент")
+                warnings.append("WB не подтвердил доступ к категории «Контент»")
+            else:
+                warnings.append("список товаров временно не удалось обновить")
+
+    try:
+        seller_id = resolve_wb_seller_id_from_token_value(api_token_wb) or seller_id
+    except WBAPIError as exc:
+        if exc.status_code == 401:
+            auth_error = "WB отклонил авторизацию токена"
+        else:
+            warnings.append("ID кабинета временно не удалось проверить")
+
+    token_info["missing_categories"] = [
+        category
+        for category in GLADO_REQUIRED_TOKEN_CATEGORIES
+        if category not in token_info["categories"]
+    ]
+    return token_info, articles, product_details, seller_id, auth_error, warnings
+
+
+def token_response_warning(token_access, connection_warnings):
+    parts = [token_access["warning"], *connection_warnings]
+    return " ".join(part.strip() for part in parts if part and part.strip())
+
+
 @api_view(["GET", "POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasDashboardAccess])
 def tokens_api(request):
-    user = User.objects.get(id=request.user.id)
+    user = request.user
     if request.method == "GET":
         return JsonResponse({"success": True, "tokens": serialize_tokens(user)})
 
-    active_tokens_count = UserWBToken.objects.get_active_tokens(user=user).count()
-    if active_tokens_count >= 5:
-        return json_error("Максимальное количество токенов для одного пользователя - 5.", status=400)
+    if not can_manage_workspace_tokens(user):
+        return json_error(
+            "Подключать новые кабинеты WB могут только владелец и администратор организации.",
+            status=403,
+        )
+
+    accessible_tokens = get_accessible_wb_tokens(user)
+    active_tokens_count = accessible_tokens.count()
+    allowed_tokens = plan_limit(user, "wb_cabinets", default=0)
+    if allowed_tokens is not None and active_tokens_count >= allowed_tokens:
+        return json_error(f"Лимит кабинетов для текущего тарифа: {allowed_tokens}.", status=400)
 
     data = parse_payload(request)
     form = UserWbAPITokenForm(data)
@@ -601,9 +1459,14 @@ def tokens_api(request):
     api_token_wb = form.cleaned_data.get("api_token_wb")
     token_name = form.cleaned_data.get("token_name") or "Основной токен"
     has_jem = bool(form.cleaned_data.get("has_jem"))
+    try:
+        token_info = validate_glado_wb_token(api_token_wb, require_full_access=False)
+    except ValidationError as exc:
+        return json_error(str(exc), status=400)
+
     token_hash = hashlib.sha256(api_token_wb.encode()).hexdigest()
 
-    existing_active = UserWBToken.objects.filter(user=user, deleted_at__isnull=True)
+    existing_active = accessible_tokens
     if existing_active.filter(token_hash=token_hash).exists():
         return json_error("Токен с таким значением уже существует среди ваших активных токенов.")
     if existing_active.filter(token_name=token_name).exists():
@@ -619,31 +1482,57 @@ def tokens_api(request):
         deleted_token = None
 
     try:
-        articles = get_all_wb_articles(api_token_wb)
-        seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
-        if deleted_token:
-            deleted_token.token_name = token_name
-            deleted_token.wb_api_token = api_token_wb
-            deleted_token.articul_numbers = articles
-            deleted_token.has_jem = has_jem
-            deleted_token.seller_id = seller_id
-            deleted_token.is_active = True
-            deleted_token.deleted_at = None
-            deleted_token.save()
-            token = deleted_token
-        else:
-            token = UserWBToken.objects.create(
-                user=user,
-                wb_api_token=api_token_wb,
-                token_name=token_name,
-                articul_numbers=articles,
-                has_jem=has_jem,
-                seller_id=seller_id,
-            )
+        (
+            token_info,
+            articles,
+            product_details,
+            seller_id,
+            auth_error,
+            connection_warnings,
+        ) = inspect_token_connection(api_token_wb, token_info)
+        with transaction.atomic():
+            if deleted_token:
+                deleted_token.token_name = token_name
+                deleted_token.wb_api_token = api_token_wb
+                deleted_token.articul_numbers = articles
+                deleted_token.has_jem = has_jem
+                deleted_token.seller_id = seller_id
+                deleted_token.articles_synced_at = timezone.now()
+                deleted_token.token_permissions = token_info["categories"]
+                deleted_token.token_read_only = token_info["read_only"]
+                deleted_token.token_type = token_info["token_type"]
+                deleted_token.token_expires_at = datetime.fromtimestamp(token_info["expires_at"], tz=timezone.get_current_timezone()) if token_info["expires_at"] else None
+                deleted_token.last_auth_error = auth_error
+                deleted_token.is_active = True
+                deleted_token.deleted_at = None
+                deleted_token.save()
+                token = deleted_token
+            else:
+                token = UserWBToken.objects.create(
+                    user=user,
+                    wb_api_token=api_token_wb,
+                    token_name=token_name,
+                    articul_numbers=articles,
+                    has_jem=has_jem,
+                    seller_id=seller_id,
+                    articles_synced_at=timezone.now(),
+                    token_permissions=token_info["categories"],
+                    token_read_only=token_info["read_only"],
+                    token_type=token_info["token_type"],
+                    token_expires_at=datetime.fromtimestamp(token_info["expires_at"], tz=timezone.get_current_timezone()) if token_info["expires_at"] else None,
+                    last_auth_error=auth_error,
+                )
+            sync_token_catalog(token, articles, product_details=product_details)
 
-        time.sleep(2)
-        interval = 30 if has_jem else 7
-        process_all_users_advertising_stats.delay(interval=interval, token_id=token.id)
+        token_access = wb_token_access_profile(token)
+        if token_access["data_sync_allowed"] and token.articul_numbers:
+            sync_task = schedule_token_initial_sync(token)
+        else:
+            token.initial_sync_status = "failed" if auth_error else "completed"
+            token.initial_sync_completed_at = timezone.now()
+            token.initial_sync_error = auth_error
+            token.save(update_fields=["initial_sync_status", "initial_sync_completed_at", "initial_sync_error", "updated_at"])
+            sync_task = None
     except ValidationError as exc:
         return json_error(str(exc))
     except WBAPIError as exc:
@@ -655,18 +1544,58 @@ def tokens_api(request):
         logger.exception("Unexpected token registration error")
         return json_error(f"Произошла непредвиденная ошибка: {exc}", status=500)
 
-    return JsonResponse({"success": True, "token": serialize_token(token), "tokens": serialize_tokens(user)})
+    warning = token_response_warning(token_access, connection_warnings)
+    return JsonResponse(
+        {
+            "success": True,
+            "token": serialize_token(token, user=user),
+            "tokens": serialize_tokens(user),
+            "articles_count": len(token.articul_numbers or []),
+            "initial_sync_scheduled": sync_task is not None,
+            "warning": warning,
+            "message": (
+                (
+                    f"Токен добавлен с ограниченными правами. {warning} "
+                    if warning
+                    else f"Токен добавлен. Загружено товаров: {len(token.articul_numbers or [])}. "
+                )
+                + (
+                    "Первичная синхронизация поставлена в очередь."
+                    if sync_task is not None
+                    else (
+                        ""
+                        if warning
+                        else "Товары загружены, но первичную синхронизацию не удалось поставить в очередь."
+                    )
+                )
+            ).strip(),
+        },
+        status=201,
+    )
 
 
 @api_view(["PUT", "DELETE", "POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasDashboardAccess])
 def token_detail_api(request, token_id):
-    user = User.objects.get(id=request.user.id)
-    token = get_object_or_404(UserWBToken, id=token_id, user=user)
+    user = request.user
+    token = get_object_or_404(get_accessible_wb_tokens(user), id=token_id)
+    active_workspace_id = getattr(user, "_glado_active_workspace_id", None)
+    try:
+        token_workspace_id = token.cabinet.workspace_id
+    except ObjectDoesNotExist:
+        token_workspace_id = None
+    if active_workspace_id and token_workspace_id not in {None, active_workspace_id}:
+        return json_error("Кабинет WB не найден в выбранном рабочем столе", status=404)
+    if not can_manage_workspace_tokens(user):
+        return json_error(
+            "Изменять кабинеты WB могут только владелец и администратор организации.",
+            status=403,
+        )
 
     if request.method == "DELETE":
         token_name = token.token_name
         token.delete(soft_delete=True)
+        sync_token_catalog(token, token.articul_numbers)
         return JsonResponse(
             {
                 "success": True,
@@ -681,33 +1610,144 @@ def token_detail_api(request, token_id):
     if len(api_token_wb) < 10:
         return json_error("Токен слишком короткий. Проверьте правильность ввода.")
 
+    try:
+        token_info = validate_glado_wb_token(api_token_wb, require_full_access=False)
+        (
+            token_info,
+            articles,
+            product_details,
+            seller_id,
+            auth_error,
+            connection_warnings,
+        ) = inspect_token_connection(
+            api_token_wb,
+            token_info,
+            fallback_articles=normalized_article_ids(token),
+            fallback_seller_id=token.seller_id,
+        )
+    except ValidationError as exc:
+        return json_error(str(exc), status=400)
+    except WBAPIError as exc:
+        return json_error(f"WB API returned error {exc.status_code or ''}", status=502, errors=exc.payload)
+
     token_hash = hashlib.sha256(api_token_wb.encode()).hexdigest()
-    duplicate = UserWBToken.objects.filter(
-        user=user,
-        deleted_at__isnull=True,
-        token_hash=token_hash,
-    ).exclude(id=token.id)
+    duplicate = get_accessible_wb_tokens(user).filter(token_hash=token_hash).exclude(id=token.id)
     if duplicate.exists():
         return json_error("Токен с таким значением уже существует среди ваших активных токенов.")
 
-    token.wb_api_token = api_token_wb
-    token.token_hash = token_hash
-    token.has_jem = has_jem
-    token.seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
-    token.save()
-    return JsonResponse({"success": True, "token": serialize_token(token), "tokens": serialize_tokens(user)})
+    with transaction.atomic():
+        token.wb_api_token = api_token_wb
+        token.token_hash = token_hash
+        token.has_jem = has_jem
+        token.seller_id = seller_id
+        token.articul_numbers = articles
+        token.articles_synced_at = timezone.now()
+        token.token_permissions = token_info["categories"]
+        token.token_read_only = token_info["read_only"]
+        token.token_type = token_info["token_type"]
+        token.token_expires_at = datetime.fromtimestamp(token_info["expires_at"], tz=timezone.get_current_timezone()) if token_info["expires_at"] else None
+        token.last_auth_error = auth_error
+        token.save()
+        sync_token_catalog(token, articles, product_details=product_details)
+
+    token_access = wb_token_access_profile(token)
+    if token_access["data_sync_allowed"] and token.articul_numbers:
+        sync_task = schedule_token_initial_sync(token)
+    else:
+        token.initial_sync_status = "failed" if auth_error else "completed"
+        token.initial_sync_completed_at = timezone.now()
+        token.initial_sync_error = auth_error
+        token.save(update_fields=["initial_sync_status", "initial_sync_completed_at", "initial_sync_error", "updated_at"])
+        sync_task = None
+    warning = token_response_warning(token_access, connection_warnings)
+    return JsonResponse(
+        {
+            "success": True,
+            "token": serialize_token(token, user=user),
+            "tokens": serialize_tokens(user),
+            "articles_count": len(token.articul_numbers or []),
+            "initial_sync_scheduled": sync_task is not None,
+            "warning": warning,
+            "message": (
+                (
+                    f"Токен обновлён с ограниченными правами. {warning} "
+                    if warning
+                    else f"Токен обновлён. Перечитано товаров: {len(token.articul_numbers or [])}. "
+                )
+                + (
+                    "Повторная первичная синхронизация поставлена в очередь."
+                    if sync_task is not None
+                    else (
+                        ""
+                        if warning
+                        else "Товары обновлены, но синхронизацию не удалось поставить в очередь."
+                    )
+                )
+            ).strip(),
+        }
+    )
+
+
+@api_view(["POST"])
+@permission_classes([HasDashboardAccess])
+def token_sync_missing_api(request, token_id):
+    token = get_accessible_wb_tokens(request.user).select_related("cabinet").filter(pk=token_id).first()
+    if not token:
+        return json_error("Кабинет WB не найден или токен отключен.", status=404)
+    try:
+        ensure_token_role(request.user, token, "statistics_sync")
+    except PermissionDenied as exc:
+        return json_error(str(exc), status=403)
+    if not check_redis_connection():
+        return json_error("Сервис очередей временно недоступен. Попробуйте позже.", status=503)
+
+    try:
+        token, sync_task, gap = schedule_token_missing_sync(token.id)
+    except TokenSyncAlreadyRunning as exc:
+        return json_error(str(exc), status=409)
+    except TokenSyncNotRequired as exc:
+        return json_error(str(exc), status=409)
+    except UserWBToken.DoesNotExist:
+        return json_error("Кабинет WB не найден или токен отключен.", status=404)
+
+    if sync_task is None:
+        token.refresh_from_db()
+        return json_error(
+            token.initial_sync_error or "Не удалось поставить синхронизацию в очередь.",
+            status=503,
+        )
+
+    return JsonResponse(
+        {
+            "success": True,
+            "task_id": sync_task.id,
+            "token": serialize_token(token, user=request.user),
+            "tokens": serialize_tokens(request.user),
+            "missing_days": gap.missing_days,
+            "date_from": gap.date_from,
+            "date_to": gap.date_to,
+            "message": (
+                f"Синхронизация поставлена в очередь за {gap.missing_days} дн.: "
+                f"{gap.date_from:%d.%m.%Y}–{gap.date_to:%d.%m.%Y}."
+            ),
+        },
+        status=202,
+    )
 
 
 @api_view(["GET"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasDashboardAccess])
 def articles_api(request):
-    user = User.objects.get(id=request.user.id)
+    user = request.user
     query = (request.GET.get("q") or "").strip().lower()
     token_id = (request.GET.get("token_id") or request.GET.get("cabinet") or "").strip()
     try:
         limit = min(max(int(request.GET.get("limit", 5000)), 1), 10000)
     except (TypeError, ValueError):
         limit = 5000
+    products_limit = plan_limit(user, "products", default=0)
+    if products_limit is not None:
+        limit = min(limit, max(int(products_limit), 0))
 
     articles = build_article_suggestions(user)
     if token_id:
@@ -726,12 +1766,9 @@ def articles_api(request):
 
 
 @api_view(["POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasSalesFunnelAccess])
 def statistics_api(request):
-    try:
-        user = User.objects.get(id=request.user.id)
-    except User.DoesNotExist:
-        return json_error("Пользователь не найден", status=404)
+    user = request.user
 
     data = parse_payload(request)
     form = StatisticsForm(data, user=user)
@@ -745,9 +1782,12 @@ def statistics_api(request):
     date_end = form.cleaned_data.get("date_end")
     date_start_2 = form.cleaned_data.get("date_start_2")
     date_end_2 = form.cleaned_data.get("date_end_2")
+    limit_error = history_limit_error(user, date_start, date_start_2)
+    if limit_error:
+        return limit_error
 
     base_query = Statics.objects.select_related("token").filter(
-        user=user,
+        token__in=get_accessible_wb_tokens(user),
         date__range=(date_start, date_end),
     )
     context = {
@@ -780,7 +1820,7 @@ def statistics_api(request):
 
     if date_start_2 and date_end_2:
         base_query_2 = Statics.objects.select_related("token").filter(
-            user=user,
+            token__in=get_accessible_wb_tokens(user),
             date__range=(date_start_2, date_end_2),
         )
         if choice_type == "article":
@@ -798,12 +1838,9 @@ def statistics_api(request):
 
 
 @api_view(["POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasDailyAnalyticsAccess])
 def rabochka_api(request):
-    try:
-        user = User.objects.get(id=request.user.id)
-    except User.DoesNotExist:
-        return json_error("Пользователь не найден", status=404)
+    user = request.user
 
     data = parse_payload(request)
     form = RabochkaForm(data)
@@ -817,9 +1854,12 @@ def rabochka_api(request):
     ]
     date_start = form.cleaned_data.get("date_start")
     date_end = form.cleaned_data.get("date_end")
+    limit_error = history_limit_error(user, date_start)
+    if limit_error:
+        return limit_error
 
     data_range = Statics.objects.select_related("token").filter(
-        user=user,
+        token__in=get_accessible_wb_tokens(user),
         article_number_WB__in=article_numbers,
         date__range=(date_start, date_end),
     ).order_by("-date")
@@ -845,9 +1885,9 @@ def rabochka_api(request):
 
 
 @api_view(["POST", "DELETE"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasDailyAnalyticsAccess, HasTaskManagementAccess])
 def rabochka_comment_api(request):
-    user = User.objects.get(id=request.user.id)
+    user = request.user
     data = parse_payload(request)
     article = data.get("article_number")
     comment_date = data.get("comment_date")
@@ -855,15 +1895,23 @@ def rabochka_comment_api(request):
     if not article or not comment_date:
         return json_error("Не указан артикул или дата комментария")
 
+    try:
+        parsed_comment_date = date.fromisoformat(str(comment_date))
+    except ValueError:
+        return json_error("Некорректная дата комментария")
+    limit_error = history_limit_error(user, parsed_comment_date)
+    if limit_error:
+        return limit_error
+
     stat_entry = get_object_or_404(
         Statics.objects.select_related("token"),
-        user=user,
+        token__in=get_accessible_wb_tokens(user),
         article_number_WB=article,
         date=comment_date,
     )
     stat_entry.comments = None if request.method == "DELETE" else comment_text
     stat_entry.save()
-    invalidate_user_stats_cache(user.id)
+    invalidate_user_stats_cache(stat_entry.user_id)
 
     return JsonResponse(
         {
@@ -875,7 +1923,7 @@ def rabochka_comment_api(request):
 
 
 @api_view(["POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasLeftoversAccess])
 def leftovers_report_api(request):
     data = parse_payload(request)
     form = StocksOrdersForm(data, user=request.user)
@@ -952,7 +2000,7 @@ def leftovers_report_api(request):
 
 
 @api_view(["GET"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasLeftoversAccess])
 def leftovers_task_api(request, task_id):
     task_result = AsyncResult(task_id)
     if not task_result.ready():
@@ -1007,7 +2055,7 @@ def leftovers_task_api(request, task_id):
 
 
 @api_view(["POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasLeftoversAccess])
 def leftovers_clear_session_api(request):
     request.session.pop("current_task", None)
     request.session.modified = True
@@ -1031,7 +2079,7 @@ def product_card_json_error(exc):
 
 
 @api_view(["POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasProductCardsAccess])
 def product_card_search_api(request):
     data = parse_payload(request)
     article_number = str(data.get("article") or data.get("nmID") or "").strip()
@@ -1057,11 +2105,33 @@ def product_card_search_api(request):
 
 
 @api_view(["POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasProductCardsAccess])
+def product_card_history_api(request):
+    data = parse_payload(request)
+    article_number = str(data.get("article") or data.get("nmID") or "").strip()
+    if not article_number:
+        return json_error("Введите артикул товара")
+    try:
+        token = get_product_card_token_from_payload(request.user, data)
+        product_card_history = get_product_card_history(request.user, token, article_number)
+    except ProductCardAPIError as exc:
+        return product_card_json_error(exc)
+
+    return JsonResponse(
+        {
+            "success": True,
+            "product_card_history": json_safe(product_card_history),
+        }
+    )
+
+
+@api_view(["POST"])
+@permission_classes([HasProductCardsAccess])
 def product_card_update_api(request):
     data = parse_payload(request)
     try:
         token = get_product_card_token_from_payload(request.user, data)
+        ensure_token_role(request.user, token, "product_cards")
         result = update_wb_product_card(token, data)
     except ProductCardAPIError as exc:
         return product_card_json_error(exc)
@@ -1076,7 +2146,7 @@ def product_card_update_api(request):
 
 
 @api_view(["POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasProductCardsAccess])
 def product_card_upload_api(request):
     file = request.FILES.get("file")
     nm_id = request.POST.get("nmID")
@@ -1086,6 +2156,7 @@ def product_card_upload_api(request):
 
     try:
         token = get_product_card_token_from_payload(request.user, request.POST)
+        ensure_token_role(request.user, token, "product_cards")
         result = upload_product_media(token, file, nm_id, photo_number)
     except ProductCardAPIError as exc:
         return product_card_json_error(exc)
@@ -1094,7 +2165,7 @@ def product_card_upload_api(request):
 
 
 @api_view(["POST"])
-@permission_classes([HasPremiumAccess])
+@permission_classes([HasProductCardsAccess])
 def product_card_reorder_api(request):
     nm_id = request.POST.get("nmID")
     new_order_json = request.POST.get("newOrder")
@@ -1103,6 +2174,7 @@ def product_card_reorder_api(request):
 
     try:
         token = get_product_card_token_from_payload(request.user, request.POST)
+        ensure_token_role(request.user, token, "product_cards")
         new_order = json.loads(new_order_json)
         result = reorder_product_images(request.user, token, nm_id, new_order)
     except json.JSONDecodeError as exc:
@@ -1120,49 +2192,74 @@ def product_card_reorder_api(request):
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([HasBillingAccess])
 def payments_profile_api(request):
-    user = request.user
-    payments = user.payments.all()[:10]
+    billing_user = workspace_billing_user(request.user)
+    payments = billing_user.payments.all()[:10]
+    changes = SubscriptionChange.objects.filter(user=billing_user).select_related("payment")[:20]
     return JsonResponse(
         json_safe(
             {
                 "success": True,
-                "subscription": serialize_subscription(user),
+                "subscription": serialize_subscription(billing_user),
                 "payments": [serialize_payment(payment) for payment in payments],
-                "plans": PaymentModel.SUBSCRIPTION_PLANS,
+                "changes": [
+                    {
+                        "id": change.id,
+                        "type": change.change_type,
+                        "type_label": change.get_change_type_display(),
+                        "from_plan": change.from_plan,
+                        "to_plan": change.to_plan,
+                        "effective_at": change.effective_at,
+                        "created_at": change.created_at,
+                        "details": change.details,
+                    }
+                    for change in changes
+                ],
+                "plans": public_plan_catalog(),
             }
         )
     )
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([HasBillingAccess])
 def create_payment_api(request):
+    billing_user = workspace_billing_user(request.user)
     data = parse_payload(request)
     plan_type = data.get("plan_type")
     if plan_type not in PaymentModel.SUBSCRIPTION_PLANS:
         return json_error("Неверный тип подписки")
 
     plan = PaymentModel.SUBSCRIPTION_PLANS[plan_type]
+    try:
+        quote = payment_quote(billing_user, plan_type)
+    except ValueError as exc:
+        return json_error(str(exc))
+    if quote["action"] == "downgrade":
+        return json_error("Понижение тарифа планируется отдельно и не требует оплаты")
     payment = PaymentModel.objects.create(
-        user=request.user,
-        amount=plan["amount"],
+        user=billing_user,
+        amount=quote["amount"],
         subscription_plan=plan_type,
+        action=quote["action"],
+        previous_plan=quote["previous_plan"],
+        period_start=quote["effective_at"],
+        period_end=quote["period_end"],
         status="NEW",
     )
 
     tbank = TBankPayment()
     order_id = f"order_{payment.id}_{uuid.uuid4().hex[:8]}"
     payment_data = tbank.init_payment(
-        amount=plan["amount"],
+        amount=quote["amount"],
         order_id=order_id,
-        description=f"Подписка {plan['name']} на 30 дней",
-        customer_key=str(request.user.id),
+        description=f"{payment.get_action_display()}: тариф {plan['name']}",
+        customer_key=str(billing_user.id),
         success_url=request.build_absolute_uri(reverse("payments:payment_return", kwargs={"payment_id": payment.id})),
         fail_url=request.build_absolute_uri(reverse("payments:payment_return", kwargs={"payment_id": payment.id})),
         notification_url=request.build_absolute_uri(reverse("payments:tbank_webhook")),
-        user_email=request.user.email,
+        user_email=billing_user.email,
     )
 
     if not payment_data or not payment_data.get("Success"):
@@ -1180,14 +2277,35 @@ def create_payment_api(request):
     return JsonResponse({"success": True, "payment": serialize_payment(payment), "payment_url": payment.payment_url})
 
 
+@api_view(["POST"])
+@permission_classes([HasBillingAccess])
+def change_plan_api(request):
+    billing_user = workspace_billing_user(request.user)
+    data = parse_payload(request)
+    plan_type = data.get("plan_type")
+    try:
+        quote = payment_quote(billing_user, plan_type)
+        if quote["action"] != "downgrade":
+            return json_error("Этот переход выполняется через оплату")
+        subscription = schedule_downgrade(billing_user, plan_type)
+    except ValueError as exc:
+        return json_error(str(exc))
+    return JsonResponse(
+        json_safe(
+            {
+                "success": True,
+                "message": f"Тариф изменится на {subscription.get_next_plan_display()} после окончания периода.",
+                "subscription": serialize_subscription(billing_user),
+            }
+        )
+    )
+
+
 @api_view(["GET"])
 @permission_classes([IsStaffUser])
 def traffic_stats_frontend_api(request):
     period = request.GET.get("period", "30")
-    try:
-        days = int(period)
-    except ValueError:
-        days = 30
+    days = normalize_period_days(period)
 
     sources = list(get_traffic_stats(days=days))
     data = {
@@ -1196,6 +2314,7 @@ def traffic_stats_frontend_api(request):
         "sources": sources,
         "daily_data": get_daily_traffic_stats(days),
         "summary": {
+            "total_visitors": sum(source["visitors"] for source in sources),
             "total_visits": sum(source["total_visits"] for source in sources),
             "total_conversions": sum(source["conversions"] for source in sources),
         },
@@ -1203,33 +2322,79 @@ def traffic_stats_frontend_api(request):
     return JsonResponse(json_safe(data))
 
 
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def traffic_presence_frontend_api(request):
+    tracking_context = getattr(request, "traffic_tracking_context", None)
+    if not tracking_context:
+        return json_error("Не удалось подтвердить браузерную сессию", status=400)
+
+    # Presence lives in Redis and must not write the acquisition row every 20
+    # seconds. Normal API traffic still persists first-touch analytics.
+    raw_request = getattr(request, "_request", request)
+    raw_request.skip_traffic_source_persistence = True
+    touch_online_visitor(tracking_context["visitor_id"])
+    response = JsonResponse(
+        {
+            "success": True,
+            "active_window_seconds": ONLINE_WINDOW_SECONDS,
+            "timestamp": timezone.now().isoformat(),
+        }
+    )
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@api_view(["GET"])
+@permission_classes([IsStaffUser])
+def traffic_online_frontend_api(request):
+    response = JsonResponse(
+        {
+            "success": True,
+            "online_count": get_online_visitor_count(),
+            "active_window_seconds": ONLINE_WINDOW_SECONDS,
+            "timestamp": timezone.now().isoformat(),
+        }
+    )
+    response["Cache-Control"] = "no-store"
+    return response
+
+
 @api_view(["GET"])
 @permission_classes([IsStaffUser])
 def realtime_traffic_frontend_api(request):
     recent_conversions = list(
-        TrafficSource.objects.filter(
+        human_traffic_sources().filter(
             converted=True,
             converted_at__gte=timezone.now() - timedelta(hours=24),
         )
         .select_related("user")
-        .order_by("-converted_at")[:10]
-        .values("user__username", "utm_source", "utm_medium", "converted_at")
+        .order_by("-converted_at")
+        .values("user__username", "utm_source", "utm_medium", "converted_at")[:10]
     )
 
     data = {
         "success": True,
         "today_stats": get_today_traffic_stats(),
+        "online_count": get_online_visitor_count(),
+        "active_window_seconds": ONLINE_WINDOW_SECONDS,
         "active_sources": list(get_active_sources_today()),
         "recent_conversions": recent_conversions,
         "timestamp": timezone.now().isoformat(),
     }
-    return JsonResponse(json_safe(data))
+    response = JsonResponse(json_safe(data))
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 @api_view(["DELETE", "POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([HasBillingAccess])
 def delete_payment_api(request, payment_id):
-    payment = get_object_or_404(PaymentModel, id=payment_id, user=request.user)
+    payment = get_object_or_404(
+        PaymentModel,
+        id=payment_id,
+        user=workspace_billing_user(request.user),
+    )
     if not payment.can_be_deleted():
         return json_error("Невозможно удалить этот платеж. Возможно, он уже оплачен.")
 

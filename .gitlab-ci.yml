@@ -1,0 +1,205 @@
+stages:
+  - maintenance
+  - test
+  - build
+  - deploy
+
+variables:
+  PIP_INDEX_URL: "https://pypi.org/simple"
+  PIP_FALLBACK_INDEX_URLS: "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple https://mirrors.aliyun.com/pypi/simple"
+
+default:
+  interruptible: true
+  tags:
+    - glado-stage
+
+.ssh_setup:
+  before_script: &ssh_setup
+    - apk add --no-cache openssh-client
+    - install -d -m 700 ~/.ssh
+    - |
+      write_ssh_variable() {
+        variable_value="$1"
+        target_path="$2"
+        if [ -f "$variable_value" ]; then
+          awk '{ sub(/\r$/, ""); print }' "$variable_value" > "$target_path"
+        else
+          printf '%s\n' "$variable_value" |
+            awk '{ sub(/\r$/, ""); print }' > "$target_path"
+        fi
+      }
+      test -n "${SSH_KNOWN_HOSTS:-}" || {
+        echo "GitLab variable SSH_KNOWN_HOSTS is not configured" >&2
+        exit 1
+      }
+      test -n "${SSH_PRIVATE_KEY:-}" || {
+        echo "GitLab variable SSH_PRIVATE_KEY is not configured" >&2
+        exit 1
+      }
+      write_ssh_variable "$SSH_KNOWN_HOSTS" "$HOME/.ssh/known_hosts"
+      write_ssh_variable "$SSH_PRIVATE_KEY" "$HOME/.ssh/deploy_key"
+      chmod 600 "$HOME/.ssh/known_hosts" "$HOME/.ssh/deploy_key"
+      ssh-keygen -y -f "$HOME/.ssh/deploy_key" >/dev/null || {
+        echo "SSH_PRIVATE_KEY is not a valid unencrypted private key" >&2
+        exit 1
+      }
+
+runner:cleanup:
+  stage: maintenance
+  image: alpine:3.20
+  before_script: *ssh_setup
+  script:
+    - |
+      ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" \
+        "docker container prune -f && \
+        docker image prune -af && \
+        docker builder prune -af && \
+        df -h / && \
+        docker system df"
+  after_script:
+    - rm -f "$HOME/.ssh/deploy_key"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+
+backend:test:
+  stage: test
+  image: python:3.11-slim
+  services:
+    - name: postgres:15-alpine
+      alias: db
+    - name: redis:7.2-alpine
+      alias: redis
+  variables:
+    SECRET_KEY: ci-only-secret-key-with-at-least-32-bytes
+    DEBUG: "False"
+    ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+    DB_NAME: glado_ci
+    DB_USER: glado_ci
+    DB_PASSWORD: glado_ci
+    DB_HOST: db
+    DB_PORT: "5432"
+    POSTGRES_DB: glado_ci
+    POSTGRES_USER: glado_ci
+    POSTGRES_PASSWORD: glado_ci
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    REDIS_DB: "0"
+    FIELD_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+    TBANK_TERMINAL_KEY: ci-terminal
+    TBANK_PASSWORD: ci-password
+    S3_ENABLED: "False"
+    SECURE_SSL_REDIRECT: "False"
+    SESSION_COOKIE_SECURE: "False"
+    CSRF_COOKIE_SECURE: "False"
+    PYTHONDONTWRITEBYTECODE: "1"
+    PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  before_script:
+    - sh scripts/install_python_dependencies.sh requirements.txt
+  script:
+    - python manage.py check
+    - python manage.py makemigrations --check --dry-run
+    - python manage.py test
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+
+secrets:scan:
+  stage: test
+  image:
+    name: zricethezav/gitleaks:v8.24.2
+    entrypoint: [""]
+  script:
+    - gitleaks git --redact --no-banner --verbose .
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+
+backend:image:
+  stage: build
+  image: docker:27-cli
+  services:
+    - name: docker:27-dind
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+  before_script:
+    - |
+      for attempt in 1 2 3; do
+        if printf '%s' "$CI_REGISTRY_PASSWORD" |
+          docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin; then
+          break
+        fi
+        if [ "$attempt" -eq 3 ]; then
+          echo "Registry login failed after $attempt attempts" >&2
+          exit 1
+        fi
+        echo "Registry login failed, retrying ($attempt/3)" >&2
+        sleep $((attempt * 10))
+      done
+  script:
+    - docker build --pull --build-arg PIP_INDEX_URL="$PIP_INDEX_URL" --build-arg PIP_FALLBACK_INDEX_URLS="$PIP_FALLBACK_INDEX_URLS" --target runtime --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" --tag "$CI_REGISTRY_IMAGE:develop" .
+    - docker build --build-arg PIP_INDEX_URL="$PIP_INDEX_URL" --build-arg PIP_FALLBACK_INDEX_URLS="$PIP_FALLBACK_INDEX_URLS" --target browser --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA-browser" --tag "$CI_REGISTRY_IMAGE:develop-browser" .
+    - |
+      for tag in "$CI_COMMIT_SHA" develop "$CI_COMMIT_SHA-browser" develop-browser; do
+        for attempt in 1 2 3; do
+          if docker push "$CI_REGISTRY_IMAGE:$tag"; then
+            break
+          fi
+          if [ "$attempt" -eq 3 ]; then
+            echo "Registry push failed after $attempt attempts: $tag" >&2
+            exit 1
+          fi
+          echo "Registry push failed, retrying $tag ($attempt/3)" >&2
+          sleep $((attempt * 10))
+        done
+      done
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+
+backend:deploy-stage:
+  stage: deploy
+  image: alpine:3.20
+  needs:
+    - backend:image
+  environment:
+    name: staging
+    url: $STAGE_URL
+  before_script: *ssh_setup
+  script:
+    - test -n "${APP_STG:-}" || (echo "GitLab variable APP_STG is not configured" >&2; exit 1)
+    - umask 077
+    - printf '%s\n' "$APP_STG" > app-stg.env
+    - |
+      for key in SECRET_KEY DB_NAME DB_USER DB_PASSWORD POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD FIELD_ENCRYPTION_KEY S3_BUCKET_NAME S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY EMAIL_HOST EMAIL_HOST_USER EMAIL_HOST_PASSWORD DEFAULT_FROM_EMAIL; do
+        grep -q "^${key}=" app-stg.env || {
+          echo "APP_STG does not contain ${key}" >&2
+          exit 1
+        }
+      done
+    - if grep -q "REPLACE_WITH_" app-stg.env; then echo "APP_STG still contains placeholders" >&2; exit 1; fi
+    - ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_ROOT/backend' && (docker network inspect glado-stage-network >/dev/null 2>&1 || docker network create glado-stage-network)"
+    - scp -i "$HOME/.ssh/deploy_key" -P "${DEPLOY_PORT:-22}" docker-compose.stage.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/docker-compose.yml.next"
+    - scp -i "$HOME/.ssh/deploy_key" -P "${DEPLOY_PORT:-22}" scripts/deploy_with_rollback.sh "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/.deploy-backend.sh"
+    - ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_ROOT/backend/scripts'"
+    - scp -i "$HOME/.ssh/deploy_key" -P "${DEPLOY_PORT:-22}" scripts/backup_postgres.sh scripts/verify_postgres_restore.sh scripts/run_backup_loop.sh scripts/run_restore_check_loop.sh scripts/run_offsite_backup_loop.sh "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/scripts/"
+    - scp -i "$HOME/.ssh/deploy_key" -P "${DEPLOY_PORT:-22}" app-stg.env "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/backend/.env.next"
+    - |
+      for attempt in 1 2 3; do
+        if printf '%s' "$CI_REGISTRY_PASSWORD" |
+          ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" \
+            "docker login '$CI_REGISTRY' --username '$CI_REGISTRY_USER' --password-stdin"; then
+          break
+        fi
+        if [ "$attempt" -eq 3 ]; then
+          echo "Remote registry login failed after $attempt attempts" >&2
+          exit 1
+        fi
+        echo "Remote registry login failed, retrying ($attempt/3)" >&2
+        sleep $((attempt * 10))
+      done
+    - ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_ROOT/backend' && BACKEND_IMAGE='$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA' BACKEND_BROWSER_IMAGE='$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA-browser' sh .deploy-backend.sh"
+  after_script:
+    - rm -f app-stg.env "$HOME/.ssh/deploy_key"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'

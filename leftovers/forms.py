@@ -1,5 +1,6 @@
 from django import forms
 from api_tokens.models import UserWBToken
+from common.wb_api import get_accessible_wb_tokens
 from .models import UserResidual
 
 class StocksOrdersForm(forms.Form):
@@ -54,7 +55,7 @@ class StocksOrdersForm(forms.Form):
         self.user = kwargs.pop('user', None)
         super().__init__(*args, **kwargs)
         if self.user:
-            self.fields['cab_num'].queryset = UserWBToken.objects.get_active_tokens(user=self.user)
+            self.fields['cab_num'].queryset = get_accessible_wb_tokens(self.user)
             
             # Устанавливаем значение по умолчанию для минимального остатка из БД
             try:

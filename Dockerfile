@@ -1,38 +1,60 @@
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm AS app-base
 
 WORKDIR /app
 
-# Объединяем RUN команды и устанавливаем только необходимое
-RUN apt-get update && apt-get install -y \
-    chromium \
-    fonts-liberation \
-    libpq-dev \
-    gcc \
-    gettext \
-    netcat-openbsd \
-    && rm -rf /var/lib/apt/lists/* \
-    && apt-get clean
+RUN set -eux; \
+    sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+    installed=0; \
+    for attempt in 1 2 3; do \
+        if apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=30 update \
+            && apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=30 install -y --no-install-recommends --fix-missing \
+                gettext \
+                netcat-openbsd; then \
+            installed=1; \
+            break; \
+        fi; \
+        rm -rf /var/lib/apt/lists/*; \
+        sleep "$((attempt * 5))"; \
+    done; \
+    test "$installed" = 1; \
+    rm -rf /var/lib/apt/lists/*; \
+    apt-get clean
+
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1
+
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG PIP_FALLBACK_INDEX_URLS="https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple https://mirrors.aliyun.com/pypi/simple"
+
+COPY requirements.txt .
+COPY scripts/install_python_dependencies.sh /usr/local/bin/install-python-dependencies
+
+RUN PIP_INDEX_URL="$PIP_INDEX_URL" \
+    PIP_FALLBACK_INDEX_URLS="$PIP_FALLBACK_INDEX_URLS" \
+    sh /usr/local/bin/install-python-dependencies requirements.txt \
+    && \
+    rm -rf /root/.cache/pip
+
+COPY . .
+
+RUN mkdir -p /app/staticfiles /app/media \
+    && chmod +x /app/entrypoint.sh
+
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["gunicorn", "glado_project.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "120"]
+
+# Chromium lives only in the image used by DOM/browser queues. Web, beat and
+# regular workers stay smaller and expose a considerably smaller attack surface.
+FROM app-base AS browser
+
+RUN set -eux; \
+    sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+    apt-get -o Acquire::Retries=5 update; \
+    apt-get -o Acquire::Retries=5 install -y --no-install-recommends chromium fonts-liberation; \
+    rm -rf /var/lib/apt/lists/*
 
 ENV CHROME_PATH=/usr/bin/chromium
 ENV WB_PRICE_SOURCE=dom
 
-# Копируем requirements первыми для лучшего кэширования
-COPY requirements.txt .
-
-RUN pip install --no-cache-dir --upgrade pip
-
-# Устанавливаем остальные зависимости
-RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
-
-# Копируем остальные файлы
-COPY . .
-
-# Создаем директории и настраиваем entrypoint
-RUN mkdir -p migrations && \
-    chmod +x entrypoint.sh
-
-# Collectstatic (можно вынести в entrypoint для продакшена)
-RUN python manage.py collectstatic --noinput
-
-# Используем entrypoint для миграций
-CMD ["gunicorn", "glado_project.wsgi:application", "--bind", "0.0.0.0:8000"]
+FROM app-base AS runtime

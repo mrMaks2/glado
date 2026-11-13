@@ -3,6 +3,7 @@ from celery import shared_task
 import logging
 from statistics_app.tasks import make_async_request
 from api_tokens.models import UserWBToken
+from catalog.services import normalized_article_ids, record_stock_snapshots
 import aiohttp
 import asyncio
 from asgiref.sync import sync_to_async
@@ -132,7 +133,7 @@ def get_jwt_token_by_cab_num_async(cab_num):
 def get_leftovers_token_context_async(cab_num):
     try:
         token_obj = UserWBToken.objects.select_related('user').get(id=cab_num, is_active=True)
-        return token_obj.wb_api_token, token_obj.articul_numbers or []
+        return token_obj.wb_api_token, normalized_article_ids(token_obj)
     except UserWBToken.DoesNotExist:
         logger.error(f"Token with ID {cab_num} not found or inactive")
         return None, []
@@ -499,11 +500,22 @@ async def get_stocks_data(cab_num, date_from_str):
             return _demo_stocks_data()
         
         headers = {'Authorization': jwt_token}
-        return await _load_warehouse_remains_data(headers, cab_num, date_from_str, nm_ids)
+        rows = await _load_warehouse_remains_data(headers, cab_num, date_from_str, nm_ids)
+        try:
+            await capture_loaded_stock_snapshots(cab_num, rows)
+        except Exception:
+            logger.exception("Could not persist stock snapshots for cabinet %s", cab_num)
+        return rows
         
     except Exception as exc:
         logger.error(f"Ошибка при получении остатков: {exc}")
         return []
+
+@sync_to_async
+def capture_loaded_stock_snapshots(cab_num, rows):
+    token = UserWBToken.objects.get(pk=cab_num)
+    return record_stock_snapshots(token, rows)
+
 
 async def get_orders_data(cab_num, date_from_str):
     """

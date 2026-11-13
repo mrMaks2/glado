@@ -13,6 +13,8 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 import os
 from datetime import timedelta
 from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -25,6 +27,18 @@ else:
     load_dotenv(BASE_DIR / '.env')
 
 
+def env_bool(name, default=False):
+    return os.getenv(name, str(default)).lower() in ('1', 'true', 'yes', 'on')
+
+
+def env_list(name, default=''):
+    return [
+        value.strip()
+        for value in os.getenv(name, default).split(',')
+        if value.strip()
+    ]
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
@@ -32,9 +46,12 @@ else:
 SECRET_KEY = os.getenv('SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DEBUG', 'False').lower() in ('1', 'true', 'yes', 'on')
+DEBUG = env_bool('DEBUG')
 
-ALLOWED_HOSTS = ['localhost', 'glado.systems', 'www.glado.systems', '0.0.0.0', '127.0.0.1', '185.246.118.36']
+ALLOWED_HOSTS = env_list(
+    'ALLOWED_HOSTS',
+    'localhost,127.0.0.1,0.0.0.0,host.docker.internal',
+)
 
 # Application definition
 
@@ -49,6 +66,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'rest_framework_simplejwt',
     'rest_framework_simplejwt.token_blacklist',
+    'common.apps.CommonConfig',
     'accounts',
     'api_tokens',
     'statistics_app',
@@ -63,10 +81,14 @@ INSTALLED_APPS = [
     'price_tools',
     'feedback_tools',
     'ab_tests',
+    'workspaces',
+    'catalog',
+    'support_chat',
 ]
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'middleware.request_context.RequestContextMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -83,7 +105,7 @@ ROOT_URLCONF = 'glado_project.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [BASE_DIR / 'templates'],
+        'DIRS': [],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -101,16 +123,24 @@ WSGI_APPLICATION = 'glado_project.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': os.getenv('DB_NAME'),
-        'USER': os.getenv('DB_USER'),
-        'PASSWORD': os.getenv('DB_PASSWORD'),
-        'HOST': os.getenv('DB_HOST', 'db'),
-        'PORT': int(os.getenv('DB_PORT', 5432)),
+if env_bool('USE_SQLITE_DATABASE'):
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': os.getenv('SQLITE_DATABASE_NAME', BASE_DIR / 'db.sqlite3'),
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.getenv('DB_NAME'),
+            'USER': os.getenv('DB_USER'),
+            'PASSWORD': os.getenv('DB_PASSWORD'),
+            'HOST': os.getenv('DB_HOST', 'db'),
+            'PORT': int(os.getenv('DB_PORT', 5432)),
+        }
+    }
 
 
 # Password validation
@@ -148,14 +178,71 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = '/static/'
-STATIC_ROOT = os.path.join(BASE_DIR, 'static')
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 MEDIA_URL = '/media/'
-MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+MEDIA_ROOT = BASE_DIR / 'media'
+
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+    },
+}
+
+S3_ENABLED = env_bool('S3_ENABLED')
+if S3_ENABLED:
+    required_s3_settings = [
+        'S3_ACCESS_KEY_ID',
+        'S3_SECRET_ACCESS_KEY',
+        'S3_BUCKET_NAME',
+    ]
+    missing_s3_settings = [
+        name for name in required_s3_settings if not os.getenv(name)
+    ]
+    if missing_s3_settings:
+        raise ImproperlyConfigured(
+            f'Missing S3 settings: {", ".join(missing_s3_settings)}'
+        )
+
+    AWS_ACCESS_KEY_ID = os.getenv('S3_ACCESS_KEY_ID')
+    AWS_SECRET_ACCESS_KEY = os.getenv('S3_SECRET_ACCESS_KEY')
+    AWS_STORAGE_BUCKET_NAME = os.getenv('S3_BUCKET_NAME')
+    AWS_S3_ENDPOINT_URL = os.getenv(
+        'S3_ENDPOINT_URL',
+        'https://storage.yandexcloud.net',
+    )
+    AWS_S3_REGION_NAME = os.getenv('S3_REGION_NAME', 'ru-central1')
+    AWS_S3_SIGNATURE_VERSION = 's3v4'
+    AWS_DEFAULT_ACL = None
+    AWS_S3_FILE_OVERWRITE = False
+    AWS_QUERYSTRING_AUTH = env_bool('S3_QUERYSTRING_AUTH', True)
+    AWS_QUERYSTRING_EXPIRE = int(os.getenv('S3_QUERYSTRING_EXPIRE', 3600))
+    AWS_S3_OBJECT_PARAMETERS = {
+        'CacheControl': os.getenv('S3_CACHE_CONTROL', 'max-age=86400'),
+    }
+    STORAGES['default'] = {
+        'BACKEND': 'storages.backends.s3.S3Storage',
+    }
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Daily WB synchronization can legitimately complete at different times. A
+# cabinet is stale only after two full days without a successful update.
+CABINET_STALE_AFTER_HOURS = max(int(os.getenv('CABINET_STALE_AFTER_HOURS', '48')), 48)
+# Subscription limits are capped at 50 occupied team seats. Privileged
+# accounts use this same finite safety cap instead of an unbounded team.
+WORKSPACE_TEAM_HARD_LIMIT = max(int(os.getenv('WORKSPACE_TEAM_HARD_LIMIT', '50')), 1)
+# A daily task sends an in-app support-chat reminder when an organization's
+# current billing period enters this window.
+SUBSCRIPTION_EXPIRY_NOTICE_DAYS = max(
+    int(os.getenv('SUBSCRIPTION_EXPIRY_NOTICE_DAYS', '5')),
+    1,
+)
 
 from celery.schedules import crontab
 
@@ -171,6 +258,10 @@ CELERY_BEAT_SCHEDULE = {
     'check_expired_subscriptions-every-day': {
         'task': 'payments.tasks.check_expired_subscriptions',
         'schedule': crontab(hour=0, minute=0),  # Каждый день в 00:00
+    },
+    'notify-expiring-subscriptions-every-day': {
+        'task': 'support_chat.tasks.notify_expiring_subscriptions',
+        'schedule': crontab(hour=9, minute=0),
     },
     'deactivate_expired_users-every-day': {
         'task': 'payments.tasks.deactivate_expired_users',
@@ -188,6 +279,11 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'promotion_tools.tasks.process_enabled_autobidder_rules',
         'schedule': crontab(minute=10),
     },
+    'guard-autobidder-budgets-every-10-minutes': {
+        'task': 'promotion_tools.tasks.guard_autobidder_daily_budgets',
+        # Не совпадает с часовым пересчётом на :10 и не удваивает запросы к WB API.
+        'schedule': crontab(minute='5,15,25,35,45,55'),
+    },
     'process-seo-trackers-every-hour': {
         'task': 'search_tools.tasks.process_enabled_seo_trackers',
         'schedule': crontab(minute=20),
@@ -204,33 +300,58 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'ab_tests.tasks.process_due_ab_tests',
         'schedule': crontab(),
     },
+    'send-notification-deliveries-every-minute': {
+        'task': 'workspaces.tasks.send_pending_notification_deliveries',
+        'schedule': crontab(),
+    },
+    'send-support-telegram-deliveries-every-minute': {
+        'task': 'support_chat.tasks.send_pending_support_telegram_deliveries',
+        'schedule': crontab(),
+    },
+    'scan-operational-alerts-every-10-minutes': {
+        'task': 'workspaces.tasks.scan_operational_alerts',
+        'schedule': crontab(minute='*/10'),
+    },
 }
 
 REDIS_HOST = os.getenv('REDIS_HOST', 'redis')
-REDIS_PORT = os.getenv('REDIS_PORT', 6379)
-REDIS_DB = os.getenv('REDIS_DB', 0)
+REDIS_PORT = int(os.getenv('REDIS_PORT', 6379))
+REDIS_DB = int(os.getenv('REDIS_DB', 0))
 
-# Убедитесь, что URL правильно сформирован
-REDIS_URL = f'redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}'
+REDIS_URL = os.getenv(
+    'REDIS_URL',
+    f'redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}',
+)
+CACHE_REDIS_URL = os.getenv(
+    'CACHE_REDIS_URL',
+    f'redis://{REDIS_HOST}:{REDIS_PORT}/1',
+)
 
-CACHES = {
-    'default': {
-        'BACKEND': 'django_redis.cache.RedisCache',
-        'LOCATION': 'redis://redis:6379/1',
-        'OPTIONS': {
-            'CLIENT_CLASS': 'django_redis.client.DefaultClient',
-            'COMPRESSOR': 'django_redis.compressors.zlib.ZlibCompressor',
-            'IGNORE_EXCEPTIONS': True,  # Важно для устойчивости
-            'CONNECTION_POOL_KWARGS': {
-                'max_connections': 50,
-                'retry_on_timeout': True,
-            },
-            'SOCKET_CONNECT_TIMEOUT': 5,
-            'SOCKET_TIMEOUT': 5,
-            'KEY_PREFIX': 'glado',
+if env_bool('USE_LOCMEM_CACHE'):
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
         }
     }
-}
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django_redis.cache.RedisCache',
+            'LOCATION': CACHE_REDIS_URL,
+            'OPTIONS': {
+                'CLIENT_CLASS': 'django_redis.client.DefaultClient',
+                'COMPRESSOR': 'django_redis.compressors.zlib.ZlibCompressor',
+                'IGNORE_EXCEPTIONS': True,  # Важно для устойчивости
+                'CONNECTION_POOL_KWARGS': {
+                    'max_connections': 50,
+                    'retry_on_timeout': True,
+                },
+                'SOCKET_CONNECT_TIMEOUT': 5,
+                'SOCKET_TIMEOUT': 5,
+                'KEY_PREFIX': 'glado',
+            }
+        }
+    }
 
 # Добавьте настройки для подключения
 REDIS_CONNECTION_CONFIG = {
@@ -241,7 +362,10 @@ REDIS_CONNECTION_CONFIG = {
     'retry_on_timeout': True,
 }
 
-FIELD_ENCRYPTION_KEY = os.getenv('FIELD_ENCRYPTION_KEY')
+FIELD_ENCRYPTION_KEYS = env_list('FIELD_ENCRYPTION_KEYS')
+FIELD_ENCRYPTION_KEY = FIELD_ENCRYPTION_KEYS or os.getenv('FIELD_ENCRYPTION_KEY')
+if isinstance(FIELD_ENCRYPTION_KEY, list) and len(FIELD_ENCRYPTION_KEY) != len(set(FIELD_ENCRYPTION_KEY)):
+    raise ImproperlyConfigured('FIELD_ENCRYPTION_KEYS contains duplicate keys')
 
 TBANK_TERMINAL_KEY = os.getenv('TBANK_TERMINAL_KEY')
 TBANK_PASSWORD = os.getenv('TBANK_PASSWORD') 
@@ -252,27 +376,68 @@ SUBSCRIPTION_PRICES = {
     'advanced': 1490.00,
 }
 
-SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED', 'https')
-SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'False').lower() in ('1', 'true', 'yes', 'on')
-SESSION_COOKIE_SECURE = os.getenv('SESSION_COOKIE_SECURE', 'True').lower() in ('1', 'true', 'yes', 'on')
-CSRF_COOKIE_SECURE = os.getenv('CSRF_COOKIE_SECURE', 'True').lower() in ('1', 'true', 'yes', 'on')
-CSRF_TRUSTED_ORIGINS = [
-    'https://glado.systems',
-    'https://www.glado.systems',
-]
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+USE_X_FORWARDED_HOST = True
+SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT', not DEBUG)
+SESSION_COOKIE_SECURE = env_bool('SESSION_COOKIE_SECURE', not DEBUG)
+CSRF_COOKIE_SECURE = env_bool('CSRF_COOKIE_SECURE', not DEBUG)
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = os.getenv('SESSION_COOKIE_SAMESITE', 'Lax')
+CSRF_COOKIE_SAMESITE = os.getenv('CSRF_COOKIE_SAMESITE', 'Lax')
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = os.getenv('SECURE_REFERRER_POLICY', 'strict-origin-when-cross-origin')
+SECURE_HSTS_SECONDS = int(os.getenv('SECURE_HSTS_SECONDS', 0 if DEBUG else 31536000))
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool('SECURE_HSTS_INCLUDE_SUBDOMAINS', not DEBUG)
+SECURE_HSTS_PRELOAD = env_bool('SECURE_HSTS_PRELOAD', not DEBUG)
+X_FRAME_OPTIONS = 'DENY'
+CSRF_TRUSTED_ORIGINS = env_list('CSRF_TRUSTED_ORIGINS')
 
 DOMAIN_NAME = os.getenv('DOMAIN_NAME')
+FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173')
+
+EMAIL_BACKEND = os.getenv(
+    'EMAIL_BACKEND',
+    (
+        'django.core.mail.backends.console.EmailBackend'
+        if DEBUG
+        else 'django.core.mail.backends.smtp.EmailBackend'
+    ),
+)
+EMAIL_HOST = os.getenv('EMAIL_HOST', '')
+EMAIL_PORT = int(os.getenv('EMAIL_PORT', 587))
+EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = env_bool('EMAIL_USE_TLS', True)
+EMAIL_USE_SSL = env_bool('EMAIL_USE_SSL', False)
+EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', 20))
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'GlaDO System <noreply@glado.systems>')
+SERVER_EMAIL = DEFAULT_FROM_EMAIL
+TELEGRAM_BOT_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN', '')
+TELEGRAM_SUPPORT_CHAT_ID = os.getenv('TELEGRAM_SUPPORT_CHAT_ID', '@GlaDOSystem')
+METRICS_TOKEN = os.getenv('METRICS_TOKEN', '')
+PASSWORD_RESET_TIMEOUT = int(os.getenv('PASSWORD_RESET_TIMEOUT', 86400))
+AUTH_EMAIL_RATE_LIMIT_SECONDS = int(os.getenv('AUTH_EMAIL_RATE_LIMIT_SECONDS', 60))
+AUTH_EMAIL_IP_LIMIT = int(os.getenv('AUTH_EMAIL_IP_LIMIT', 10))
+
+if EMAIL_USE_TLS and EMAIL_USE_SSL:
+    raise ImproperlyConfigured('EMAIL_USE_TLS and EMAIL_USE_SSL cannot both be enabled')
 
 SESSION_SAVE_EVERY_REQUEST = True
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'common.authentication.WorkspaceJWTAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
     ),
+    'EXCEPTION_HANDLER': 'common.exceptions.api_exception_handler',
 }
+
+# Basic Token has reduced WB API quotas. The shared limiter spaces requests
+# across web and Celery processes and can be tuned without a deployment.
+WB_BASIC_RATE_LIMIT_FACTOR = max(float(os.getenv("WB_BASIC_RATE_LIMIT_FACTOR", "2.0")), 1.0)
+WB_API_RATE_LIMIT_MAX_SLEEP = max(int(os.getenv("WB_API_RATE_LIMIT_MAX_SLEEP", "180")), 10)
 
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=int(os.getenv('JWT_ACCESS_MINUTES', 30))),
@@ -281,4 +446,45 @@ SIMPLE_JWT = {
     'BLACKLIST_AFTER_ROTATION': True,
     'UPDATE_LAST_LOGIN': True,
     'AUTH_HEADER_TYPES': ('Bearer',),
+}
+
+JWT_REFRESH_COOKIE_NAME = os.getenv('JWT_REFRESH_COOKIE_NAME', 'glado_refresh')
+JWT_ACCOUNT_COOKIE_PREFIX = os.getenv('JWT_ACCOUNT_COOKIE_PREFIX', f'{JWT_REFRESH_COOKIE_NAME}_account_')
+JWT_REFRESH_COOKIE_SECURE = env_bool('JWT_REFRESH_COOKIE_SECURE', not DEBUG)
+JWT_REFRESH_COOKIE_SAMESITE = os.getenv('JWT_REFRESH_COOKIE_SAMESITE', 'Strict')
+JWT_REFRESH_COOKIE_PATH = '/api/frontend/auth/'
+LEGAL_DOCUMENTS_VERSION = os.getenv('LEGAL_DOCUMENTS_VERSION', '2026-07-18')
+
+SENTRY_DSN = os.getenv('SENTRY_DSN', '')
+if SENTRY_DSN:
+    import sentry_sdk
+    from sentry_sdk.integrations.celery import CeleryIntegration
+    from sentry_sdk.integrations.django import DjangoIntegration
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        integrations=[DjangoIntegration(), CeleryIntegration()],
+        environment=os.getenv('SENTRY_ENVIRONMENT', 'development'),
+        release=os.getenv('APP_RELEASE', ''),
+        traces_sample_rate=float(os.getenv('SENTRY_TRACES_SAMPLE_RATE', '0.05')),
+        send_default_pii=False,
+    )
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'filters': {'request_id': {'()': 'middleware.request_context.RequestIdLogFilter'}},
+    'formatters': {
+        'standard': {
+            'format': '%(asctime)s %(levelname)s [%(request_id)s] %(name)s: %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'filters': ['request_id'],
+            'formatter': 'standard',
+        },
+    },
+    'root': {'handlers': ['console'], 'level': os.getenv('LOG_LEVEL', 'INFO')},
 }

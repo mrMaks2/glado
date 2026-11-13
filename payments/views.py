@@ -1,66 +1,56 @@
-from django.shortcuts import render, redirect, get_object_or_404
-from django.views import View
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib import messages
-from django.urls import reverse
-from django.http import HttpResponse
-from django.views.decorators.csrf import csrf_exempt
-from django.utils.decorators import method_decorator
-from django.db import transaction
-import json
-import uuid
-import requests
 import hashlib
-from django.conf import settings
-from django.utils import timezone
-from datetime import timedelta
-from django.views.decorators.http import require_http_methods
+import json
 import logging
+from urllib.parse import urlencode
+
+import requests
+from django.conf import settings
+from django.db import transaction
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, redirect
+from django.utils.decorators import method_decorator
+from django.views import View
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods
 
 from .models import Payment as PaymentModel
-from accounts.models import Subscription
+from .services import activate_subscription, apply_refund
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger('payments.views')
+logger = logging.getLogger(__name__)
+
 
 class TBankPayment:
-    """Класс для работы с API Т-Банка (Tinkoff)"""
-    
+    """Клиент API интернет-эквайринга Т-Банка."""
+
     def __init__(self):
         self.terminal_key = settings.TBANK_TERMINAL_KEY
         self.password = settings.TBANK_PASSWORD
         self.base_url = "https://securepay.tinkoff.ru/v2"
-    
+
     def generate_token(self, params):
-        """Генерация токена по точным правилам Т-Банка"""
-        
-        # 1. Собираем массив параметров корневого объекта
-        token_params = []
-        
-        for key, value in params.items():
-            # Берем только параметры корневого объекта (исключаем вложенные)
-            if key not in ['DATA', 'Receipt', 'Shops'] and value is not None:
-                token_params.append({key: str(value)})
-        
-        # 2. Добавляем пароль
+        token_params = [
+            {key: str(value)}
+            for key, value in params.items()
+            if key not in {"DATA", "Receipt", "Shops"} and value is not None
+        ]
         token_params.append({"Password": self.password})
-        
-        # 3. Сортируем массив по алфавиту по КЛЮЧУ
-        token_params.sort(key=lambda x: list(x.keys())[0])
-        
-        # 4. Конкатенируем только ЗНАЧЕНИЯ пар в одну строку
-        values_string = ''.join([list(item.values())[0] for item in token_params])
-        
-        # 5. Применяем SHA-256
-        token = hashlib.sha256(values_string.encode('utf-8')).hexdigest()
-        
-        return token
-    
-    def init_payment(self, amount, order_id, description, customer_key, success_url, fail_url, notification_url, user_email=None, user_phone=None):
-        """Инициализация платежа с передачей чека"""
+        token_params.sort(key=lambda item: next(iter(item)))
+        values = "".join(next(iter(item.values())) for item in token_params)
+        return hashlib.sha256(values.encode("utf-8")).hexdigest()
+
+    def init_payment(
+        self,
+        amount,
+        order_id,
+        description,
+        customer_key,
+        success_url,
+        fail_url,
+        notification_url,
+        user_email=None,
+        user_phone=None,
+    ):
         amount_kopecks = int(amount * 100)
-        
-        # Базовые параметры платежа
         params = {
             "TerminalKey": self.terminal_key,
             "Amount": amount_kopecks,
@@ -70,387 +60,180 @@ class TBankPayment:
             "SuccessURL": success_url,
             "FailURL": fail_url,
             "NotificationURL": notification_url,
-            "PayType": "O",  # Одностадийная оплата
+            "PayType": "O",
             "Language": "ru",
         }
-        
-        # Добавляем параметр Receipt для чека
-        receipt_data = self._build_receipt_data(amount_kopecks, description, user_email, user_phone)
-        if receipt_data:
-            params["Receipt"] = receipt_data
-        
-        # Генерация токена
+        receipt = self._build_receipt_data(
+            amount_kopecks,
+            description,
+            user_email,
+            user_phone,
+        )
+        if receipt:
+            params["Receipt"] = receipt
         params["Token"] = self.generate_token(params)
-        
-        try:
-            response = requests.post(
-                f"{self.base_url}/Init",
-                json=params,
-                headers={'Content-Type': 'application/json'},
-                timeout=30
-            )
-            logger.info(f"DEBUG: T-Bank response status: {response.status_code}")
-            
-            response.raise_for_status()
-            return response.json()
-        except requests.RequestException as e:
-            logger.error(f"T-Bank API error: {e}")
-            return None
-    
-    def _build_receipt_data(self, amount_kopecks, description, user_email, user_phone):
-        """Формирует данные для чека по ФФД 1.2"""
-        
-        # Проверяем, что указан email или телефон
+        return self._post("Init", params)
+
+    def _build_receipt_data(
+        self,
+        amount_kopecks,
+        description,
+        user_email,
+        user_phone,
+    ):
         if not user_email and not user_phone:
-            logger.warning("No email or phone provided for receipt")
+            logger.warning("Email or phone is required to create a receipt")
             return None
-        
+
         receipt = {
-            "FfdVersion": "1.2",  # Версия ФФД
-            "Taxation": "usn_income",  # Упрощенная СН (доходы)
+            "FfdVersion": "1.2",
+            "Taxation": "usn_income",
             "Items": [
                 {
                     "Name": description,
-                    "Price": amount_kopecks,  # Цена за единицу в копейках
-                    "Quantity": 1.00,  # Количество
-                    "Amount": amount_kopecks,  # Сумма в копейках
-                    "PaymentMethod": "full_payment",  # Метод расчета
-                    "PaymentObject": "service",  # Предмет расчета
-                    "Tax": "none",  # Налог не предусмотрен
-                    "MeasurementUnit": "шт.",  # Единица измерения
+                    "Price": amount_kopecks,
+                    "Quantity": 1.0,
+                    "Amount": amount_kopecks,
+                    "PaymentMethod": "full_payment",
+                    "PaymentObject": "service",
+                    "Tax": "none",
+                    "MeasurementUnit": "шт.",
                 }
             ],
-            "Payments": {
-                "Electronic": amount_kopecks,  # Безналичная оплата
-            }
+            "Payments": {"Electronic": amount_kopecks},
         }
-        
-        # Добавляем email или телефон
         if user_email:
             receipt["Email"] = user_email
-        elif user_phone:
+        else:
             receipt["Phone"] = user_phone
-        
         return receipt
-    
+
     def get_payment_status(self, payment_id):
-        """Получение статуса платежа"""
         params = {
             "TerminalKey": self.terminal_key,
             "PaymentId": payment_id,
         }
-        
-        # Генерация токена
         params["Token"] = self.generate_token(params)
-        
-        try:
-            response = requests.post(
-                f"{self.base_url}/GetState",
-                json=params,
-                headers={'Content-Type': 'application/json'},
-                timeout=30
-            )
-            response.raise_for_status()
-            return response.json()
-        except requests.RequestException as e:
-            logger.error(f"T-Bank status check error: {e}")
-            return None
-    
+        return self._post("GetState", params)
+
     def cancel_payment(self, payment_id):
-        """Отмена платежа"""
         params = {
             "TerminalKey": self.terminal_key,
             "PaymentId": payment_id,
         }
-        
-        # Генерация токена
         params["Token"] = self.generate_token(params)
-        
+        return self._post("Cancel", params)
+
+    def _post(self, method, params):
         try:
             response = requests.post(
-                f"{self.base_url}/Cancel",
+                f"{self.base_url}/{method}",
                 json=params,
-                headers={'Content-Type': 'application/json'},
-                timeout=30
+                headers={"Content-Type": "application/json"},
+                timeout=30,
             )
             response.raise_for_status()
             return response.json()
-        except requests.RequestException as e:
-            logger.error(f"T-Bank cancel error: {e}")
+        except (requests.RequestException, ValueError) as exc:
+            logger.error("T-Bank %s request failed: %s", method, exc)
             return None
 
-class SubscriptionPlansView(LoginRequiredMixin, View):
-    """Страница с выбором тарифов"""
-    def get(self, request):
-        plans = PaymentModel.SUBSCRIPTION_PLANS
-        return render(request, 'payments/plans.html', {'plans': plans})
 
-class CreatePaymentView(LoginRequiredMixin, View):
-    """Создание платежа через Т-Банк"""
-    def post(self, request):
-        plan_type = request.POST.get('plan_type')
-        
-        if plan_type not in PaymentModel.SUBSCRIPTION_PLANS:
-            messages.error(request, 'Неверный тип подписки')
-            return redirect('payments:subscription_plans')
-        
-        plan = PaymentModel.SUBSCRIPTION_PLANS[plan_type]
-        
-        # Создаем запись о платеже в базе
-        payment = PaymentModel.objects.create(
-            user=request.user,
-            amount=plan['amount'],
-            subscription_plan=plan_type,
-            status='NEW'
-        )
-        
-        # Создаем платеж в Т-Банке
-        tbank = TBankPayment()
-        order_id = f"order_{payment.id}_{uuid.uuid4().hex[:8]}"
-        customer_key = str(request.user.id)
-        
-        # Получаем email пользователя для чека
-        user_email = request.user.email
-        
-        payment_data = tbank.init_payment(
-            amount=plan['amount'],
-            order_id=order_id,
-            description=f"Подписка {plan['name']} на 30 дней",
-            customer_key=customer_key,
-            success_url=request.build_absolute_uri(
-                reverse('payments:payment_return', kwargs={'payment_id': payment.id})
-            ),
-            fail_url=request.build_absolute_uri(
-                reverse('payments:payment_return', kwargs={'payment_id': payment.id})
-            ),
-            notification_url=request.build_absolute_uri(
-                reverse('payments:tbank_webhook')
-            ),
-            user_email=user_email  # Передаем email для чека
-        )
-        
-        if not payment_data or not payment_data.get('Success'):
-            payment.status = 'AUTH_FAIL'
-            payment.save()
-            error_message = payment_data.get('Message', 'Ошибка при создании платежа') if payment_data else 'Не удалось подключиться к платежному шлюзу'
-            messages.error(request, f'{error_message}. Попробуйте позже.')
-            return redirect('payments:subscription_plans')
-        
-        # Сохраняем данные платежа
-        payment.tbank_payment_id = payment_data['PaymentId']
-        payment.tbank_order_id = order_id
-        payment.payment_url = payment_data.get('PaymentURL', '')
-        payment.status = payment_data.get('Status', 'NEW')
-        payment.save()
-        
-        # Перенаправляем на страницу оплаты
-        if payment.payment_url:
-            return redirect(payment.payment_url)
-        else:
-            messages.error(request, 'Не удалось получить ссылку для оплаты')
-            return redirect('payments:subscription_plans')
+class PaymentReturnView(View):
+    """Проверяет платеж и возвращает браузер на отдельный frontend."""
 
-class PaymentReturnView(LoginRequiredMixin, View):
-    """Обработка возврата после оплаты"""
     def get(self, request, payment_id):
-        payment = get_object_or_404(PaymentModel, id=payment_id, user=request.user)
-        
-        # Проверяем статус платежа в Т-Банке
-        tbank = TBankPayment()
-        payment_status = tbank.get_payment_status(payment.tbank_payment_id)
-        
-        context = {'payment': payment}
-        
-        if payment_status and payment_status.get('Success'):
-            status = payment_status.get('Status')
-            
-            # Обновляем статус платежа
-            payment.status = status
-            payment.save()
-            
-            if status == 'CONFIRMED':
-                self.activate_subscription(request.user, payment)
-                messages.success(request, 'Подписка успешно активирована!')
-            elif status == 'AUTHORIZED':
-                self.activate_subscription(request.user, payment)
-                messages.success(request, 'Подписка успешно активирована!')
-            elif status in ['NEW', 'FORM_SHOWED']:
-                messages.warning(request, 'Платеж ожидает оплаты')
-            elif status in ['CANCELED', 'REJECTED', 'AUTH_FAIL']:
-                messages.error(request, 'Платеж отменен или отклонен')
+        payment = get_object_or_404(PaymentModel, id=payment_id)
+        result = TBankPayment().get_payment_status(payment.tbank_payment_id)
+        frontend_status = "error"
+
+        if result and result.get("Success"):
+            tbank_status = result.get("Status", "")
+            if tbank_status in {"CONFIRMED", "AUTHORIZED"}:
+                with transaction.atomic():
+                    locked_payment = PaymentModel.objects.select_for_update().get(
+                        id=payment.id
+                    )
+                    activate_subscription(locked_payment)
+                frontend_status = "success"
             else:
-                messages.info(request, f'Статус платежа: {status}')
-        else:
-            error_code = payment_status.get('ErrorCode', 'Unknown') if payment_status else 'ConnectionError'
-            messages.error(request, f'Не удалось проверить статус платежа. Код ошибки: {error_code}')
-        
-        return render(request, 'payments/payment_return.html', context)
-    
-    def activate_subscription(self, user, payment):
-        """Активирует подписку пользователя"""
-        # Обновляем статус платежа
-        payment.status = 'succeeded'  # Для совместимости
-        payment.save()
-        
-        # Получаем длительность подписки
-        plan = PaymentModel.SUBSCRIPTION_PLANS[payment.subscription_plan]
-        end_date = timezone.now() + timedelta(days=plan['duration_days'])
-        
-        # Создаем или обновляем подписку
-        subscription, created = Subscription.objects.get_or_create(
-            user=user,
-            defaults={
-                'plan': payment.subscription_plan,
-                'end_date': end_date,
-                'is_active': True
+                payment.status = tbank_status or payment.status
+                payment.save(update_fields=["status", "updated_at"])
+                if tbank_status in {"NEW", "FORM_SHOWED", "PREAUTHORIZING", "AUTHORIZING"}:
+                    frontend_status = "pending"
+                elif tbank_status in {"CANCELED", "REJECTED", "AUTH_FAIL"}:
+                    frontend_status = "failed"
+
+        query = urlencode(
+            {
+                "payment_status": frontend_status,
+                "payment_id": payment.id,
             }
         )
-        
-        if not created:
-            subscription.plan = payment.subscription_plan
-            subscription.end_date = end_date
-            subscription.is_active = True
-            subscription.save()
-        
-        # Обновляем профиль пользователя
-        profile = user.profile
-        profile.subscription_plan = payment.subscription_plan
-        profile.subscription_end = end_date
-        profile.save()
+        return redirect(f"{settings.FRONTEND_URL.rstrip('/')}/payments?{query}")
 
-@method_decorator(csrf_exempt, name='dispatch')
-@method_decorator(require_http_methods(["POST"]), name='dispatch')
+
+@method_decorator(csrf_exempt, name="dispatch")
+@method_decorator(require_http_methods(["POST"]), name="dispatch")
 class TBankWebhookView(View):
-    """Webhook для уведомлений от Т-Банка"""
-    
+    """Принимает подписанные уведомления об оплате от Т-Банка."""
+
     def post(self, request):
         try:
-            event_json = json.loads(request.body)
-            
-            # Проверяем обязательные поля
-            required_fields = ['TerminalKey', 'OrderId', 'Success', 'Status', 'PaymentId', 'Token']
-            if not all(key in event_json for key in required_fields):
+            event = json.loads(request.body)
+            required = {
+                "TerminalKey",
+                "OrderId",
+                "Success",
+                "Status",
+                "PaymentId",
+                "Token",
+            }
+            if not required.issubset(event):
                 return HttpResponse(status=400)
-            
-            # Проверяем TerminalKey
-            if event_json['TerminalKey'] != settings.TBANK_TERMINAL_KEY:
+            if event["TerminalKey"] != settings.TBANK_TERMINAL_KEY:
                 return HttpResponse(status=400)
-            
-            # Проверяем токен webhook
-            if not self.verify_webhook_token(event_json):
+            if not self._verify_token(event):
                 return HttpResponse(status=400)
-            
-            # Обрабатываем успешный платеж
-            if event_json['Success'] and event_json['Status'] in ['CONFIRMED', 'AUTHORIZED']:
-                self.handle_successful_payment(event_json)
-            
-            return HttpResponse(status=200)
-            
-        except Exception as e:
-            logger.info(f"T-Bank webhook error: {e}")
+
+            if event["Success"] and event["Status"] in {"CONFIRMED", "AUTHORIZED"}:
+                self._handle_success(event)
+            elif event["Success"] and event["Status"] in {"PARTIAL_REFUNDED", "REFUNDED", "REVERSED"}:
+                self._handle_refund(event)
+            return HttpResponse("OK", content_type="text/plain")
+        except (ValueError, TypeError, KeyError) as exc:
+            logger.warning("Invalid T-Bank webhook: %s", exc)
             return HttpResponse(status=400)
-    
-    def verify_webhook_token(self, event_data):
-        """Проверяет токен webhook уведомления"""
-        # Создаем копию данных без токена для проверки
-        verify_data = event_data.copy()
-        received_token = verify_data.pop('Token', None)
-        
-        # Генерируем ожидаемый токен по тем же правилам
-        tbank = TBankPayment()
-        expected_token = tbank.generate_token(verify_data)
-        
+
+    @staticmethod
+    def _verify_token(event):
+        signed_data = event.copy()
+        received_token = signed_data.pop("Token", None)
+        expected_token = TBankPayment().generate_token(signed_data)
         return received_token == expected_token
-    
-    def handle_successful_payment(self, event_data):
-        """Обрабатывает успешный платеж с транзакцией"""
+
+    @staticmethod
+    def _handle_success(event):
         try:
             with transaction.atomic():
                 payment = PaymentModel.objects.select_for_update().get(
-                    tbank_payment_id=event_data['PaymentId'],
-                    tbank_order_id=event_data['OrderId']
+                    tbank_payment_id=event["PaymentId"],
+                    tbank_order_id=event["OrderId"],
                 )
-                
-                if payment.status not in ['succeeded', 'CONFIRMED', 'AUTHORIZED']:
-                    payment.status = 'succeeded'
-                    payment.save()
-                    self.activate_subscription_from_payment(payment)
-                    logger.info(f"Subscription activated for payment {event_data['PaymentId']}")
-                    
+                activate_subscription(payment)
         except PaymentModel.DoesNotExist:
-            logger.error(f"Payment not found: {event_data['PaymentId']}")
-    
-    def activate_subscription_from_payment(self, payment):
-        """Активирует подписку на основе платежа"""
-        plan = PaymentModel.SUBSCRIPTION_PLANS[payment.subscription_plan]
-        end_date = timezone.now() + timedelta(days=plan['duration_days'])
-        
-        subscription, created = Subscription.objects.get_or_create(
-            user=payment.user,
-            defaults={
-                'plan': payment.subscription_plan,
-                'end_date': end_date,
-                'is_active': True
-            }
-        )
-        
-        if not created:
-            subscription.plan = payment.subscription_plan
-            subscription.end_date = end_date
-            subscription.is_active = True
-            subscription.save()
-        
-        # Обновляем профиль
-        profile = payment.user.profile
-        profile.subscription_plan = payment.subscription_plan
-        profile.subscription_end = end_date
-        profile.save()
+            logger.error("Payment %s was not found", event["PaymentId"])
 
-class UserProfileView(LoginRequiredMixin, View):
-    """Профиль пользователя с информацией о подписке"""
-    def get(self, request):
-        user = request.user
-        subscription = getattr(user, 'subscription', None)
-        payments = user.payments.all()[:10]  # Последние 10 платежей
-        
-        context = {
-            'user': user,
-            'subscription': subscription,
-            'payments': payments,
-        }
-        return render(request, 'payments/profile.html', context)
-
-class DeletePaymentView(LoginRequiredMixin, View):
-    """Удаление платежа"""
-    def post(self, request, payment_id):
-        payment = get_object_or_404(PaymentModel, id=payment_id, user=request.user)
-        
-        # Проверяем, можно ли удалить платеж
-        if not payment.can_be_deleted():
-            messages.error(request, 'Невозможно удалить этот платеж. Возможно, он уже оплачен.')
-            return redirect('payments:user_profile')
-        
+    @staticmethod
+    def _handle_refund(event):
         try:
-            # Если есть ID в Т-Банке, пытаемся отменить платеж там
-            if payment.tbank_payment_id:
-                try:
-                    tbank = TBankPayment()
-                    cancel_result = tbank.cancel_payment(payment.tbank_payment_id)
-                    
-                    if cancel_result and cancel_result.get('Success'):
-                        messages.info(request, 'Платеж отменен в Т-Банке')
-                    else:
-                        messages.warning(request, 'Не удалось отменить платеж в Т-Банке, но он удален локально')
-                        
-                except Exception as e:
-                    logger.info(f"Error canceling T-Bank payment: {e}")
-                    messages.warning(request, 'Ошибка при отмене платежа в Т-Банке, но он удален локально')
-            
-            # Удаляем платеж из базы данных
-            payment.delete()
-            messages.success(request, 'Платеж успешно удален.')
-            
-        except Exception as e:
-            messages.error(request, f'Ошибка при удалении платежа: {str(e)}')
-        
-        return redirect('payments:user_profile')
+            with transaction.atomic():
+                payment = PaymentModel.objects.select_for_update().get(
+                    tbank_payment_id=event["PaymentId"],
+                    tbank_order_id=event["OrderId"],
+                )
+                # T-Bank sends monetary values in kopecks.
+                amount = int(event.get("Amount") or int(payment.amount * 100)) / 100
+                apply_refund(payment, amount)
+        except PaymentModel.DoesNotExist:
+            logger.error("Refunded payment %s was not found", event["PaymentId"])

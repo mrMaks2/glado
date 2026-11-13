@@ -1,15 +1,32 @@
+import copy
 import logging
 import hashlib
 import json
+import mimetypes
+import uuid
 from datetime import timedelta
+from pathlib import PurePosixPath
+from tempfile import SpooledTemporaryFile
+from urllib.parse import unquote, urlparse
 
 import requests
+from common.wb_transport import simulator_url, wb_download_url, wb_transport_url
+from django.conf import settings
+from django.core.files import File
+from django.core.files.storage import default_storage
 from django.db import IntegrityError
 from django.utils import timezone
 
-from common.wb_api import WBAPIError, is_demo_token, wb_request
+from common.wb_api import (
+    WBAPIError,
+    acquire_wb_api_slot,
+    is_demo_token,
+    observe_wb_api_response,
+    wb_authorization_headers,
+    wb_request,
+)
 from statistics_app.models import Statics
-from .models import ProductCardSnapshot
+from .models import ProductCardMediaVersion, ProductCardSnapshot
 
 logger = logging.getLogger("product_cards.services")
 
@@ -20,7 +37,9 @@ PRODUCT_MEDIA_SAVE_URL = "https://content-api.wildberries.ru/content/v3/media/sa
 
 ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/bmp", "image/gif", "image/webp"]
 ALLOWED_VIDEO_TYPES = ["video/mp4", "video/quicktime"]
-MAX_MEDIA_SIZE = 32 * 1024 * 1024
+MAX_IMAGE_SIZE = 32 * 1024 * 1024
+MAX_VIDEO_SIZE = 50 * 1024 * 1024
+REMOTE_MEDIA_CHUNK_SIZE = 1024 * 1024
 PRODUCT_CARD_HISTORY_DAYS = 30
 PRODUCT_CARD_HISTORY_MAX_ROWS = 500
 
@@ -74,7 +93,7 @@ def _post_wb_json(url, token_value, payload, *, action, timeout=30, use_cache=Fa
     except WBAPIError as exc:
         logger.warning("WB product cards %s failed: %s %s", action, exc.status_code, exc.payload)
         raise ProductCardAPIError(
-            f"WB API РІРµСЂРЅСѓР» РѕС€РёР±РєСѓ {exc.status_code or ''} РїСЂРё РѕРїРµСЂР°С†РёРё: {action}",
+            f"WB API вернул ошибку {exc.status_code or ''} при операции: {action}",
             status_code=502,
             detail=exc.payload,
         ) from exc
@@ -91,6 +110,137 @@ def _first_url(photo):
         (url for url in photo.values() if isinstance(url, str) and url.startswith("http")),
         "",
     )
+
+
+def _storage_key_from_url(value):
+    """Extract our S3 object key from a legacy pre-signed media URL."""
+    if not isinstance(value, str) or not value.startswith(("http://", "https://")):
+        return ""
+
+    bucket_name = str(getattr(settings, "AWS_STORAGE_BUCKET_NAME", "") or "").strip()
+    endpoint_url = str(getattr(settings, "AWS_S3_ENDPOINT_URL", "") or "").strip()
+    endpoint_host = (urlparse(endpoint_url).hostname or "").lower()
+    custom_host = str(getattr(settings, "AWS_S3_CUSTOM_DOMAIN", "") or "").strip().lower()
+    parsed = urlparse(value)
+    hostname = (parsed.hostname or "").lower()
+    path = unquote(parsed.path.lstrip("/"))
+
+    storage_key = ""
+    if custom_host and hostname == custom_host:
+        storage_key = path
+    elif bucket_name and endpoint_host and hostname == endpoint_host:
+        prefix = f"{bucket_name}/"
+        if path.startswith(prefix):
+            storage_key = path[len(prefix) :]
+    elif bucket_name and endpoint_host and hostname == f"{bucket_name}.{endpoint_host}":
+        storage_key = path
+
+    # Never turn an arbitrary external URL into access to another storage key.
+    return storage_key if storage_key.startswith("product-cards/") else ""
+
+
+def _fresh_storage_url(storage_key, *, content_type=""):
+    if not storage_key:
+        return ""
+    try:
+        if content_type:
+            try:
+                return default_storage.url(
+                    storage_key,
+                    parameters={
+                        "ResponseContentType": content_type,
+                        "ResponseContentDisposition": "inline",
+                    },
+                )
+            except TypeError:
+                # FileSystemStorage and some custom backends do not accept
+                # S3 response parameters.
+                pass
+        return default_storage.url(storage_key)
+    except Exception:
+        logger.exception("Could not create storage URL for product media %s", storage_key)
+        return ""
+
+
+def _renderable_media_url(candidates, storage_key="", *, content_type=""):
+    fresh_url = _fresh_storage_url(
+        str(storage_key or "").strip(),
+        content_type=content_type,
+    )
+    if fresh_url:
+        return fresh_url
+
+    for candidate in candidates:
+        if not isinstance(candidate, str) or not candidate.startswith(("http://", "https://")):
+            continue
+        legacy_storage_key = _storage_key_from_url(candidate)
+        if legacy_storage_key:
+            return _fresh_storage_url(legacy_storage_key, content_type=content_type) or candidate
+        return candidate
+    return ""
+
+
+def _product_card_media_urls(card):
+    """Return one current, renderable URL for every ordered product photo."""
+    urls = []
+    for photo in (card or {}).get("photos") or []:
+        if not isinstance(photo, dict):
+            continue
+
+        url = _renderable_media_url(
+            (
+                photo.get("big"),
+                photo.get("c516x688"),
+                photo.get("square"),
+                _first_url(photo),
+            ),
+            storage_key=photo.get("s3_key"),
+        )
+        if url:
+            urls.append(url)
+    return urls
+
+
+def _video_content_type(storage_key, preferred=""):
+    normalized = str(preferred or "").split(";", 1)[0].strip().lower()
+    if normalized in ALLOWED_VIDEO_TYPES:
+        return normalized
+    guessed, _ = mimetypes.guess_type(str(storage_key or ""))
+    return guessed if guessed in ALLOWED_VIDEO_TYPES else "video/mp4"
+
+
+def _product_card_video_url(card, archived_version=None):
+    card = card or {}
+    video = card.get("video")
+    if isinstance(video, dict):
+        candidates = (video.get("url"), video.get("src"), _first_url(video))
+    else:
+        candidates = (video,)
+
+    storage_key = str(card.get("video_s3_key") or "").strip()
+    archived_file = getattr(archived_version, "file", None)
+    if not storage_key and archived_file:
+        storage_key = str(getattr(archived_file, "name", "") or "").strip()
+    archived_content_type = getattr(archived_version, "content_type", "")
+
+    return _renderable_media_url(
+        candidates,
+        storage_key=storage_key,
+        content_type=_video_content_type(storage_key, archived_content_type),
+    )
+
+
+def _product_card_video_identity(card):
+    card = card or {}
+    video = card.get("video")
+    if isinstance(video, dict):
+        source_url = video.get("source_url") or video.get("url") or video.get("src") or _first_url(video)
+    else:
+        source_url = video
+    if isinstance(source_url, str) and source_url.startswith(("http://", "https://")):
+        return source_url
+    storage_key = str(card.get("video_s3_key") or "").strip()
+    return f"s3:{storage_key}" if storage_key else ""
 
 
 def _compact_string(value):
@@ -111,7 +261,6 @@ def _compact_string(value):
 
 def build_product_card_parameters(card):
     dimensions = card.get("dimensions") or {}
-    photos = card.get("photos") or []
     sizes = card.get("sizes") or []
     characteristics = card.get("characteristics") or []
 
@@ -127,8 +276,6 @@ def build_product_card_parameters(card):
         "Высота, см": _compact_string(dimensions.get("height")),
         "Вес брутто, кг": _compact_string(dimensions.get("weightBrutto")),
         "Статус КИЗ": _compact_string(card.get("needKiz")),
-        "Фото, шт": _compact_string(len(photos)),
-        "Видео": _compact_string("Есть" if card.get("video") else "Нет"),
     }
 
     for item in characteristics:
@@ -149,8 +296,27 @@ def build_product_card_parameters(card):
     return {key: value for key, value in params.items() if value not in (None, "")}
 
 
-def _product_card_fingerprint(parameters):
-    payload = json.dumps(parameters, ensure_ascii=False, sort_keys=True, default=str)
+def _product_card_fingerprint(parameters, card=None):
+    card = card or {}
+    media = [
+        {
+            key: value
+            for key, value in photo.items()
+            if isinstance(value, str) and value.startswith("http")
+        }
+        for photo in (card.get("photos") or [])
+        if isinstance(photo, dict)
+    ]
+    payload = json.dumps(
+        {
+            "parameters": parameters,
+            "media": media,
+            "video": card.get("video") or "",
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -158,6 +324,16 @@ def record_product_card_snapshot(user, token, card):
     nm_id = _compact_string(card.get("nmID"))
     if not nm_id:
         return None
+
+    snapshot_data = copy.deepcopy(card)
+    video_url = _product_card_video_identity(snapshot_data)
+    if video_url.startswith(("http://", "https://")) and not snapshot_data.get("video_s3_key"):
+        try:
+            video_version = _archive_remote_product_video(token, nm_id, video_url)
+        except ProductCardAPIError as exc:
+            logger.warning("Could not archive product video for nmID %s: %s", nm_id, exc)
+        else:
+            snapshot_data["video_s3_key"] = video_version.file.name
 
     cutoff = timezone.now() - timedelta(days=PRODUCT_CARD_HISTORY_DAYS)
     ProductCardSnapshot.objects.filter(
@@ -167,12 +343,12 @@ def record_product_card_snapshot(user, token, card):
         captured_at__lt=cutoff,
     ).delete()
 
-    parameters = build_product_card_parameters(card)
-    fingerprint = _product_card_fingerprint(parameters)
+    parameters = build_product_card_parameters(snapshot_data)
+    fingerprint = _product_card_fingerprint(parameters, snapshot_data)
     defaults = {
-        "vendor_code": _compact_string(card.get("vendorCode")),
+        "vendor_code": _compact_string(snapshot_data.get("vendorCode")),
         "parameters": parameters,
-        "data": card,
+        "data": snapshot_data,
     }
 
     latest_snapshot = (
@@ -226,13 +402,30 @@ def get_product_card_history(user, token, nm_id, limit=PRODUCT_CARD_HISTORY_MAX_
             nm_id=str(nm_id),
             captured_at__gte=cutoff,
         )
-        .order_by("-captured_at")[:limit]
+        .order_by("-captured_at", "-id")[:limit]
     )
     snapshots.reverse()
+
+    archived_videos = {}
+    video_versions = (
+        ProductCardMediaVersion.objects.filter(
+            user=user,
+            token=token,
+            nm_id=str(nm_id),
+            media_type="video",
+        )
+        .exclude(file="")
+        .exclude(source_url="")
+        .order_by("-created_at", "-id")
+    )
+    for version in video_versions:
+        archived_videos.setdefault(version.source_url, version)
 
     history = []
     for snapshot in snapshots:
         captured_at = timezone.localtime(snapshot.captured_at)
+        snapshot_data = snapshot.data or {}
+        video_identity = _product_card_video_identity(snapshot_data)
         history.append(
             {
                 "id": snapshot.id,
@@ -240,6 +433,12 @@ def get_product_card_history(user, token, nm_id, limit=PRODUCT_CARD_HISTORY_MAX_
                 "date_key": captured_at.strftime("%Y-%m-%d"),
                 "date_label": captured_at.strftime("%d.%m.%Y"),
                 "parameters": snapshot.parameters or {},
+                "media": _product_card_media_urls(snapshot_data),
+                "video": _product_card_video_url(
+                    snapshot_data,
+                    archived_version=archived_videos.get(video_identity),
+                ),
+                "video_identity": video_identity,
             }
         )
     return history
@@ -364,33 +563,265 @@ def update_product_card(token, data):
     )
 
 
+def _file_sha256(file):
+    digest = hashlib.sha256()
+    for chunk in file.chunks():
+        digest.update(chunk)
+    file.seek(0)
+    return digest.hexdigest()
+
+
+def _cleanup_product_media_history(user, token, nm_id):
+    cutoff = timezone.now() - timedelta(days=PRODUCT_CARD_HISTORY_DAYS)
+    expired = ProductCardMediaVersion.objects.filter(
+        user=user,
+        token=token,
+        nm_id=str(nm_id),
+        created_at__lt=cutoff,
+    )
+    for version in expired.iterator():
+        version.file.delete(save=False)
+        version.delete()
+
+    excess_ids = list(
+        ProductCardMediaVersion.objects.filter(user=user, token=token, nm_id=str(nm_id))
+        .order_by("-created_at")
+        .values_list("id", flat=True)[PRODUCT_CARD_HISTORY_MAX_ROWS:]
+    )
+    if excess_ids:
+        for version in ProductCardMediaVersion.objects.filter(id__in=excess_ids).iterator():
+            version.file.delete(save=False)
+            version.delete()
+
+
+def _archive_product_media(
+    token,
+    file,
+    nm_id,
+    photo_number,
+    *,
+    media_type="photo",
+    source_url="",
+):
+    storage_key = uuid.uuid4().hex
+    version = ProductCardMediaVersion(
+        user=token.user,
+        token=token,
+        nm_id=str(nm_id),
+        media_type=media_type,
+        photo_number=max(1, int(photo_number)),
+        storage_key=storage_key,
+        original_name=(getattr(file, "name", "") or "")[:255],
+        content_type=(getattr(file, "content_type", "") or "")[:120],
+        size=getattr(file, "size", 0) or 0,
+        sha256=_file_sha256(file),
+        source_url=str(source_url or "")[:2048],
+        status="stored",
+    )
+    try:
+        version.file.save(getattr(file, "name", "") or f"{storage_key}.bin", file, save=False)
+        version.save()
+    except Exception as exc:
+        logger.exception("Could not archive product media for nmID %s", nm_id)
+        raise ProductCardAPIError(
+            f"Не удалось сохранить исходный медиафайл в хранилище: {exc}",
+            status_code=502,
+        ) from exc
+    finally:
+        file.seek(0)
+
+    _cleanup_product_media_history(token.user, token, nm_id)
+    return version
+
+
+def _remote_video_filename(video_url, content_type):
+    filename = PurePosixPath(urlparse(video_url).path).name
+    extension = PurePosixPath(filename).suffix.lower()
+    if extension not in (".mp4", ".mov"):
+        extension = ".mov" if content_type == "video/quicktime" else ".mp4"
+        filename = f"video-{uuid.uuid4().hex}{extension}"
+    return filename[:255]
+
+
+def _archive_remote_product_video(token, nm_id, video_url):
+    existing = (
+        ProductCardMediaVersion.objects.filter(
+            user=token.user,
+            token=token,
+            nm_id=str(nm_id),
+            media_type="video",
+            source_url=video_url,
+        )
+        .exclude(file="")
+        .order_by("-created_at")
+        .first()
+    )
+    if existing:
+        return existing
+
+    response = None
+    try:
+        response = requests.get(wb_download_url(video_url), stream=True, timeout=(10, 60),
+                                **({"allow_redirects": False} if simulator_url() else {}))
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        if response is not None:
+            response.close()
+        raise ProductCardAPIError(
+            f"Не удалось скачать видео для сохранения в хранилище: {exc}",
+            status_code=502,
+        ) from exc
+
+    content_type = str(response.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+    filename = _remote_video_filename(video_url, content_type)
+    extension = PurePosixPath(filename).suffix.lower()
+    generic_content_types = ("", "application/octet-stream", "binary/octet-stream")
+    if content_type not in ALLOWED_VIDEO_TYPES and not (
+        content_type in generic_content_types and extension in (".mp4", ".mov")
+    ):
+        response.close()
+        raise ProductCardAPIError("Удалённый файл не является поддерживаемым видео", status_code=502)
+
+    try:
+        content_length = int(response.headers.get("Content-Length") or 0)
+    except (TypeError, ValueError):
+        content_length = 0
+    if content_length > MAX_VIDEO_SIZE:
+        response.close()
+        raise ProductCardAPIError("Размер видео превышает 50 МБ", status_code=502)
+
+    temporary_file = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+    try:
+        downloaded_size = 0
+        for chunk in response.iter_content(chunk_size=REMOTE_MEDIA_CHUNK_SIZE):
+            if not chunk:
+                continue
+            downloaded_size += len(chunk)
+            if downloaded_size > MAX_VIDEO_SIZE:
+                raise ProductCardAPIError("Размер видео превышает 50 МБ", status_code=502)
+            temporary_file.write(chunk)
+        temporary_file.seek(0)
+
+        django_file = File(temporary_file, name=filename)
+        django_file.content_type = content_type or (
+            "video/quicktime" if extension == ".mov" else "video/mp4"
+        )
+        version = _archive_product_media(
+            token,
+            django_file,
+            nm_id,
+            1,
+            media_type="video",
+            source_url=video_url,
+        )
+        version.wb_response = {"archived_from": "product_card_snapshot"}
+        version.save(update_fields=["wb_response"])
+        return version
+    except requests.RequestException as exc:
+        raise ProductCardAPIError(
+            f"Не удалось скачать видео для сохранения в хранилище: {exc}",
+            status_code=502,
+        ) from exc
+    finally:
+        response.close()
+        temporary_file.close()
+
+
 def upload_product_media(token, file, nm_id, photo_number):
     if not file:
         raise ProductCardAPIError("Файл не найден")
-    if file.size > MAX_MEDIA_SIZE:
-        raise ProductCardAPIError("Размер файла превышает 32 МБ")
-    if file.content_type not in ALLOWED_IMAGE_TYPES + ALLOWED_VIDEO_TYPES:
+    content_type = str(getattr(file, "content_type", "") or "").split(";", 1)[0].strip().lower()
+    if content_type not in ALLOWED_IMAGE_TYPES + ALLOWED_VIDEO_TYPES:
         raise ProductCardAPIError("Неподдерживаемый формат файла")
 
-    if is_demo_token(token):
-        return {"demo": True}
+    media_type = "video" if content_type in ALLOWED_VIDEO_TYPES else "photo"
+    size_limit = MAX_VIDEO_SIZE if media_type == "video" else MAX_IMAGE_SIZE
+    if file.size > size_limit:
+        limit_mb = size_limit // (1024 * 1024)
+        raise ProductCardAPIError(f"Размер файла превышает {limit_mb} МБ")
 
     try:
-        response = requests.post(
-            PRODUCT_MEDIA_UPLOAD_URL,
-            headers={
-                "Authorization": token.wb_api_token,
-                "X-Nm-Id": str(nm_id),
-                "X-Photo-Number": str(photo_number),
+        normalized_photo_number = 1 if media_type == "video" else max(1, int(photo_number))
+    except (TypeError, ValueError) as exc:
+        raise ProductCardAPIError("Номер фотографии должен быть целым положительным числом") from exc
+
+    media_version = _archive_product_media(
+        token,
+        file,
+        nm_id,
+        normalized_photo_number,
+        media_type=media_type,
+    )
+    if is_demo_token(token):
+        media_version.wb_response = {"demo": True, "wb_called": False}
+        media_version.save(update_fields=["wb_response"])
+        return {
+            "demo": True,
+            "archive": {
+                "id": media_version.id,
+                "media_type": media_version.media_type,
+                "status": media_version.status,
+                "sha256": media_version.sha256,
+                "created_at": media_version.created_at.isoformat(),
             },
-            files={"uploadfile": (file.name, file, file.content_type)},
+        }
+
+    try:
+        acquire_wb_api_slot(PRODUCT_MEDIA_UPLOAD_URL, token.wb_api_token)
+        response = requests.post(
+            wb_transport_url(PRODUCT_MEDIA_UPLOAD_URL, token.wb_api_token),
+            headers=wb_authorization_headers(
+                token.wb_api_token,
+                {
+                    "X-Nm-Id": str(nm_id),
+                    "X-Photo-Number": str(normalized_photo_number),
+                },
+            ),
+            files={
+                "uploadfile": (
+                    getattr(file, "name", "") or "upload.bin",
+                    file,
+                    getattr(file, "content_type", "") or "application/octet-stream",
+                )
+            },
             timeout=60,
+            **({"allow_redirects": False} if simulator_url() else {}),
         )
-    except requests.RequestException as exc:
+        observe_wb_api_response(
+            PRODUCT_MEDIA_UPLOAD_URL,
+            token.wb_api_token,
+            response.headers,
+            response.status_code,
+        )
+    except (requests.RequestException, WBAPIError) as exc:
+        media_version.status = "failed"
+        media_version.error = str(exc)
+        media_version.save(update_fields=["status", "error"])
         raise ProductCardAPIError(f"WB API недоступен: {exc}", status_code=502) from exc
 
-    _raise_for_wb_response(response, "загрузка медиафайла")
-    return _read_json_response(response)
+    try:
+        _raise_for_wb_response(response, "загрузка медиафайла")
+        wb_response = _read_json_response(response)
+    except ProductCardAPIError as exc:
+        media_version.status = "failed"
+        media_version.error = str(exc)
+        media_version.wb_response = exc.detail if isinstance(exc.detail, (dict, list)) else {"detail": str(exc.detail or "")}
+        media_version.save(update_fields=["status", "error", "wb_response"])
+        raise
+
+    media_version.status = "uploaded"
+    media_version.wb_response = wb_response if isinstance(wb_response, (dict, list)) else {}
+    media_version.save(update_fields=["status", "wb_response"])
+    return {
+        **(wb_response if isinstance(wb_response, dict) else {}),
+        "archive": {
+            "id": media_version.id,
+            "media_type": media_version.media_type,
+            "status": media_version.status,
+            "sha256": media_version.sha256,
+            "created_at": media_version.created_at.isoformat(),
+        },
+    }
 
 
 def reorder_product_images(user, token, nm_id, new_order):

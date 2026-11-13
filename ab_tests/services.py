@@ -5,14 +5,14 @@ import json
 import math
 import mimetypes
 import socket
-import time as time_module
 from datetime import datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import requests
-from PIL import Image
+from common.wb_transport import simulator_url, wb_download_url, wb_transport_url
+from PIL import Image, UnidentifiedImageError
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -21,7 +21,16 @@ from django.db.models import Max, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from common.wb_api import get_user_wb_token, is_demo_token, number
+from accounts.entitlements import plan_limit
+from common.wb_api import (
+    get_user_wb_token,
+    is_demo_token,
+    number,
+    observe_wb_api_response,
+    reserve_wb_api_slot,
+    wb_authorization_headers,
+    wb_retry_after,
+)
 
 from .models import ABStatSnapshot, ABTest, ABTestInterval, ABTestLog, ABTestVariant
 
@@ -103,7 +112,7 @@ def percentage(numerator, denominator):
 def decimal_value(value):
     try:
         return Decimal(str(value or 0)).quantize(Decimal("0.01"))
-    except Exception:
+    except (InvalidOperation, TypeError, ValueError):
         return Decimal("0.00")
 
 
@@ -113,57 +122,21 @@ def stable_hash(value):
 
 
 def retry_after_from_headers(headers):
-    for key in ("X-Ratelimit-Retry", "Retry-After", "X-Ratelimit-Reset"):
-        raw = headers.get(key)
-        if raw in (None, ""):
-            continue
-        try:
-            value = int(float(raw))
-        except (TypeError, ValueError):
-            continue
-        if key == "X-Ratelimit-Reset" and value > 3600:
-            continue
-        if value > 0:
-            return value
-    return 30
-
-
-def api_rate_group(endpoint):
-    if endpoint == PROMOTION_STATS_URL:
-        return "promotion_stats", 20
-    if endpoint == PROMOTION_CAMPAIGNS_URL:
-        return "promotion_campaigns", 1
-    if endpoint == CONTENT_CARDS_URL:
-        return "content_cards", 1
-    if endpoint == CONTENT_MEDIA_SAVE_URL:
-        return "content_media", 1
-    if endpoint.startswith("https://content-api.wildberries.ru/"):
-        return "content_other", 1
-    return "other", 1
+    return wb_retry_after(headers, default=30)
 
 
 def acquire_api_slot(token_value, endpoint, timeout):
-    group, interval = api_rate_group(endpoint)
-    token_hash = hashlib.sha256(str(token_value).encode("utf-8")).hexdigest()
-    prefix = f"ab_tests:wb_slot:{token_hash}:{group}"
-    next_allowed = cache.get(f"{prefix}:next")
-    now = time_module.time()
-    if next_allowed and float(next_allowed) > now:
+    wait = reserve_wb_api_slot(endpoint, token_value)
+    if wait > 0:
         raise ABTestRetryLater(
             "Ожидание безопасного интервала между запросами Wildberries",
-            retry_after=math.ceil(float(next_allowed) - now),
+            retry_after=math.ceil(wait),
         )
-    lock_id = stable_hash({"time": now, "endpoint": endpoint})
-    if not cache.add(f"{prefix}:lock", lock_id, timeout=max(5, int(timeout) + 5)):
-        raise ABTestRetryLater("Запрос этого типа уже выполняется", retry_after=1)
-    return prefix, lock_id, interval
+    return endpoint, token_value
 
 
 def release_api_slot(slot):
-    prefix, lock_id, interval = slot
-    cache.set(f"{prefix}:next", time_module.time() + interval, timeout=interval + 5)
-    if cache.get(f"{prefix}:lock") == lock_id:
-        cache.delete(f"{prefix}:lock")
+    return None
 
 
 def log_event(test, action, message, *, level="info", details=None, **fields):
@@ -200,17 +173,17 @@ def wb_request_logged(
             if isinstance(item, tuple) and len(item) >= 2
         ]
     slot = acquire_api_slot(token_value, endpoint, timeout)
-    request_headers = {"Authorization": token_value}
-    request_headers.update(headers or {})
+    request_headers = wb_authorization_headers(token_value, headers)
     try:
         response = requests.request(
             method,
-            endpoint,
+            wb_transport_url(endpoint, token_value),
             headers=request_headers,
             params=params,
             json=json_body,
             files=files,
             timeout=timeout,
+            **({"allow_redirects": False} if simulator_url() else {}),
         )
     except requests.RequestException as exc:
         release_api_slot(slot)
@@ -230,6 +203,7 @@ def wb_request_logged(
         )
         raise ABTestAPIError(f"WB API недоступен: {exc}") from exc
     release_api_slot(slot)
+    observe_wb_api_response(endpoint, token_value, response.headers, response.status_code)
 
     response_time = timezone.now()
     try:
@@ -350,6 +324,10 @@ def ensure_public_image_url(url):
         raise ABTestError("Ссылка на изображение должна начинаться с http:// или https://")
     if parsed.username or parsed.password:
         raise ABTestError("Ссылка на изображение не должна содержать логин или пароль")
+    if simulator_url():
+        # Only the explicit sandbox origin is eligible for a private address.
+        wb_download_url(str(url))
+        return str(url)
     try:
         addresses = {
             item[4][0]
@@ -377,7 +355,7 @@ def ensure_public_image_url(url):
 def inspect_image(url, *, enforce_requirements=True):
     ensure_public_image_url(url)
     try:
-        response = requests.get(url, stream=True, timeout=(15, 45), allow_redirects=True)
+        response = requests.get(wb_download_url(url), stream=True, timeout=(15, 45), allow_redirects=not bool(simulator_url()))
         response.raise_for_status()
     except requests.RequestException as exc:
         raise ABTestError(f"Изображение недоступно: {url}") from exc
@@ -397,7 +375,7 @@ def inspect_image(url, *, enforce_requirements=True):
     try:
         image = Image.open(io.BytesIO(content))
         image.load()
-    except Exception as exc:
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise ABTestError("Ссылка не ведёт на поддерживаемый файл изображения") from exc
 
     image_format = (image.format or "").upper()
@@ -443,7 +421,7 @@ def inspect_uploaded_image(uploaded_file, *, enforce_requirements=True):
     try:
         image = Image.open(io.BytesIO(content))
         image.load()
-    except Exception as exc:
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise ABTestError("Файл не является поддерживаемым изображением") from exc
 
     image_format = (image.format or "").upper()
@@ -736,6 +714,14 @@ def validate_test_configuration(test):
 
 
 def create_test(user, data, *, variant_files=None):
+    token = get_token_for_user(user, data.get("token_id"), "WB API Token")
+    tests_limit = plan_limit(user, "ab_tests", default=0)
+    active_count = ABTest.objects.filter(token=token, archived_at__isnull=True).exclude(
+        status__in=(ABTest.STATUS_COMPLETED, ABTest.STATUS_CANCELLED, ABTest.STATUS_FAILED)
+    ).count()
+    if tests_limit is not None and active_count >= tests_limit:
+        raise ABTestError(f"На текущем тарифе можно одновременно вести не более {tests_limit} A/B-тестов")
+
     name = str(data.get("name") or "").strip()
     nm_id = str(data.get("nm_id") or data.get("nmId") or "").strip()
     if not name:
@@ -757,17 +743,21 @@ def create_test(user, data, *, variant_files=None):
         raise ABTestError("Wildberries принимает не более 50 campaignId за запрос")
 
     variants = normalize_variants(data.get("variants"), variant_files)
-    token = get_token_for_user(user, data.get("token_id"), "WB API Token")
     scheduled_at = parse_scheduled_at(data.get("scheduled_at"))
     settings = {
+        "primary_metric": "cart_rate",
+        "planned_cycles": max(1, min(100, int(number(data.get("planned_cycles"), number(data.get("minimum_cycles"), 3))))),
+        "statistics_version": 2,
         "minimum_views": max(1, int(number(data.get("minimum_views"), 1000))),
         "minimum_clicks": max(1, int(number(data.get("minimum_clicks"), 50))),
-        "minimum_cycles": max(1, int(number(data.get("minimum_cycles"), 3))),
+        "minimum_cycles": max(1, min(100, int(number(data.get("minimum_cycles"), 3)))),
         "publication_timeout_minutes": min(60, max(1, int(number(data.get("publication_timeout_minutes"), 10)))),
         "publication_poll_seconds": min(60, max(10, int(number(data.get("publication_poll_seconds"), 15)))),
         "hash_tolerance": min(24, max(0, int(number(data.get("hash_tolerance"), 10)))),
         "business_timezone": str(data.get("business_timezone") or DEFAULT_BUSINESS_TIMEZONE),
     }
+
+    settings["planned_cycles"] = max(settings["planned_cycles"], settings["minimum_cycles"])
 
     try:
         with transaction.atomic():
@@ -1246,6 +1236,13 @@ def state_end_snapshot(test):
         enqueue_test(test, countdown=1)
         return
 
+    if interval_has_commercial_changes(test, interval):
+        mark_open_interval_invalid(test, "commercial_conditions_changed")
+        recalculate_variant_totals(test)
+        transition_test(test, ABTest.STATUS_PAUSED,
+            message="Изменились цена или рекламная ставка; интервал исключён, тест приостановлен",
+            error="Условия вариантов несопоставимы")
+        return
     matches, _, _ = verify_current_variant(test)
     if not matches:
         mark_open_interval_invalid(test, "manual_image_change")
@@ -1320,6 +1317,14 @@ def state_end_snapshot(test):
 
 def state_switching(test):
     variant, wrapped = next_variant(test)
+    settings = test.settings or {}
+    if wrapped and settings.get("statistics_version") == 2 and test.current_cycle >= settings.get("planned_cycles", 3):
+        comparison = build_test_comparison(test, final=True)
+        action = test.final_action
+        if action == "winner" and not comparison["winner"]:
+            action = "manual"
+        complete_test(test, final_action=action)
+        return
     if wrapped:
         test.current_cycle += 1
     test.current_variant = variant
@@ -1552,7 +1557,21 @@ def exclude_variant(test, variant_id):
     return variant
 
 
+def interval_has_commercial_changes(test, interval):
+    from django.db.models import F
+    from price_tools.models import RepricerLog
+    from promotion_tools.models import AutoBidderLog
+
+    price_changes = RepricerLog.objects.filter(token=test.token, article_id=test.nm_id,
+        created_at__gte=interval.started_at, status__in=("processing", "applied", "sent"))
+    bid_changes = AutoBidderLog.objects.filter(token=test.token, article_id=test.nm_id,
+        created_at__gte=interval.started_at, status__in=("processing", "applied", "sent"))
+    return price_changes.exclude(new_price=F("old_price")).exists() or bid_changes.exclude(new_bid=F("old_bid")).exists()
+
+
 def two_proportion_p_value(first_successes, first_total, second_successes, second_total):
+    if first_successes < 0 or second_successes < 0 or first_successes > first_total or second_successes > second_total:
+        return None
     if not first_total or not second_total:
         return None
     p1 = first_successes / first_total
@@ -1607,7 +1626,7 @@ def variant_metrics(variant, *, interval_stats=None, thresholds=None):
     }
 
 
-def build_test_comparison(test):
+def build_test_comparison(test, *, final=False):
     thresholds = test.settings or {}
     interval_rows = (
         test.intervals.filter(is_valid=True, included_in_totals=True, status__in=["valid", "no_activity"])
@@ -1637,22 +1656,48 @@ def build_test_comparison(test):
     winner = None
     winner_status = "insufficient_data"
     p_value = None
-    if len(eligible) == len([item for item in variants if item["status"] != "excluded"]) and len(eligible) >= 2:
-        ordered = sorted(eligible, key=lambda item: item["cart_rate"] or -1, reverse=True)
-        first, second = ordered[:2]
-        p_value = two_proportion_p_value(first["atbs"], first["views"], second["atbs"], second["views"])
-        if p_value is not None and p_value < 0.05 and (first["cart_rate"] or 0) > (second["cart_rate"] or 0):
-            winner = first
-            winner_status = "winner"
+    comparisons = []
+    active = [item for item in variants if item["status"] != "excluded"]
+    planned_cycles = int(thresholds.get("planned_cycles", thresholds.get("minimum_cycles", 3)))
+    ready = len(eligible) == len(active) and len(eligible) >= 2 and all(item["cycles_count"] >= planned_cycles for item in eligible)
+    if ready:
+        from itertools import combinations
+        for first, second in combinations(eligible, 2):
+            p = two_proportion_p_value(first["atbs"], first["views"], second["atbs"], second["views"])
+            comparisons.append({"first": first["id"], "second": second["id"], "p_value": p, "adjusted_p_value": None})
+        if all(item["p_value"] is not None for item in comparisons):
+            ordered_pairs = sorted(comparisons, key=lambda item: item["p_value"])
+            previous = 0.0
+            for index, item in enumerate(ordered_pairs):
+                previous = max(previous, min(1.0, item["p_value"] * (len(ordered_pairs) - index)))
+                item["adjusted_p_value"] = previous
+            ordered = sorted(eligible, key=lambda item: item["cart_rate"] if item["cart_rate"] is not None else -1, reverse=True)
+            first = ordered[0]
+            leader_pairs = [item for item in comparisons if first["id"] in (item["first"], item["second"])]
+            p_value = max(item["adjusted_p_value"] for item in leader_pairs)
+            exposure = [item["exposure_seconds"] for item in eligible]
+            balanced = bool(max(exposure)) and min(exposure) / max(exposure) >= 0.8
+            if len(active) != len(variants):
+                winner_status = "conditions_changed"
+            elif not (final or test.status == ABTest.STATUS_COMPLETED):
+                winner_status = "preliminary"
+            elif not balanced:
+                winner_status = "conditions_unbalanced"
+            elif p_value < 0.05 and all(first["cart_rate"] > other["cart_rate"] for other in ordered[1:]):
+                winner = first
+                winner_status = "winner"
+            else:
+                winner_status = "no_significant_winner"
         else:
-            winner_status = "no_significant_winner"
+            winner_status = "invalid_metrics"
     return {
-        "variants": variants,
-        "rankings": rankings,
-        "winner": winner,
-        "winner_status": winner_status,
+        "variants": variants, "rankings": rankings, "winner": winner, "winner_status": winner_status,
         "p_value": round(p_value, 6) if p_value is not None else None,
+        "comparisons": comparisons, "primary_metric": "cart_rate", "correction": "holm_all_pairs",
+        "planned_cycles": planned_cycles, "causal_effect_proven": False,
+        "interpretation": "sequential_observation", "statistics_version": 2,
     }
+
 
 
 def models_count(field, distinct=False):
@@ -1800,7 +1845,7 @@ def complete_test(test, *, final_action=None, winner_variant_id=None):
         raise ABTestError("Тест уже завершён")
     mark_open_interval_invalid(test, "test_completed")
     recalculate_variant_totals(test)
-    comparison = build_test_comparison(test)
+    comparison = build_test_comparison(test, final=True)
     action = final_action or test.final_action
     target_variant = None
 

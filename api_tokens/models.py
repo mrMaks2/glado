@@ -4,6 +4,7 @@ from encrypted_model_fields.fields import EncryptedCharField
 from accounts.models import User
 from django.utils import timezone
 from datetime import timedelta
+from accounts.entitlements import plan_limit
 
 
 class UserWBTokenManager(models.Manager):
@@ -31,6 +32,20 @@ class UserWBTokenManager(models.Manager):
 
 
 class UserWBToken(models.Model):
+    TOKEN_TYPE_CHOICES = [
+        ("basic", "Basic Token"),
+        ("test", "Test Token"),
+        ("personal", "Personal Token"),
+        ("service", "Service Token"),
+        ("unknown", "Не определён"),
+    ]
+    INITIAL_SYNC_STATUS_CHOICES = [
+        ("pending", "Ожидает"),
+        ("running", "Выполняется"),
+        ("completed", "Завершена"),
+        ("failed", "Ошибка"),
+    ]
+
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='wb_tokens', verbose_name='Пользователь')
     token_name = models.CharField(max_length=100, default='Основной токен', verbose_name='Название токена')
     wb_api_token = EncryptedCharField(verbose_name='WB API Токен')
@@ -42,6 +57,29 @@ class UserWBToken(models.Model):
     token_hash = models.CharField(max_length=64, unique=True, verbose_name='Хэш токена')
     has_jem = models.BooleanField(default=False, verbose_name='Подписка "Джем" активна')
     seller_id = models.CharField(max_length=64, blank=True, default='', db_index=True, verbose_name='WB seller ID')
+    articles_synced_at = models.DateTimeField(null=True, blank=True, verbose_name="Дата синхронизации товаров")
+    initial_sync_status = models.CharField(
+        max_length=16,
+        choices=INITIAL_SYNC_STATUS_CHOICES,
+        default="pending",
+        db_index=True,
+        verbose_name="Статус первичной синхронизации",
+    )
+    initial_sync_task_id = models.CharField(max_length=255, blank=True, default="", verbose_name="ID задачи первичной синхронизации")
+    initial_sync_error = models.TextField(blank=True, default="", verbose_name="Ошибка первичной синхронизации")
+    initial_sync_started_at = models.DateTimeField(null=True, blank=True, verbose_name="Начало первичной синхронизации")
+    initial_sync_completed_at = models.DateTimeField(null=True, blank=True, verbose_name="Завершение первичной синхронизации")
+    token_permissions = models.JSONField(default=list, blank=True, verbose_name="Категории доступа WB")
+    token_read_only = models.BooleanField(default=False, verbose_name="Только чтение")
+    token_type = models.CharField(
+        max_length=16,
+        choices=TOKEN_TYPE_CHOICES,
+        default="unknown",
+        db_index=True,
+        verbose_name="Тип WB API токена",
+    )
+    token_expires_at = models.DateTimeField(null=True, blank=True, db_index=True, verbose_name="Токен истекает")
+    last_auth_error = models.CharField(max_length=255, blank=True, default="", verbose_name="Последняя ошибка авторизации")
 
     objects = UserWBTokenManager()  # Кастомный менеджер
 
@@ -67,12 +105,14 @@ class UserWBToken(models.Model):
         if self.user_id:
             active_tokens_count = UserWBToken.objects.get_active_tokens(user=self.user).count()
             
-            if self.pk is None:  # Новая запись
-                if active_tokens_count >= 5:
-                    raise ValidationError('Максимальное количество токенов для одного пользователя - 5')
-            else:  # Обновление существующей записи
-                if active_tokens_count > 5:
-                    raise ValidationError('Максимальное количество токенов для одного пользователя - 5')
+            # Direct model creation is used by imports/tests before billing is
+            # attached; the API still requires an active entitlement.
+            allowed_tokens = plan_limit(self.user, "wb_cabinets", default=1)
+            if allowed_tokens is not None:
+                if self.pk is None and active_tokens_count >= allowed_tokens:
+                    raise ValidationError(f'Лимит кабинетов для текущего тарифа: {allowed_tokens}')
+                if self.pk is not None and active_tokens_count > allowed_tokens:
+                    raise ValidationError(f'Лимит кабинетов для текущего тарифа: {allowed_tokens}')
         
         super().save(*args, **kwargs)
 
