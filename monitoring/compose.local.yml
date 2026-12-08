@@ -1,0 +1,20 @@
+# Overlay on docker-compose.yml; does not launch monitoring or change CI/CD.
+services:
+  web:
+    environment:
+      MONITORING_ALLOWED_HOSTS: web
+      METRICS_TOKEN_FILE: /run/secrets/glado-metrics-token
+      MONITORING_WB_METRICS_ENABLED: "true"
+      RUN_MIGRATIONS: "true"
+      RUN_COLLECTSTATIC: "true"
+    volumes:
+      - ./monitoring/secrets/metrics-token:/run/secrets/glado-metrics-token:ro
+    command: [gunicorn, glado_project.wsgi:application, --bind, "0.0.0.0:8000", --workers, "3", --timeout, "120"]
+  worker:
+    environment: {MONITORING_WB_METRICS_ENABLED: "true"}
+  browser-worker:
+    environment: {MONITORING_WB_METRICS_ENABLED: "true"}
+  redis:
+    # Broker messages and distributed locks must never be evicted like cache.
+    command: [redis-server, /usr/local/etc/redis/redis.conf, --appendonly, "yes", --maxmemory-policy, noeviction]
+    ports: !override ["127.0.0.1:6379:6379"]

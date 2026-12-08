@@ -1,7 +1,9 @@
+import json
 from datetime import datetime, time
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ObjectDoesNotExist
+from django.core.serializers.json import DjangoJSONEncoder
 from django.utils import timezone
 
 from .models import AuditEvent, AutomationPolicy, AutomationRun, Notification
@@ -127,6 +129,10 @@ def record_automation_run(
     can_rollback=False,
     rollback_of=None,
 ):
+    # Prices/bids and nested decision details may contain Decimal values from
+    # model fields. Preserve their exact decimal representation in both logs.
+    before = json.loads(json.dumps(before or {}, cls=DjangoJSONEncoder))
+    after = json.loads(json.dumps(after or {}, cls=DjangoJSONEncoder))
     run = AutomationRun.objects.create(
         policy=policy,
         actor=actor,

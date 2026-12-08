@@ -1,0 +1,2 @@
+apiVersion: 1
+# Alerting is owned by Prometheus/Alertmanager, not duplicated in Grafana.

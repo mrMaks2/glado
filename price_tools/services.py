@@ -1193,7 +1193,9 @@ def verify_reprice_upload(upload):
         elif error_text:
             rejected.append({"article_id": article, "error": error_text})
     try:
-        rows = fetch_wb_prices_api_rows(upload.token, expected.keys())
+        # dict_keys is not an article list for split_articles. Verification must
+        # query concrete IDs and bypass a cached snapshot from before the write.
+        rows = fetch_wb_prices_api_rows(upload.token, list(expected), fresh=True)
     except WBAPIError as exc:
         return {
             "complete": False,

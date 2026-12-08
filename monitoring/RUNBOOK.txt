@@ -1,0 +1,132 @@
+GlaDO: действия при алертах
+==========================
+Сначала проверьте масштаб: API, очередь, БД или только сам сбор метрик.
+Используйте фактические Compose-файлы/проект своей установки. Не запускайте
+очистку очередей, массовое удаление Redis ключей, Docker prune или удаление томов.
+Для диагностики используйте docker compose ps, logs --tail=100 <service> и Grafana.
+
+#Watchdog
+Постоянный info-алерт подтверждает работу evaluation. Не направляется в Telegram.
+Внешний dead-man сервис должен оповещать при исчезновении этого heartbeat;
+сейчас он не подключён. Падение всей ВМ требует внешнего наблюдения.
+
+#MonitoringTargetDown
+Проверьте сервис, адрес scrape, Docker сеть, порт и /metrics. Для Django проверьте
+совпадение metrics-token, разрешённое имя web и HTTP 404 при неверном токене.
+Для Grafana/Prometheus/Alertmanager смотрите ошибки конфигурации и права томов.
+Не отключайте аутентификацию для восстановления scrape.
+
+#ApplicationDependencyDown
+Проверьте readiness, PostgreSQL/Redis exporter и логи web. При недоступной БД
+/metrics остаётся доступен, но бизнес-метрики отсутствуют, а dependency_up=0.
+Не трактуйте отсутствие бизнес-ряда как нулевое число ошибок.
+
+#PostgresUnavailable
+Проверьте db healthcheck, свободный диск, DNS и соединения. Если приложение
+работает, а exporter нет, проверьте glado_monitor, pg_monitor, CONNECT и пароль.
+Не выдавайте exporter роль superuser или доступ к изменению рабочих таблиц.
+
+#RedisUnavailable
+Проверьте Redis ping, память, диск/AOF, сеть и URI брокера. Ошибки записи при
+noeviction требуют освобождения памяти/масштабирования, а не вытеснения задач.
+Отдельные номера DB не изолируют память брокера и кэша.
+
+#ApiHighErrorRate
+Сопоставьте начало ошибки с релизом и зависимостями. Откройте RPS/status/route,
+найдите request_id в логах/Sentry. Проверяйте 5xx без токенов и персональных данных.
+При необходимости откатывайте согласованный релиз; не меняйте БД вслепую.
+
+#ApiHighLatency
+Проверьте p95 по маршрутам, PostgreSQL connections/locks, ресурсы и внешние WB
+вызовы. Сравните с нормальной нагрузкой; проверьте тяжёлые синхронные операции.
+
+#CeleryQueueWithoutWorkers
+Проверьте процессы worker-api/stats/automation/browser/long и параметры -Q.
+Локальный worker может обслуживать несколько очередей. Проверьте broker URI,
+RPC и event exporter; ошибка inspection может быть сбоем мониторинга.
+
+#CeleryQueueBacklog
+Сопоставьте число задач, воркеры и runtime. Проверьте WB 429 и ретраи. Не очищайте
+очередь: задачи могут менять цены, ставки и финансовые данные. Увеличение
+concurrency без учёта WB лимитов и памяти браузера может усилить сбой.
+
+#CeleryTaskFailures
+Найдите группу задач и исключения в логах/Sentry. Счётчик событий приблизительный;
+для точных последствий проверьте AutomationRun и прикладные журналы. Перед
+повтором изменения цены/ставки проверьте блокировки и фактическое состояние WB.
+
+#SchedulerHeartbeatMissing
+Проверьте beat (ровно один экземпляр), очередь api, worker и ключ
+glado:monitoring:beat_last_success в брокере. Heartbeat раз в минуту должен
+исполняться на API worker; не подменяйте его проверкой существования beat процесса.
+
+#CeleryMonitoringDegraded
+Проверьте celery-exporter, сеть/Redis, worker_send_task_events и remote control.
+Потерянные события не восстанавливаются из БД. Проверьте last_poll и health
+самого exporter, прежде чем считать наблюдаемые нули реальным отсутствием задач.
+
+#WbRateLimited
+Проверьте общий rate limiter, дублирующиеся задачи и Basic/Standard лимиты WB.
+Уменьшите давление запросов; не отключайте limiter и не повторяйте массовые
+записи вслепую. Cache hits не входят в WB response counter.
+
+#CabinetDataStale
+В UI проверьте last_synced_at, задания синхронизации и права токена. Окно
+свежести не менее 48 часов, поэтому обычные суточные сдвиги не вызывают тревогу.
+
+#WbTokenAuthorizationErrors
+Проверьте срок действия, seller и категории разрешений токена в UI. Уведомите
+владельца кабинета штатным каналом. Никогда не вставляйте токен в метки или ТГ.
+
+#SynchronizationErrors
+Посмотрите SyncState, коды WB и очередь stats/long. После устранения причины
+повторите синхронизацию штатным инструментом без создания дублирующих записей.
+
+#NotificationDeliveryErrors
+Проверьте очередь automation/api и настройки уведомлений приложения. Этот
+канал отличается от Alertmanager Telegram; их ключи и статусы независимы.
+
+#RedisEvictions
+Критично: при вытеснении могли исчезнуть сообщения и блокировки. Включите
+noeviction для брокера, проверьте прикладные операции и разделите cache/broker.
+Не считайте просто перезапуск Redis восстановлением потерянных сообщений.
+
+#RedisMemoryHigh
+Проверьте broker backlog, результаты Celery, cache TTL и лимиты памяти.
+Увеличьте ресурсы с запасом для AOF или разделите инстансы. Не используйте FLUSHDB.
+
+#PostgresConnectionsHigh
+Проверьте активные/idle соединения, долгие транзакции и суммарную concurrency
+всех воркеров. Рассмотрите PgBouncer после измерений, не только рост max_connections.
+
+#HostDiskLow
+Проверьте размер PostgreSQL, backup retention, Docker logs и Prometheus TSDB.
+Удаляйте только подтверждённые устаревшие артефакты по регламенту. Не удаляйте
+активные тома. Планируйте запас сверх 5 GB Prometheus и размера backup.
+
+#HostMemoryLow
+Проверьте OOM, browser worker, shm и контейнерные лимиты. Ограничьте параллельность
+Chromium; рестарт не заменяет исправление утечки/нехватки ресурсов.
+
+#HostCpuHigh
+Проверьте очереди, batch sync, Chromium и PostgreSQL. Сравните с рабочими часами
+и реальным latency; при необходимости скорректируйте batch/concurrency.
+
+#BackupStale
+Проверьте postgres-backup/offsite логи, свободное место, bucket/доступы и checksum.
+Убедитесь в правильности подключённых томов. Недавний файл без успешного marker
+не доказывает успешный backup. Offsite с .disabled не должен вызывать этот алерт.
+
+#RestoreVerificationStale
+Проверьте postgres-restore-check, отдельную тестовую БД и .last_success.
+Восстановление проверяется в изолированной БД *_restore_check, не в рабочей БД.
+
+#PrometheusConfigurationFailed
+Выполните check_monitoring.py, проверьте журнал Prometheus, rule evaluation и права
+конфигов. Исправьте/откатите конфигурацию и пересоздайте только затронутый сервис.
+
+#AlertmanagerDeliveryFailures
+Когда Telegram подключён: проверьте операции-бота, числовой chat_id, членство
+в чате и доступ к Telegram API. Не публикуйте bot token в логи или командную строку.
+Receiver disabled не отправляет сообщения; проверка реальной доставки до
+подключения Telegram невозможна.

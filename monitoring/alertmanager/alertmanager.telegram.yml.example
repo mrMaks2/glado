@@ -1,0 +1,31 @@
+# Copy to monitoring/generated/alertmanager.telegram.yml, then set chat_id.
+global:
+  resolve_timeout: 5m
+templates: [/etc/alertmanager/templates/*.tmpl]
+route:
+  receiver: telegram-operations
+  group_by: [environment, alertname, job, queue]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['alertname="Watchdog"']
+      receiver: disabled
+    - matchers: ['severity="critical"']
+      repeat_interval: 1h
+receivers:
+  - name: disabled
+  - name: telegram-operations
+    telegram_configs:
+      - bot_token_file: /run/secrets/telegram-bot-token
+        chat_id: -1000000000000 # REPLACE with the actual numeric operations chat ID
+        parse_mode: HTML
+        message: '{{ template "glado.telegram" . }}'
+        send_resolved: true
+inhibit_rules:
+  - source_matchers: ['severity="critical"']
+    target_matchers: ['severity="warning"']
+    equal: [alertname, job, instance, queue]
+  - source_matchers: ['alertname="MonitoringTargetDown"']
+    target_matchers: ['category="application"']
+    equal: [job, instance]

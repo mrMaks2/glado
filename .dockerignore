@@ -36,3 +36,7 @@ backups/
 exports/
 .wb-sim/
 !wb_simulator/empty.env
+monitoring/secrets/
+monitoring/generated/
+.video-guide/
+video_guide/

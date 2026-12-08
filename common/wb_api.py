@@ -659,6 +659,9 @@ def wb_retry_after(response_headers, default=1):
 def observe_wb_api_response(url, token_value, response_headers, status_code):
     """Apply WB's adaptive rate-limit headers to all workers."""
 
+    from monitoring.broker import observe_wb_response
+    observe_wb_response(url, status_code)
+
     context = wb_rate_limit_context(url, token_value)
     headers = response_headers or {}
     remaining_raw = headers.get("X-Ratelimit-Remaining") or headers.get("x-ratelimit-remaining")

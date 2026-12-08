@@ -52,6 +52,7 @@ ALLOWED_HOSTS = env_list(
     'ALLOWED_HOSTS',
     'localhost,127.0.0.1,0.0.0.0,host.docker.internal',
 )
+ALLOWED_HOSTS += env_list('MONITORING_ALLOWED_HOSTS')
 
 # Application definition
 
@@ -87,6 +88,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'monitoring.metrics.PrometheusMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'middleware.request_context.RequestContextMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
@@ -247,6 +249,11 @@ SUBSCRIPTION_EXPIRY_NOTICE_DAYS = max(
 from celery.schedules import crontab
 
 CELERY_BEAT_SCHEDULE = {
+    'monitoring-heartbeat-every-minute': {
+        'task': 'common.tasks.monitoring_heartbeat',
+        'schedule': 60.0,
+        'options': {'queue': 'api', 'expires': 120},
+    },
     'process_users_in_batches-every-day': {
         'task': 'statistics_app.tasks.process_users_in_batches',
         'schedule': crontab(hour=1, minute=0),  # В 01:00 МСК
@@ -379,6 +386,8 @@ SUBSCRIPTION_PRICES = {
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 USE_X_FORWARDED_HOST = True
 SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT', not DEBUG)
+# Scraped over the private Docker network with a bearer token. No public proxy.
+SECURE_REDIRECT_EXEMPT = [r'^metrics/$']
 SESSION_COOKIE_SECURE = env_bool('SESSION_COOKIE_SECURE', not DEBUG)
 CSRF_COOKIE_SECURE = env_bool('CSRF_COOKIE_SECURE', not DEBUG)
 SESSION_COOKIE_HTTPONLY = True
@@ -415,6 +424,8 @@ SERVER_EMAIL = DEFAULT_FROM_EMAIL
 TELEGRAM_BOT_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN', '')
 TELEGRAM_SUPPORT_CHAT_ID = os.getenv('TELEGRAM_SUPPORT_CHAT_ID', '@GlaDOSystem')
 METRICS_TOKEN = os.getenv('METRICS_TOKEN', '')
+if os.getenv('METRICS_TOKEN_FILE'):
+    METRICS_TOKEN = Path(os.environ['METRICS_TOKEN_FILE']).read_text(encoding='utf-8').strip()
 PASSWORD_RESET_TIMEOUT = int(os.getenv('PASSWORD_RESET_TIMEOUT', 86400))
 AUTH_EMAIL_RATE_LIMIT_SECONDS = int(os.getenv('AUTH_EMAIL_RATE_LIMIT_SECONDS', 60))
 AUTH_EMAIL_IP_LIMIT = int(os.getenv('AUTH_EMAIL_IP_LIMIT', 10))

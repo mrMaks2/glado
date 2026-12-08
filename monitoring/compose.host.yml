@@ -1,0 +1,14 @@
+# Linux VM only. No Docker socket or privileged container required.
+services:
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    command: [--path.rootfs=/host, --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|var/lib/containers/.+)($|/)]
+    pid: host
+    volumes: ["/:/host:ro,rslave"]
+    networks: [monitoring]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 64m
+    cpus: "0.25"

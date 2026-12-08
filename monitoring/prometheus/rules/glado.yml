@@ -1,0 +1,263 @@
+groups:
+  - name: glado-recording
+    rules:
+      - record: glado:http_requests:rate5m
+        expr: sum(rate(glado_http_requests_total{job="glado-api"}[5m]))
+      - record: glado:http_errors:ratio5m
+        expr: (sum(rate(glado_http_requests_total{job="glado-api",status=~"5.."}[5m])) or vector(0)) / clamp_min(sum(rate(glado_http_requests_total{job="glado-api"}[5m])), 0.000001)
+      - record: glado:http_latency:p95_5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(glado_http_request_duration_seconds_bucket{job="glado-api"}[5m])))
+
+  - name: glado-availability
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels: {severity: info, category: monitoring}
+        annotations:
+          summary: Monitoring rules are evaluating
+          description: Always-firing heartbeat. Route to an external dead-man service when available.
+          runbook: monitoring/RUNBOOK.txt#Watchdog
+      - alert: MonitoringTargetDown
+        expr: up == 0
+        for: 2m
+        labels: {severity: critical, category: monitoring}
+        annotations:
+          summary: Monitoring target is unavailable
+          description: 'Scraping {{ $labels.job }} on {{ $labels.instance }} has failed for two minutes.'
+          runbook: monitoring/RUNBOOK.txt#MonitoringTargetDown
+      - alert: ApplicationMetricsMissing
+        expr: absent(up{job="glado-api"})
+        for: 5m
+        labels: {severity: critical, category: monitoring}
+        annotations:
+          summary: Application scrape configuration is missing
+          description: No glado-api target exists. Check generated Prometheus configuration.
+          runbook: monitoring/RUNBOOK.txt#MonitoringTargetDown
+      - alert: ApplicationDependencyDown
+        expr: glado_dependency_up{job="glado-api"} == 0
+        for: 2m
+        labels: {severity: critical, category: application}
+        annotations:
+          summary: Application dependency is unavailable
+          description: 'Django cannot use {{ $labels.dependency }}. API functionality may be affected.'
+          runbook: monitoring/RUNBOOK.txt#ApplicationDependencyDown
+      - alert: PostgresUnavailable
+        expr: pg_up{job="postgres"} == 0
+        for: 2m
+        labels: {severity: critical, category: database}
+        annotations:
+          summary: PostgreSQL cannot be queried
+          description: Check database health and the dedicated monitoring role credentials.
+          runbook: monitoring/RUNBOOK.txt#PostgresUnavailable
+      - alert: RedisUnavailable
+        expr: redis_up{job="redis"} == 0 or glado_broker_up{job="celery"} == 0
+        for: 2m
+        labels: {severity: critical, category: broker}
+        annotations:
+          summary: Redis or the Celery broker is unavailable
+          description: Check Redis health, memory, connection limits and network connectivity.
+          runbook: monitoring/RUNBOOK.txt#RedisUnavailable
+
+  - name: glado-api
+    rules:
+      - alert: ApiHighErrorRate
+        expr: (glado:http_errors:ratio5m > 0.05) and (sum(increase(glado_http_requests_total{job="glado-api"}[5m])) >= 20)
+        for: 5m
+        labels: {severity: critical, category: application, job: glado-api}
+        annotations:
+          summary: API server error rate exceeds 5 percent
+          description: Sustained server errors with at least 20 requests per five minutes. Check recent releases and dependencies.
+          runbook: monitoring/RUNBOOK.txt#ApiHighErrorRate
+      - alert: ApiHighLatency
+        expr: (glado:http_latency:p95_5m > 2) and (sum(increase(glado_http_request_duration_seconds_count{job="glado-api"}[5m])) >= 20)
+        for: 10m
+        labels: {severity: warning, category: application, job: glado-api}
+        annotations:
+          summary: API p95 latency exceeds two seconds
+          description: Response generation is slow. Inspect routes, PostgreSQL and synchronous WB requests.
+          runbook: monitoring/RUNBOOK.txt#ApiHighLatency
+
+  - name: glado-celery
+    rules:
+      - alert: CeleryQueueWithoutWorkers
+        expr: glado_celery_queue_workers{job="celery"} == 0
+        for: 3m
+        labels: {severity: critical, category: application}
+        annotations:
+          summary: Required queue has no responding worker
+          description: 'Queue {{ $labels.queue }} has no worker responding to active-queues RPC.'
+          runbook: monitoring/RUNBOOK.txt#CeleryQueueWithoutWorkers
+      - alert: CeleryQueueBacklog
+        expr: glado_celery_queue_length{job="celery"} > 50
+        for: 10m
+        labels: {severity: warning, category: application}
+        annotations:
+          summary: Celery queue backlog is growing
+          description: 'Queue {{ $labels.queue }} has more than 50 waiting messages, including Redis priority lists.'
+          runbook: monitoring/RUNBOOK.txt#CeleryQueueBacklog
+      - alert: CeleryQueueBacklog
+        expr: glado_celery_queue_length{job="celery"} > 500
+        for: 5m
+        labels: {severity: critical, category: application}
+        annotations:
+          summary: Celery queue backlog exceeds 500
+          description: 'Queue {{ $labels.queue }} is severely delayed. Check worker availability and WB limits before increasing concurrency.'
+          runbook: monitoring/RUNBOOK.txt#CeleryQueueBacklog
+      - alert: CeleryTaskFailures
+        expr: sum by (task_group) (increase(glado_celery_tasks_total{job="celery",status="failed"}[15m])) >= 3
+        for: 2m
+        labels: {severity: warning, category: application, job: celery}
+        annotations:
+          summary: Repeated Celery task failures
+          description: 'At least three observed failures in task group {{ $labels.task_group }} over 15 minutes.'
+          runbook: monitoring/RUNBOOK.txt#CeleryTaskFailures
+      - alert: SchedulerHeartbeatMissing
+        expr: time() - glado_beat_last_success_timestamp_seconds{job="celery"} > 300
+        for: 5m
+        labels: {severity: critical, category: application}
+        annotations:
+          summary: Scheduled heartbeat is not completing
+          description: Beat, broker or the API worker has stopped processing the one-minute monitoring heartbeat.
+          runbook: monitoring/RUNBOOK.txt#SchedulerHeartbeatMissing
+      - alert: CeleryMonitoringDegraded
+        expr: glado_celery_events_connected{job="celery"} == 0 or glado_celery_inspection_up{job="celery"} == 0 or (time() - glado_monitoring_last_poll_timestamp_seconds{job="celery"} > 120)
+        for: 3m
+        labels: {severity: warning, category: monitoring}
+        annotations:
+          summary: Celery monitoring is incomplete
+          description: Events, worker inspection or exporter polling is unavailable. Event counters may be incomplete.
+          runbook: monitoring/RUNBOOK.txt#CeleryMonitoringDegraded
+
+  - name: glado-marketplace
+    rules:
+      - alert: WbRateLimited
+        expr: sum by (host) (increase(glado_wb_responses_total{job="celery",status="429"}[15m])) >= 10
+        for: 5m
+        labels: {severity: warning, category: marketplace, job: celery}
+        annotations:
+          summary: Repeated WB rate limiting
+          description: 'WB host {{ $labels.host }} returned at least ten HTTP 429 responses in 15 minutes.'
+          runbook: monitoring/RUNBOOK.txt#WbRateLimited
+      - alert: CabinetDataStale
+        expr: glado_stale_cabinets{job="glado-api"} > 0
+        for: 30m
+        labels: {severity: warning, category: application}
+        annotations:
+          summary: Active cabinets have stale data
+          description: One or more active cabinets have not synchronized within the configured freshness window (at least 48 hours).
+          runbook: monitoring/RUNBOOK.txt#CabinetDataStale
+      - alert: WbTokenAuthorizationErrors
+        expr: glado_token_auth_errors{job="glado-api"} > 0
+        for: 15m
+        labels: {severity: warning, category: application}
+        annotations:
+          summary: Active WB tokens have authorization errors
+          description: Inspect token validity and permissions in the application. No token or cabinet identifiers are exposed in metrics.
+          runbook: monitoring/RUNBOOK.txt#WbTokenAuthorizationErrors
+      - alert: SynchronizationErrors
+        expr: glado_sync_errors{job="glado-api"} > 0
+        for: 30m
+        labels: {severity: warning, category: application}
+        annotations:
+          summary: Synchronization errors remain unresolved
+          description: Review sync states and WB availability. Retry through the application after resolving the cause.
+          runbook: monitoring/RUNBOOK.txt#SynchronizationErrors
+      - alert: NotificationDeliveryErrors
+        expr: glado_notification_delivery_errors{job="glado-api"} > 0
+        for: 30m
+        labels: {severity: warning, category: application}
+        annotations:
+          summary: Notification deliveries are failing
+          description: Check delivery configuration and errors in the application. This metric is independent of Alertmanager Telegram.
+          runbook: monitoring/RUNBOOK.txt#NotificationDeliveryErrors
+
+  - name: glado-infrastructure
+    rules:
+      - alert: RedisMemoryHigh
+        expr: (redis_memory_used_bytes{job="redis"} / redis_memory_max_bytes{job="redis"} > 0.8) and (redis_memory_max_bytes{job="redis"} > 0)
+        for: 5m
+        labels: {severity: warning, category: broker}
+        annotations:
+          summary: Redis memory usage exceeds 80 percent of its limit
+          description: The broker uses noeviction. Free memory or separate cache and broker before writes start failing.
+          runbook: monitoring/RUNBOOK.txt#RedisMemoryHigh
+      - alert: RedisEvictions
+        expr: increase(redis_evicted_keys_total{job="redis"}[15m]) > 0
+        for: 2m
+        labels: {severity: critical, category: broker}
+        annotations:
+          summary: Redis is evicting keys
+          description: Broker messages and application locks may be affected. Inspect memory and eviction policy immediately.
+          runbook: monitoring/RUNBOOK.txt#RedisEvictions
+      - alert: PostgresConnectionsHigh
+        expr: sum by (instance) (pg_stat_database_numbackends{job="postgres"}) / on(instance) pg_settings_max_connections{job="postgres"} > 0.8
+        for: 10m
+        labels: {severity: warning, category: database, job: postgres}
+        annotations:
+          summary: PostgreSQL connection usage exceeds 80 percent
+          description: Inspect worker concurrency, connection lifetime and long transactions before raising limits.
+          runbook: monitoring/RUNBOOK.txt#PostgresConnectionsHigh
+      - alert: HostDiskLow
+        expr: (node_filesystem_avail_bytes{job="node",fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{job="node",fstype!~"tmpfs|overlay|squashfs"} < 0.15) and (node_filesystem_readonly{job="node"} == 0)
+        for: 10m
+        labels: {severity: warning, category: host}
+        annotations:
+          summary: Host filesystem has less than 15 percent free space
+          description: Check database, backup, Docker log and Prometheus disk usage. Do not remove database volumes.
+          runbook: monitoring/RUNBOOK.txt#HostDiskLow
+      - alert: HostMemoryLow
+        expr: node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"} < 0.1
+        for: 10m
+        labels: {severity: warning, category: host}
+        annotations:
+          summary: Host available memory is below 10 percent
+          description: Check OOM events and browser worker memory before increasing concurrency.
+          runbook: monitoring/RUNBOOK.txt#HostMemoryLow
+      - alert: HostCpuHigh
+        expr: 1 - avg by (instance) (rate(node_cpu_seconds_total{job="node",mode="idle"}[5m])) > 0.9
+        for: 15m
+        labels: {severity: warning, category: host, job: node}
+        annotations:
+          summary: Host CPU usage exceeds 90 percent
+          description: Check browser tasks, synchronization batches and database load.
+          runbook: monitoring/RUNBOOK.txt#HostCpuHigh
+      - alert: BackupStale
+        expr: (time() - glado_backup_last_success_timestamp_seconds{job="celery",kind=~"postgres|offsite"} > 172800) and (glado_backup_enabled{job="celery",kind=~"postgres|offsite"} == 1)
+        for: 15m
+        labels: {severity: critical, category: backup}
+        annotations:
+          summary: No successful database backup for 48 hours
+          description: 'Backup type {{ $labels.kind }} is enabled but has no recent success marker.'
+          runbook: monitoring/RUNBOOK.txt#BackupStale
+      - alert: RestoreVerificationStale
+        expr: (time() - glado_backup_last_success_timestamp_seconds{job="celery",kind="restore"} > 691200) and (glado_backup_enabled{job="celery",kind="restore"} == 1)
+        for: 30m
+        labels: {severity: warning, category: backup}
+        annotations:
+          summary: Backup restore verification is overdue
+          description: No successful restore verification for eight days. Check the isolated restore-check service.
+          runbook: monitoring/RUNBOOK.txt#RestoreVerificationStale
+      - alert: PrometheusConfigurationFailed
+        expr: prometheus_config_last_reload_successful == 0
+        for: 2m
+        labels: {severity: critical, category: monitoring}
+        annotations:
+          summary: Prometheus configuration reload failed
+          description: Validate configuration and rules with promtool. The last valid configuration may still be active.
+          runbook: monitoring/RUNBOOK.txt#PrometheusConfigurationFailed
+      - alert: PrometheusRuleEvaluationFailed
+        expr: increase(prometheus_rule_evaluation_failures_total[5m]) > 0
+        for: 2m
+        labels: {severity: warning, category: monitoring}
+        annotations:
+          summary: Prometheus rules cannot be evaluated
+          description: Inspect evaluation errors and rule syntax in Prometheus logs.
+          runbook: monitoring/RUNBOOK.txt#PrometheusConfigurationFailed
+      - alert: AlertmanagerDeliveryFailures
+        expr: increase(alertmanager_notifications_failed_total[15m]) > 0
+        for: 2m
+        labels: {severity: warning, category: monitoring}
+        annotations:
+          summary: Alertmanager cannot deliver notifications
+          description: Check Telegram credentials, chat ID, bot membership and network connectivity once Telegram is enabled.
+          runbook: monitoring/RUNBOOK.txt#AlertmanagerDeliveryFailures

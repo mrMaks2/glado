@@ -1,0 +1,17 @@
+# Optional monitoring overlay for the existing stage backup volumes.
+services:
+  celery-exporter:
+    volumes:
+      - monitored_postgres_backups:/backups:ro
+      - monitored_restore_state:/restore-check:ro
+      - monitored_offsite_state:/offsite-state:ro
+volumes:
+  monitored_postgres_backups:
+    external: true
+    name: ${MONITORING_BACKUP_VOLUME:-backend_postgres_backups}
+  monitored_restore_state:
+    external: true
+    name: ${MONITORING_RESTORE_VOLUME:-backend_restore_check_state}
+  monitored_offsite_state:
+    external: true
+    name: ${MONITORING_OFFSITE_VOLUME:-backend_offsite_backup_state}

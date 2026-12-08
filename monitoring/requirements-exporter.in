@@ -1,0 +1,4 @@
+# Locked with hashes from the main requirements.txt to share reviewed versions.
+celery==5.6.3
+redis==6.4.0
+prometheus-client==0.26.0

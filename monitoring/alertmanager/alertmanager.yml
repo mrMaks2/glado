@@ -1,0 +1,19 @@
+# No external receivers: Telegram is deliberately NOT connected.
+global:
+  resolve_timeout: 5m
+templates: [/etc/alertmanager/templates/*.tmpl]
+route:
+  receiver: disabled
+  group_by: [environment, alertname, job, queue]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+receivers:
+  - name: disabled
+inhibit_rules:
+  - source_matchers: ['severity="critical"']
+    target_matchers: ['severity="warning"']
+    equal: [alertname, job, instance, queue]
+  - source_matchers: ['alertname="MonitoringTargetDown"']
+    target_matchers: ['category="application"']
+    equal: [job, instance]

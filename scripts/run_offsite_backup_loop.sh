@@ -12,6 +12,10 @@ while true; do
         continue
     fi
 
+    # Enabling off-site copies must clear an old disabled marker even if the
+    # first copy fails; health checks and monitoring must then report failure.
+    rm -f "$state_dir/.disabled"
+
     export RCLONE_CONFIG_GLADO_TYPE=s3
     export RCLONE_CONFIG_GLADO_PROVIDER=Other
     export RCLONE_CONFIG_GLADO_ENDPOINT="${S3_ENDPOINT_URL:-https://storage.yandexcloud.net}"

@@ -399,3 +399,6 @@ exports/
 invertible-pipe-472411-t0-06a8dea828be.json
 .wb-sim/
 !wb_simulator/empty.env
+monitoring/secrets/
+monitoring/generated/
+.video-guide/
