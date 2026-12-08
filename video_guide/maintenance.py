@@ -112,6 +112,8 @@ def export(script):
     for name in ("script.ru.json","recipes.json","source-map.json","voice-assets.json","README.txt"):
         shutil.copyfile(ROOT/"video_guide"/name,editable/name)
     shutil.copyfile(ROOT/"video_guide/DELIVERY.txt",OUTPUT/"README.txt")
+    from video_guide.voiceover_text import export_text
+    export_text(script)
     print(f"REFERENCES: {len(release['chapters'])} chapters, {sum(len(c['shots']) for c in release['chapters'])} scenes",flush=True)
     return release
 

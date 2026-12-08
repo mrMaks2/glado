@@ -11,6 +11,8 @@ GlaDO — полная видеоинструкция
   references/                — эталонный кадр каждой пользовательской сцены;
   reference-index.json        — связь сцен с исходниками и действиями;
   GlaDO_transcript_ru.txt     — текст инструкции;
+  voiceover-text/             — чистый текст диктора, по главам и сценам;
+  GlaDO_voiceover_texts.zip   — архив текстов для самостоятельной озвучки;
   GlaDO_subtitles_ru.srt/vtt  — субтитры;
   editable-sources/           — сценарий, настройки и инструкция обновления;
   quality-report.json        — результат проверки готового видео;
