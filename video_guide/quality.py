@@ -5,12 +5,75 @@ import json
 import re
 import struct
 import subprocess
+import wave
 from datetime import datetime, timezone
 from pathlib import Path
 
 from video_guide.capture import fingerprint
 from video_guide.render import FFMPEG, OUTPUT
 from video_guide.runtime import CACHE, ROOT
+
+
+def check_supplied_narration(script,timeline):
+    from video_guide.audio import external_audio
+    from video_guide.render import joined_recording
+    index=external_audio(script)
+    manifest_path=(ROOT/script["voice"]["manifest"]).resolve()
+    manifest=json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert all(p["word_coverage"]>=.88 for p in manifest["coverage"])
+    source_pcm=[]
+    for source in manifest["sources"]:
+        path=manifest_path.parent/source.get("file",f"audio{source['part']}.wav")
+        assert hashlib.sha256(path.read_bytes()).hexdigest()==source["sha256"]
+        with wave.open(str(path),"rb") as handle:
+            rate=handle.getframerate();width=handle.getsampwidth()*handle.getnchannels()
+            assert abs(handle.getnframes()/rate-source["duration"])<.0001
+            source_pcm.append(handle.readframes(handle.getnframes()))
+    original=b"".join(source_pcm);expected=bytearray();last=0
+    for edit in manifest["edits"]:
+        start=round(edit["start"]*rate);end=round(edit["end"]*rate)
+        expected.extend(original[last*width:start*width]);last=end
+    expected.extend(original[last*width:])
+    keys=[chapter["id"]+f"-{n+1:02}" for chapter in script["chapters"] for n in range(len(chapter["shots"]))]
+    full_size=round(manifest["duration"]*rate)*width
+    edited=bytes(expected[:full_size])+b"\0"*max(0,full_size-len(expected))
+    ranges={};position=0
+    for key,entry in manifest["scenes"].items():
+        length=round(entry["duration"]*rate)*width
+        ranges[key]=(position,position+length);position+=length
+    expected=b"".join(edited[slice(*ranges[key])] for key in keys)
+    with wave.open(str(joined_recording(keys,index)),"rb") as handle:
+        duration=handle.getnframes()/handle.getframerate()
+        actual=handle.readframes(handle.getnframes())
+    expected=bytes(expected[:len(actual)])+b"\0"*max(0,len(actual)-len(expected))
+    assert actual==expected,"PCM changed or a gap/duplicate was introduced at a scene boundary"
+    assert abs(duration-timeline["duration"])<.0001
+    assert abs(duration-sum(index[key]["duration"] for key in keys))<.0001
+    return {"source_wav_parts":len(source_pcm),"scenes":len(keys),"word_coverage":manifest["coverage"],
+            "continuous_pcm_matches_sources":True,"mp3_duplicates_used":False,"editorial_cuts":manifest["edits"],
+            "duration_seconds":duration,"paid_api_calls":0}
+
+
+def check_scene_sync(script,movie):
+    """Verify video timestamps after stream-copy concatenation against source clips."""
+    rendered=json.loads((CACHE/"render-index.json").read_text(encoding="utf-8"))
+    rows=[];elapsed=0
+    for chapter in script["chapters"]:
+        for scene in rendered[chapter["id"]]:
+            rows.append((elapsed,scene));elapsed+=scene["duration"]
+    selected=sorted({0,len(rows)//3,len(rows)//2,len(rows)*2//3,len(rows)-4,len(rows)-1})
+    def frame_hash(path,seconds):
+        output=subprocess.run([FFMPEG,"-nostdin","-v","error","-ss",f"{seconds:.6f}","-i",str(path),"-map","0:v:0","-frames:v","1","-f","framemd5","-"],capture_output=True,text=True,check=True).stdout
+        return [r for r in output.splitlines() if not r.startswith("#")][-1].split(",")[-1].strip()
+    checked=[]
+    for number in selected:
+        start,scene=rows[number]
+        local=min(8,scene["duration"]/2)
+        expected=frame_hash(scene["path"],local)
+        actual=frame_hash(movie,start+local)
+        assert actual==expected,(scene["key"],"Video drift or frame mismatch",start+local)
+        checked.append({"scene":scene["key"],"time":start+local,"decoded_frame_matches_source":True})
+    return checked
 
 
 def check_player(timeline):
@@ -77,6 +140,8 @@ def main():
                         bad_logs.append({"chapter":chapter["id"],"line":line})
         assert not bad_logs,bad_logs
         report["checks"]["recording"]={"chapters":chapter_count,"shots":shots,"application_javascript_errors":0,"application_backend_5xx_or_tracebacks":0,"audience":"seller","technical_chapters_excluded":True}
+        if script["voice"]["engine"]=="external":
+            report["checks"]["supplied_narration"]=check_supplied_narration(script,timeline)
         evidence_file=CACHE/"functional-evidence.json"
         if evidence_file.exists():
             evidence=json.loads(evidence_file.read_text(encoding="utf-8"))
@@ -87,6 +152,7 @@ def main():
             (OUTPUT/"functional-evidence.json").write_text(json.dumps(evidence,ensure_ascii=False,indent=2),encoding="utf-8")
         probe=subprocess.run([FFMPEG,"-hide_banner","-i",str(movie)],capture_output=True,text=True,encoding="utf-8",errors="replace").stderr
         (OUTPUT/"media-info.txt").write_text(probe,encoding="utf-8")
+        assert "Referenced QT chapter track not found" not in probe,"Broken MP4 chapter track"
         for required in ("1920x1080","30 fps","Video: h264","Audio: aac","48000 Hz","(rus)","mov_text"):
             assert required in probe,required
         assert len(re.findall(r"Chapter #0:\d+:",probe))==chapter_count
@@ -96,6 +162,8 @@ def main():
         layout=atoms(movie)
         assert layout.index("moov")<layout.index("mdat"),layout
         report["checks"]["format"]={"duration_seconds":duration,"size_bytes":movie.stat().st_size,"chapter_markers":chapter_count,"faststart":True,"resolution":"1920x1080","fps":30,"video":"h264","audio":"aac stereo 48000 Hz rus","subtitles":"burned + optional mov_text rus"}
+        if script["voice"]["engine"]=="external":
+            report["checks"]["scene_synchronization"]=check_scene_sync(script,movie)
         srt=(OUTPUT/"GlaDO_subtitles_ru.srt").read_text(encoding="utf-8")
         entries=re.findall(r"(\d{2}):(\d{2}):(\d{2}),(\d{3}) --> (\d{2}):(\d{2}):(\d{2}),(\d{3})",srt)
         assert len(entries)>250,len(entries)
@@ -109,6 +177,7 @@ def main():
         print("QA: decoding complete film",flush=True)
         with (OUTPUT/"decode-check.log").open("w",encoding="utf-8") as log:
             subprocess.run([FFMPEG,"-hide_banner","-nostdin","-v","error","-xerror","-threads","4","-i",str(movie),"-map","0:v:0","-map","0:a:0","-f","null","-"],stdout=log,stderr=subprocess.STDOUT,check=True)
+        assert not (OUTPUT/"decode-check.log").read_text(encoding="utf-8").strip(),"Decoder reported an error"
         report["checks"]["full_decode"]="passed"
         print("QA: measuring narration loudness",flush=True)
         measured=subprocess.run([FFMPEG,"-hide_banner","-nostdin","-nostats","-i",str(movie),"-vn","-af","loudnorm=I=-16:TP=-1.5:LRA=7:print_format=json","-f","null","-"],capture_output=True,text=True,encoding="utf-8",errors="replace",check=True).stderr

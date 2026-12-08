@@ -18,16 +18,19 @@ sys.path.insert(0,str(ROOT))
 
 
 def plan(script):
-    from video_guide.audio import digest,voice_path
+    from video_guide.audio import digest,voice_path,external_audio
     from video_guide.capture import fingerprint
     from video_guide.render import render_signature
     from video_guide.dependencies import stale
     from video_guide.runtime import CACHE
-    model=voice_path()
-    if model.exists():
-        model_hash=hashlib.sha256(model.read_bytes()).hexdigest()
-    else:
-        model_hash=json.loads((ROOT/"video_guide/voice-assets.json").read_text())["voices"]["dmitri"]["ru_RU-dmitri-medium.onnx"]["sha256"]
+    supplied=external_audio(script,strict=False) if script["voice"]["engine"]=="external" else None
+    model_hash=None
+    if supplied is None:
+        model=voice_path()
+        if model.exists():
+            model_hash=hashlib.sha256(model.read_bytes()).hexdigest()
+        else:
+            model_hash=json.loads((ROOT/"video_guide/voice-assets.json").read_text())["voices"]["dmitri"]["ru_RU-dmitri-medium.onnx"]["sha256"]
     result=[]
     for chapter in script["chapters"]:
         capture_signature=fingerprint(chapter)
@@ -36,8 +39,9 @@ def plan(script):
         capture=json.loads(capture_path.read_text(encoding="utf-8")) if not capture_needed else None
         shots=[]
         for index,shot in enumerate(chapter["shots"]):
-            audio_signature=digest({"text":shot["text"],"profile":script["voice"],"model":model_hash,"silence":.14})
-            voice_needed=not (CACHE/"audio"/(audio_signature+".json")).exists()
+            key=chapter["id"]+f"-{index+1:02}"
+            audio_signature=supplied[key]["signature"] if supplied is not None else digest({"text":shot["text"],"profile":script["voice"],"model":model_hash,"silence":.14})
+            voice_needed=(supplied[key].get("missing",False) if supplied is not None else False) or not (CACHE/"audio"/(audio_signature+".json")).exists()
             signature=render_signature(chapter,shot,capture,audio_signature) if capture else "uncaptured"
             render_needed=capture_needed or voice_needed or not (CACHE/"render"/signature/"ready.json").exists()
             shots.append({"key":chapter["id"]+f"-{index+1:02}","voice_needed":voice_needed,"render_needed":render_needed})
@@ -63,7 +67,8 @@ def build(args):
         return
     from video_guide.bootstrap import main as bootstrap
     from video_guide.audio import build_audio
-    bootstrap()
+    if script["voice"]["engine"]!="external":
+        bootstrap()
     # Also rebuild the index from cached WAVs when a sentence has been reused.
     build_audio(script)
     selected=[chapter["id"] for chapter in state if (chapter["capture_needed"] or args.refresh_capture) and (not args.chapters or chapter["id"] in args.chapters)]

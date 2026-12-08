@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import time
 import wave
 from pathlib import Path
@@ -29,7 +30,39 @@ def voice_path():
     return local if local.exists() else ROOT.parent/".audit-tools/video-guide/ru_RU-dmitri-medium.onnx"
 
 
+def external_audio(script,strict=True):
+    """Resolve portable supplied recordings; changed text requires a new recording."""
+    manifest_path=(ROOT/script["voice"]["manifest"]).resolve()
+    manifest=json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {"scenes":{}}
+    index={}
+    for chapter in script["chapters"]:
+        for number,shot in enumerate(chapter["shots"],1):
+            key=chapter["id"]+f"-{number:02}"
+            entry=manifest["scenes"].get(key)
+            valid=entry is not None and entry["text_hash"]==digest(shot["text"])
+            if valid:
+                entry={**entry,"audio":str(manifest_path.parent/entry["audio"]),"timing":str(manifest_path.parent/entry["timing"])}
+                valid=Path(entry["audio"]).is_file() and Path(entry["timing"]).is_file()
+                if valid:
+                    valid=all(hashlib.sha256(Path(entry[k]).read_bytes()).hexdigest()==entry[k+"_sha256"] for k in ("audio","timing") if k+"_sha256" in entry)
+            if not valid:
+                if strict:
+                    raise ValueError(f"Recording missing or narration changed: {key}. Import the updated WAV and its matching script before rendering.")
+                entry={"signature":digest({"missing_recording":key,"text":shot["text"]}),"missing":True}
+            index[key]=entry
+    return index
+
+
 def build_audio(script,selected=None):
+    if script["voice"]["engine"]=="external":
+        index=external_audio(script)
+        target=CACHE/"audio"
+        target.mkdir(parents=True,exist_ok=True)
+        for entry in index.values():
+            shutil.copyfile(entry["timing"],target/(entry["signature"]+".json"))
+        (CACHE/"audio-index.json").write_text(json.dumps(index,ensure_ascii=False,indent=2),encoding="utf-8")
+        print(f"VOICE: {len(index)} supplied recordings, no synthesis",flush=True)
+        return index
     from piper_tts import PiperVoice, SynthesisConfig
     target=CACHE/"audio"
     target.mkdir(parents=True,exist_ok=True)

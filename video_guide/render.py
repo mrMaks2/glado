@@ -10,6 +10,7 @@ import subprocess
 import textwrap
 import time
 import threading
+import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -47,6 +48,8 @@ def srt_time(seconds):
 
 
 def captions(timing,offset=.45):
+    if "captions" in timing:
+        return [{**c,"start":c["start"]+offset,"end":c["end"]+offset} for c in timing["captions"]]
     result=[]
     for sentence in timing["sentences"]:
         groups=textwrap.wrap(sentence["text"],width=150,break_long_words=False,break_on_hyphens=False)
@@ -65,6 +68,8 @@ def render_signature(chapter,shot,capture,audio_signature):
     timing_file=CACHE/"audio"/(audio_signature+".json")
     if timing_file.exists():
         timing=json.loads(timing_file.read_text(encoding="utf-8"))
+        if timing.get("engine")=="external":
+            value["synchronization"]="continuous-supplied-audio-v1"
         if recorded["end"]-recorded["start"]>timing["duration"]+.55:
             value["editing"]="waits-fit-narration-v1"
     return digest(value)
@@ -78,12 +83,13 @@ def render_shot(chapter,shot,index,capture,audio):
     action_scale=min(1,max(1,timing["duration"]-2)/length) if compressed else 1
     length*=action_scale
     # 16 video frames == 25 AAC frames at 48 kHz: stable concatenation boundaries.
-    duration=math.ceil(max(timing["duration"]+.95,length+.4)/(16/30))*(16/30)
+    supplied=timing.get("engine")=="external"
+    duration=timing["video_duration"] if supplied else math.ceil(max(timing["duration"]+.95,length+.4)/(16/30))*(16/30)
     signature=render_signature(chapter,shot,capture,audio["signature"])
     target=CACHE/"render"/signature
     target.mkdir(parents=True,exist_ok=True)
     output=target/"scene.mp4"
-    subtitle_entries=captions(timing)
+    subtitle_entries=captions(timing,offset=0 if supplied else .45)
     if output.exists() and (target/"ready.json").exists():
         print("RENDER",recorded["key"],"cached",flush=True)
         return {"key":recorded["key"],"path":str(output),"duration":duration,"captions":subtitle_entries,"reference":recorded["reference"],"signature":signature}
@@ -132,8 +138,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         f"drawtext=fontfile={bold}:textfile={relative}/badge.txt:fontsize=15:fontcolor=0xffa4e1:x=w-tw-45:y=33,"
         f"drawtext=fontfile={font}:textfile={relative}/caption.txt:fontsize=19:fontcolor=0xffa4e1:x=(w-tw)/2:y=963,"
         f"subtitles={relative}/captions.ass:fontsdir={fonts.relative_to(ROOT).as_posix()}")
+    delay=0 if supplied else 450
     run(["-y","-f","concat","-safe","0","-i",target/"frames.ffconcat","-i",audio["audio"],
-         "-filter_complex",f"[0:v]{vf}[v];[1:a]adelay=450,loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000,apad,atrim=duration={duration:.6f},afade=t=in:d=0.025,afade=t=out:st={duration-.1:.6f}:d=0.1[a]",
+         "-filter_complex",f"[0:v]{vf}[v];[1:a]adelay={delay},loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000,apad,atrim=duration={duration:.6f},afade=t=in:d=0.025,afade=t=out:st={duration-.1:.6f}:d=0.1[a]",
          "-map","[v]","-map","[a]","-c:v","libx264","-preset","veryfast","-crf","20","-pix_fmt","yuv420p","-r","30","-threads","4",
          "-c:a","aac","-b:a","160k","-ac","2","-ar","48000","-t",f"{duration:.6f}","-movflags","+faststart",output],target/"render.log")
     (target/"ready.json").write_text(json.dumps({"duration":duration,"signature":signature}))
@@ -141,30 +148,83 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return {"key":recorded["key"],"path":str(output),"duration":duration,"captions":subtitle_entries,"reference":recorded["reference"],"signature":signature}
 
 
-def concatenate(paths,output,metadata=None,subtitles=None):
+def joined_recording(keys,index):
+    """Keep PCM continuous through scene boundaries; encode AAC only once."""
+    path=CACHE/"user-narration"/(digest([index[k]["signature"] for k in keys])+"-master.wav")
+    path.parent.mkdir(exist_ok=True)
+    if not path.exists():
+        with wave.open(str(path),"wb") as destination:
+            for number,key in enumerate(keys):
+                with wave.open(index[key]["audio"],"rb") as source:
+                    if number==0:
+                        destination.setparams(source.getparams())
+                    destination.writeframes(source.readframes(source.getnframes()))
+    return path
+
+
+def concatenate(paths,output,metadata=None,subtitles=None,master_audio=None,duration=None,clip_durations=None):
+    def file_state(path):
+        path=Path(path)
+        stat=path.stat()
+        return {"path":str(path.resolve()),"size":stat.st_size,"mtime_ns":stat.st_mtime_ns}
+    signature=digest({"clips":[file_state(p) for p in paths],"durations":clip_durations,
+        "audio":file_state(master_audio) if master_audio else None,"duration":duration,
+        "metadata":Path(metadata).read_text(encoding="utf-8") if metadata else None,
+        "subtitles":Path(subtitles).read_text(encoding="utf-8") if subtitles else None,"version":2 if metadata else 1})
+    assembly_cache=CACHE/"assembly"
+    assembly_cache.mkdir(exist_ok=True)
+    ready=assembly_cache/(digest(str(output.resolve()))+".json")
+    if output.exists() and ready.exists():
+        saved=json.loads(ready.read_text(encoding="utf-8"))
+        if saved=={"signature":signature,"output":file_state(output)}:
+            print("ASSEMBLY",output.name,"cached",flush=True)
+            return
     manifest=output.with_suffix(".concat.txt")
-    manifest.write_text("\n".join("file '"+str(Path(path).resolve()).replace("\\","/").replace("'","'\\''")+"'" for path in paths),encoding="utf-8")
+    rows=[]
+    for number,path in enumerate(paths):
+        rows.append("file '"+str(Path(path).resolve()).replace("\\","/").replace("'","'\\''")+"'")
+        if clip_durations:
+            rows.append(f"duration {clip_durations[number]:.9f}")
+    manifest.write_text("\n".join(rows),encoding="utf-8")
     args=["-y","-f","concat","-safe","0","-i",manifest]
+    next_input=1
+    if master_audio:
+        args += ["-i",master_audio]
+        audio_input=next_input
+        next_input+=1
     if subtitles:
         args += ["-i",subtitles]
+        subtitle_input=next_input
+        next_input+=1
     if metadata:
         args += ["-i",metadata]
-    args += ["-map","0:v:0","-map","0:a:0","-c:v","copy","-c:a","copy"]
+        meta_index=next_input
+    args += ["-map","0:v:0","-map",f"{audio_input if master_audio else 0}:a:0","-c:v","copy"]
+    if master_audio:
+        args += ["-af",f"loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000,apad,atrim=duration={duration:.6f}","-c:a","aac","-b:a","160k","-ac","2","-ar","48000","-t",f"{duration:.6f}"]
+    else:
+        args += ["-c:a","copy"]
     if subtitles:
-        args += ["-map","1:0","-c:s","mov_text","-disposition:s:0","0","-metadata:s:s:0","language=rus","-metadata:s:s:0","title=Русские субтитры"]
+        args += ["-map",f"{subtitle_input}:0","-c:s","mov_text","-disposition:s:0","0","-metadata:s:s:0","language=rus","-metadata:s:s:0","title=Русские субтитры"]
     if metadata:
-        meta_index=2 if subtitles else 1
         args += ["-map_metadata",str(meta_index),"-map_chapters",str(meta_index)]
+        # Bound chapter sample durations: large automatic movie timescales can overflow.
+        args += ["-movie_timescale","1000"]
     args += ["-metadata:s:a:0","language=rus","-movflags","+faststart",output]
     run(args,output.with_suffix(".log"))
+    ready.write_text(json.dumps({"signature":signature,"output":file_state(output)},indent=2),encoding="utf-8")
 
 
 def assemble(script,chapters,output=OUTPUT):
+    from video_guide.audio import external_audio
+    supplied=external_audio(script) if script["voice"]["engine"]=="external" else None
     output.mkdir(parents=True,exist_ok=True)
     (output/"chapters").mkdir(exist_ok=True)
     (output/"references").mkdir(exist_ok=True)
     timeline=[]
     all_paths=[]
+    all_keys=[]
+    all_durations=[]
     subtitles=[]
     elapsed=0
     transcript=[]
@@ -174,7 +234,11 @@ def assemble(script,chapters,output=OUTPUT):
         shots=chapters[chapter["id"]]
         start=elapsed
         chapter_output=output/"chapters"/(chapter["id"]+".mp4")
-        concatenate([shot["path"] for shot in shots],chapter_output)
+        keys=[shot["key"] for shot in shots]
+        durations=[s["duration"] for s in shots]
+        concatenate([shot["path"] for shot in shots],chapter_output,master_audio=joined_recording(keys,supplied) if supplied else None,duration=sum(durations),clip_durations=durations if supplied else None)
+        all_keys.extend(keys)
+        all_durations.extend(durations)
         for i,shot in enumerate(shots):
             for entry in shot["captions"]:
                 subtitles.append({**entry,"start":entry["start"]+elapsed,"end":entry["end"]+elapsed})
@@ -188,16 +252,17 @@ def assemble(script,chapters,output=OUTPUT):
     vtt=output/"GlaDO_subtitles_ru.vtt"
     vtt.write_text("WEBVTT\n\n"+"\n\n".join(f"{srt_time(e['start']).replace(',','.')} --> {srt_time(e['end']).replace(',','.')}\n{e['text']}" for e in subtitles)+"\n",encoding="utf-8")
     metadata=output/"chapters.ffmetadata"
-    body=";FFMETADATA1\ntitle=GlaDO — полная видеоинструкция\nartist=GlaDO\ncomment=Учебный контур. Локальная синтетическая русская озвучка.\n"
+    voice_note="Озвучка из аудиофайлов пользователя." if supplied else "Русская озвучка создана локальной нейросетью."
+    body=f";FFMETADATA1\ntitle=GlaDO — полная видеоинструкция\nartist=GlaDO\ncomment=Учебный контур. {voice_note}\n"
     for chapter in timeline:
         body+=f"\n[CHAPTER]\nTIMEBASE=1/1000\nSTART={round(chapter['start']*1000)}\nEND={round(chapter['end']*1000)}\ntitle={chapter['title']}\n"
     metadata.write_text(body,encoding="utf-8")
     filename="GlaDO_full_guide_ru.mp4" if len(timeline)==len(script["chapters"]) else "GlaDO_preview_ru.mp4"
-    concatenate(all_paths,output/filename,metadata,srt)
+    concatenate(all_paths,output/filename,metadata,srt,master_audio=joined_recording(all_keys,supplied) if supplied else None,duration=elapsed,clip_durations=all_durations if supplied else None)
     (output/"timeline.json").write_text(json.dumps({"duration":elapsed,"video":filename,"chapters":timeline},ensure_ascii=False,indent=2),encoding="utf-8")
     (output/"GlaDO_transcript_ru.txt").write_text("\n\n".join(transcript),encoding="utf-8")
     links="".join(f'<button onclick="jump({c["start"]})"><span>{srt_time(c["start"]).split(",")[0]}</span>{html.escape(c["title"])}</button>' for c in timeline)
-    page=f'''<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>GlaDO · Видеоинструкция</title><style>body{{margin:0;background:#141b2e;color:#eef2fa;font:16px Segoe UI,Arial}}main{{max-width:1450px;margin:40px auto;padding:0 24px}}h1{{font-size:36px}}.tag{{color:#ffa4e1}}video{{width:100%;border-radius:16px;background:#090e1b}}.layout{{display:grid;grid-template-columns:1fr 360px;gap:24px}}nav{{max-height:72vh;overflow:auto}}button{{display:block;background:#1f2941;border:0;color:#fff;text-align:left;width:100%;padding:14px;margin:0 0 7px;border-radius:8px;cursor:pointer}}button span{{display:block;color:#ffa4e1;font-size:12px;margin-bottom:4px}}a{{color:#ffb6e8}}footer{{color:#aeb8ce;padding:22px 0}}@media(max-width:1000px){{.layout{{display:block}}nav{{max-height:none;margin-top:24px}}}}</style><main><div class="tag">GlaDO SYSTEM · УЧЕБНЫЙ КОНТУР</div><h1>Полный рабочий цикл продавца</h1><p>{len(timeline)} глав · {elapsed/60:.0f} минут · русская озвучка · субтитры</p><div class="layout"><section><video id="guide" controls preload="metadata" src="{filename}"></video><p><a href="{filename}">Скачать MP4</a> · <a href="GlaDO_transcript_ru.txt">Текст инструкции</a> · <a href="GlaDO_subtitles_ru.srt">Субтитры SRT</a> · <a href="storyboard.html">Референсы сцен</a></p></section><nav>{links}</nav></div><footer>Все цифры и операции учебные. Русская озвучка создана локальной нейросетью.</footer></main><script>const video=document.getElementById('guide');function jump(time){{video.currentTime=time;video.play()}}const track=document.createElement('track');track.kind='subtitles';track.label='Русский';track.srclang='ru';track.src=URL.createObjectURL(new Blob([{json.dumps(vtt.read_text(encoding="utf-8"),ensure_ascii=False)}],{{type:'text/vtt'}}));video.append(track);</script></html>'''
+    page=f'''<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>GlaDO · Видеоинструкция</title><style>body{{margin:0;background:#141b2e;color:#eef2fa;font:16px Segoe UI,Arial}}main{{max-width:1450px;margin:40px auto;padding:0 24px}}h1{{font-size:36px}}.tag{{color:#ffa4e1}}video{{width:100%;border-radius:16px;background:#090e1b}}.layout{{display:grid;grid-template-columns:1fr 360px;gap:24px}}nav{{max-height:72vh;overflow:auto}}button{{display:block;background:#1f2941;border:0;color:#fff;text-align:left;width:100%;padding:14px;margin:0 0 7px;border-radius:8px;cursor:pointer}}button span{{display:block;color:#ffa4e1;font-size:12px;margin-bottom:4px}}a{{color:#ffb6e8}}footer{{color:#aeb8ce;padding:22px 0}}@media(max-width:1000px){{.layout{{display:block}}nav{{max-height:none;margin-top:24px}}}}</style><main><div class="tag">GlaDO SYSTEM · УЧЕБНЫЙ КОНТУР</div><h1>Полный рабочий цикл продавца</h1><p>{len(timeline)} глав · {elapsed/60:.0f} минут · русская озвучка · субтитры</p><div class="layout"><section><video id="guide" controls preload="metadata" src="{filename}"></video><p><a href="{filename}">Скачать MP4</a> · <a href="GlaDO_transcript_ru.txt">Текст инструкции</a> · <a href="GlaDO_subtitles_ru.srt">Субтитры SRT</a> · <a href="storyboard.html">Референсы сцен</a></p></section><nav>{links}</nav></div><footer>Все цифры и операции учебные. {voice_note}</footer></main><script>const video=document.getElementById('guide');function jump(time){{video.currentTime=time;video.play()}}const track=document.createElement('track');track.kind='subtitles';track.label='Русский';track.srclang='ru';track.src=URL.createObjectURL(new Blob([{json.dumps(vtt.read_text(encoding="utf-8"),ensure_ascii=False)}],{{type:'text/vtt'}}));video.append(track);</script></html>'''
     (output/"index.html").write_text(page,encoding="utf-8")
     by_id={chapter["id"]:chapter for chapter in script["chapters"]}
     cards="".join(f'<article><h2>{html.escape(c["title"])}</h2><img src="references/{c["id"]}-01.png"><p>{html.escape(by_id[c["id"]]["shots"][0]["caption"])}</p><a href="{c["file"]}">Открыть главу</a></article>' for c in timeline)
