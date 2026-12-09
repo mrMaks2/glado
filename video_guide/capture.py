@@ -22,7 +22,7 @@ CHROME="C:/Program Files/Google/Chrome/Application/chrome.exe"
 
 def fingerprint(chapter):
     frontend=ROOT.parent/"glado-frontend"
-    sources=["src/App.jsx","src/components/AuthenticatedLayout.jsx","src/components/ui.jsx","src/styles.css",*chapter.get("source",[])]
+    sources=["src/App.jsx","src/components/AuthenticatedLayout.jsx","src/components/ui.jsx","src/styles.css","src/ui-foundation.css",*chapter.get("source",[])]
     state={str(path):hashlib.sha256((frontend/path).read_bytes()).hexdigest() for path in sources if (frontend/path).is_file()}
     state["recipes"]=digest(json.loads((ROOT/"video_guide/recipes.json").read_text(encoding="utf-8")).get(chapter["id"],{}))
     state["seed"]=hashlib.sha256((ROOT/"video_guide/seed.py").read_bytes()).hexdigest()
