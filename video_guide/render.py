@@ -64,6 +64,8 @@ def captions(timing,offset=.45):
 
 def render_signature(chapter,shot,capture,audio_signature):
     value={"capture":digest(capture),"recorded":shot["view"],"audio":audio_signature,"title":chapter["title"],"caption":shot["caption"],"version":6,"branding":"seller-guide-v1"}
+    if chapter.get("eyebrow") or chapter.get("badge"):
+        value["custom_branding"]={"eyebrow":chapter.get("eyebrow"),"badge":chapter.get("badge")}
     recorded=next(s for s in capture["shots"] if s["view"]==shot["view"])
     timing_file=CACHE/"audio"/(audio_signature+".json")
     if timing_file.exists():
@@ -101,9 +103,9 @@ def render_shot(chapter,shot,index,capture,audio):
             if not destination.exists():
                 shutil.copyfile(Path("C:/Windows/Fonts")/name,destination)
     (target/"title.txt").write_text(chapter["title"],encoding="utf-8")
-    (target/"eyebrow.txt").write_text("GlaDO  /  ВИДЕОИНСТРУКЦИЯ ДЛЯ ПРОДАВЦА",encoding="utf-8")
+    (target/"eyebrow.txt").write_text(chapter.get("eyebrow","GlaDO  /  ВИДЕОИНСТРУКЦИЯ ДЛЯ ПРОДАВЦА"),encoding="utf-8")
     (target/"caption.txt").write_text(shot["caption"],encoding="utf-8")
-    (target/"badge.txt").write_text("УЧЕБНЫЙ КОНТУР · ОЖИДАНИЕ СОКРАЩЕНО" if compressed else "УЧЕБНЫЙ КОНТУР",encoding="utf-8")
+    (target/"badge.txt").write_text(chapter.get("badge") or ("УЧЕБНЫЙ КОНТУР · ОЖИДАНИЕ СОКРАЩЕНО" if compressed else "УЧЕБНЫЙ КОНТУР"),encoding="utf-8")
     style="""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1920
