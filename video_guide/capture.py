@@ -20,11 +20,13 @@ from video_guide.runtime import CACHE, ROOT, stack
 CHROME="C:/Program Files/Google/Chrome/Application/chrome.exe"
 
 
-def fingerprint(chapter):
+def fingerprint(chapter, recipes=None):
     frontend=ROOT.parent/"glado-frontend"
     sources=["src/App.jsx","src/components/AuthenticatedLayout.jsx","src/components/ui.jsx","src/styles.css","src/ui-foundation.css",*chapter.get("source",[])]
     state={str(path):hashlib.sha256((frontend/path).read_bytes()).hexdigest() for path in sources if (frontend/path).is_file()}
-    state["recipes"]=digest(json.loads((ROOT/"video_guide/recipes.json").read_text(encoding="utf-8")).get(chapter["id"],{}))
+    if recipes is None:
+        recipes=json.loads((ROOT/"video_guide/recipes.json").read_text(encoding="utf-8"))
+    state["recipes"]=digest(recipes.get(chapter["id"],{}))
     state["seed"]=hashlib.sha256((ROOT/"video_guide/seed.py").read_bytes()).hexdigest()
     return digest({"id":chapter["id"],"route":chapter["route"],"shots":[s["view"] for s in chapter["shots"]],"sources":state,"viewport":[1920,864],"version":4})
 
@@ -160,7 +162,7 @@ def clone_database(source,destination):
 
 def capture_chapter(browser,chapter,recipes,base, *, force=False):
     from video_guide.dependencies import stale,remember
-    signature=fingerprint(chapter)
+    signature=fingerprint(chapter, recipes)
     target=CACHE/"captures"/(chapter["id"]+"-"+signature)
     metadata_file=target/"capture.json"
     if metadata_file.exists() and not force and not stale(chapter):
@@ -174,7 +176,7 @@ def capture_chapter(browser,chapter,recipes,base, *, force=False):
     variables=json.loads((base/"context.json").read_text())
     variables["financial_file"]=str(base/"financial-import.json")
     variables["product_image"]=str(ROOT/"video_guide/assets/product-2.png")
-    metadata={"chapter":chapter["id"],"signature":signature,"shots":[],"errors":[]}
+    metadata={"chapter":chapter["id"],"signature":signature,"recipe_sha256":digest(recipes.get(chapter["id"],{})),"shots":[],"errors":[]}
     # Browser startup is slower while Grafana/DB migrations share this computer.
     os.environ["WB_DOM_PAGE_TIMEOUT"]="8"
     os.environ["WB_REPRICER_DOM_ATTEMPTS"]="2"

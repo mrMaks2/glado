@@ -33,7 +33,7 @@
   }},
   "07-costs":{"views":{
     "costs":{"actions":[{"op":"scroll","role":"heading","name":"Расходы товара"}]},
-    "extended":{"actions":[{"op":"open","css":"summary:has-text('Расширенные расходы')"},{"op":"wheel","dy":380}]},
+    "extended":{"actions":[{"op":"open","css":"summary:has-text('Расширенные расходы')"},{"op":"scroll","css":"summary:has-text('Расширенные расходы')"}]},
     "history":{"actions":[{"op":"fill","label":"Упаковка, ₽/шт.","value":"20"},{"op":"scroll","role":"button","name":"Сохранить расходы"},{"op":"click","role":"button","name":"Сохранить расходы"}]}
   }},
   "08-economics":{"views":{
@@ -58,8 +58,8 @@
   }},
   "12-action-plan":{"setup":[{"op":"open","css":"summary:has-text('Общий план цены и рекламы')"}],"views":{
     "prepare":{"actions":[{"op":"click","role":"button","name":"Подготовить общий план"},{"op":"pause","ms":1600},{"op":"scroll","css":"summary:has-text('Общий план цены и рекламы')"}]},
-    "step":{"actions":[{"op":"check","css":"details:has(>summary:text-is('Общий план цены и рекламы')) input[type=checkbox]"},{"op":"click","role":"button","name":"Выполнить следующий шаг"},{"op":"pause","ms":1300}]},
-    "confirmation":{"actions":[{"op":"control","action":"scenario","data":{"upload_mode":"pending"}},{"op":"click","role":"button","name":"Сверить результат с WB"},{"op":"pause","ms":800},{"op":"check","css":"details:has(>summary:text-is('Общий план цены и рекламы')) input[type=checkbox]"},{"op":"click","role":"button","name":"Выполнить следующий шаг"},{"op":"pause","ms":1300}]}
+    "step":{"actions":[{"op":"check","role":"checkbox","name":"Подтверждаю действия плана","exact":false},{"op":"click","role":"button","name":"Выполнить следующий шаг"},{"op":"pause","ms":1300}]},
+    "confirmation":{"actions":[{"op":"control","action":"scenario","data":{"upload_mode":"pending"}},{"op":"click","role":"button","name":"Сверить результат с WB"},{"op":"pause","ms":800},{"op":"check","role":"checkbox","name":"Подтверждаю действия плана","exact":false},{"op":"click","role":"button","name":"Выполнить следующий шаг"},{"op":"pause","ms":1300}]}
   }},
   "13-repricer":{"setup":[{"op":"pause","ms":1200},{"op":"select","label":"Кабинет (токен)","value":"VERA · Основной кабинет"}],"views":{
     "rules":{"actions":[{"op":"wheel","dy":390}]},
@@ -107,9 +107,9 @@
     "status":{"actions":[{"op":"scroll","css":".field:has(.field-label-text:text-is('Статус заказа')) select"},{"op":"select","css":".field:has(.field-label-text:text-is('Статус заказа')) select","value":"В пути"}]}
   }},
   "22-purchase-plan":{"setup":[{"op":"open","css":"summary:has-text('План закупки с бюджетом и сроками поставки')"},{"op":"select","label":"Кабинет закупки","value":"VERA · Основной кабинет"}],"views":{
-    "inputs":{"actions":[{"op":"fill","label":"Артикул закупки","value":"101"},{"op":"fill","label":"Доступный остаток, шт.","value":"120"},{"op":"fill","label":"Ожидаемый спрос, шт./день","value":"12"},{"op":"fill","label":"Закупочная цена, ₽","value":"250"},{"op":"fill","label":"Изготовление и доставка, дней","value":"14"},{"op":"fill","label":"Запас на период, дней","value":"21"},{"op":"fill","label":"Страховой запас, дней","value":"3"},{"op":"fill","label":"Минимальная партия, шт.","value":"30"},{"op":"fill","label":"Кратность упаковки, шт.","value":"10"},{"op":"click","role":"button","name":"Добавить товар в план"}]},
-    "scenarios":{"actions":[{"op":"fill","label":"Бюджет закупки, ₽ (пусто — без ограничения)","value":"120000"},{"op":"click","role":"button","name":"Рассчитать закупку"},{"op":"pause","ms":800},{"op":"wheel","dy":550}]},
-    "cash":{"actions":[{"op":"open","css":"summary:has-text('Деньги и даты поступлений')"},{"op":"fill","label":"Доступные деньги на сегодня, ₽","value":"100000"},{"op":"scroll","css":"summary:has-text('Деньги и даты поступлений')"}]}
+    "inputs":{"actions":[{"op":"fill","label":"Дата оплаты новой закупки","value":"{today}"},{"op":"fill","label":"Артикул закупки","value":"101"},{"op":"click","role":"option","name":"101","exact":false},{"op":"fill","label":"Доступный остаток, шт.","value":"120"},{"op":"fill","label":"Ожидаемый спрос, шт./день","value":"12"},{"op":"fill","label":"Закупочная цена, ₽","value":"250"},{"op":"fill","label":"Изготовление и доставка, дней","value":"14"},{"op":"fill","label":"Запас на период, дней","value":"21"},{"op":"fill","label":"Страховой запас, дней","value":"3"},{"op":"fill","label":"Минимальная партия, шт.","value":"30"},{"op":"fill","label":"Кратность упаковки, шт.","value":"10"},{"op":"scroll","label":"Дата оплаты новой закупки"}]},
+    "scenarios":{"actions":[{"op":"click","role":"button","name":"Добавить товар в план"},{"op":"fill","label":"Бюджет закупки, ₽ (пусто — без ограничения)","value":"120000"},{"op":"click","role":"button","name":"Рассчитать закупку"},{"op":"pause","ms":800},{"op":"scroll","role":"columnheader","name":"Заказать"}]},
+    "cash":{"actions":[{"op":"open","css":"summary:has-text('Деньги и даты поступлений')"},{"op":"fill","label":"Доступные деньги на сегодня, ₽","value":"100000"},{"op":"click","role":"button","name":"Рассчитать закупку"},{"op":"pause","ms":800},{"op":"scroll","role":"columnheader","name":"Остаток денег"}]}
   }},
   "23-tasks":{"views":{
     "overview":{"actions":[{"op":"pause","ms":800}]},

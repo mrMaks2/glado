@@ -61,14 +61,16 @@ def check_scene_sync(script,movie):
     for chapter in script["chapters"]:
         for scene in rendered[chapter["id"]]:
             rows.append((elapsed,scene));elapsed+=scene["duration"]
-    selected=sorted({0,len(rows)//3,len(rows)//2,len(rows)*2//3,len(rows)-4,len(rows)-1})
+    form_scenes={"07-costs-02","09-finance-import-02","11-strategy-02","22-purchase-plan-01","22-purchase-plan-03"}
+    selected=sorted({0,len(rows)//3,len(rows)//2,len(rows)*2//3,len(rows)-4,len(rows)-1} |
+                    {number for number,(_,scene) in enumerate(rows) if scene["key"] in form_scenes})
     def frame_hash(path,seconds):
         output=subprocess.run([FFMPEG,"-nostdin","-v","error","-ss",f"{seconds:.6f}","-i",str(path),"-map","0:v:0","-frames:v","1","-f","framemd5","-"],capture_output=True,text=True,check=True).stdout
         return [r for r in output.splitlines() if not r.startswith("#")][-1].split(",")[-1].strip()
     checked=[]
     for number in selected:
         start,scene=rows[number]
-        local=min(8,scene["duration"]/2)
+        local=scene["duration"]-2 if scene["key"] in form_scenes else min(8,scene["duration"]/2)
         expected=frame_hash(scene["path"],local)
         actual=frame_hash(movie,start+local)
         assert actual==expected,(scene["key"],"Video drift or frame mismatch",start+local)
@@ -115,6 +117,7 @@ def atoms(path):
 
 def main():
     script=json.loads((ROOT/"video_guide/script.ru.json").read_text(encoding="utf-8"))
+    recipes=json.loads((ROOT/"video_guide/recipes.json").read_text(encoding="utf-8"))
     timeline=json.loads((OUTPUT/"timeline.json").read_text(encoding="utf-8"))
     movie=OUTPUT/"GlaDO_full_guide_ru.mp4"
     report={"created_at":datetime.now(timezone.utc).isoformat(),"status":"running","checks":{}}
@@ -132,6 +135,9 @@ def main():
             capture=json.loads((folder/"capture.json").read_text(encoding="utf-8"))
             assert not capture["errors"],capture["errors"]
             assert len(capture["shots"])==len(chapter["shots"])
+            for shot in capture["shots"]:
+                expected=recipes.get(chapter["id"],{}).get("views",{}).get(shot["view"],{}).get("actions",[])
+                assert shot["actions"]==expected,(shot["key"],"Recorded actions do not match current recipe")
             shots+=len(capture["shots"])
             log=folder/"runtime/backend.log"
             if log.exists():
@@ -139,7 +145,7 @@ def main():
                     if re.search(r'HTTP/1\.[01]" 5\d\d',line) or "Traceback (most recent call last)" in line:
                         bad_logs.append({"chapter":chapter["id"],"line":line})
         assert not bad_logs,bad_logs
-        report["checks"]["recording"]={"chapters":chapter_count,"shots":shots,"application_javascript_errors":0,"application_backend_5xx_or_tracebacks":0,"audience":"seller","technical_chapters_excluded":True}
+        report["checks"]["recording"]={"chapters":chapter_count,"shots":shots,"application_javascript_errors":0,"application_backend_5xx_or_tracebacks":0,"audience":"seller","technical_chapters_excluded":True,"recipe_actions_verified":True}
         if script["voice"]["engine"]=="external":
             report["checks"]["supplied_narration"]=check_supplied_narration(script,timeline)
         evidence_file=CACHE/"functional-evidence.json"
