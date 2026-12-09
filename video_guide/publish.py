@@ -20,7 +20,7 @@ def sha(path):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--welcome",action="store_true",help="Publish the verified 3–5 minute welcome instead of the full guide")
+    parser.add_argument("--welcome",action="store_true",help="Publish the verified 3–5 minute welcome alongside the full guide")
     args=parser.parse_args()
     output=ROOT.parent/"GlaDO_welcome_video" if args.welcome else OUTPUT
     report=json.loads((output/"quality-report.json").read_text(encoding="utf-8"))
@@ -52,11 +52,12 @@ def main():
     metadata={
         "src":"/videos/"+destination.name,"poster":"/videos/"+poster.name,
         "transcript":"/videos/"+transcript.name,"chaptersTrack":"/videos/"+chapters.name,
-        "durationSeconds":timeline["duration"],"chapters":len(timeline["scenes" if args.welcome else "chapters"]),
+        "durationSeconds":round(timeline["duration"],3),"chapters":len(timeline["scenes" if args.welcome else "chapters"]),
         "language":"ru","sha256":signature,"sizeBytes":destination.stat().st_size,
         "kind":"welcome" if args.welcome else "full-guide",
     }
-    (frontend/"src/data/video-guide.json").write_text(json.dumps(metadata,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+    manifest="welcome-video.json" if args.welcome else "video-guide.json"
+    (frontend/"src/data"/manifest).write_text(json.dumps(metadata,ensure_ascii=False,indent=2)+"\n",encoding="utf-8",newline="\n")
     print(f"LANDING VIDEO: {destination.name}, {metadata['chapters']} chapters, {metadata['durationSeconds']/60:.1f} minutes")
 
 
