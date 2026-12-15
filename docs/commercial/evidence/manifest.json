@@ -1,0 +1,102 @@
+{
+  "backend-final.log": {
+    "normalized_bytes": 7222,
+    "sha256": "8294fb2cc37b278f9ca53f4dac7b2f713c9f328fe8c1e74b680cfe2af872a9e9",
+    "normalization": "CRLF_to_LF"
+  },
+  "baseline-backend.log": {
+    "normalized_bytes": 6888,
+    "sha256": "fb22e7aee929ecde5c556c5858dae7520f0f43b325a567160bedc5ae083e6080",
+    "normalization": "CRLF_to_LF"
+  },
+  "baseline-frontend.log": {
+    "normalized_bytes": 6836,
+    "sha256": "3d71a09023027f790894fd1e9d6c171ba979697ce90d4ff32e8775a8171ab3b8",
+    "normalization": "CRLF_to_LF"
+  },
+  "config-and-migrations.log": {
+    "normalized_bytes": 414,
+    "sha256": "6a31b337135172eb7404380d9d9300700e48d61c95d88b292f4c2f9d433a6258",
+    "normalization": "CRLF_to_LF"
+  },
+  "encryption-rotation.log": {
+    "normalized_bytes": 610,
+    "sha256": "e834239caf5175506930f37bf4cc68414db22840141f53720a61ef4221c317a4",
+    "normalization": "CRLF_to_LF"
+  },
+  "frontend-final.log": {
+    "normalized_bytes": 4944,
+    "sha256": "0dde61896fed08661c2b227e737c02f7869340fffe4edc1e5ebb3d2d3fff96ae",
+    "normalization": "CRLF_to_LF"
+  },
+  "frontend-versions.json": {
+    "normalized_bytes": 167,
+    "sha256": "a7b9e8b379dba431d8072814e46347bc5f9ac4d701b71412ef01b5808fd8adce",
+    "normalization": "CRLF_to_LF"
+  },
+  "local-vitals.json": {
+    "normalized_bytes": 334,
+    "sha256": "2012a1e1d0c917a4cf2b2d822d356e07b6726cfc364d6701679fe244489dd87e",
+    "normalization": "CRLF_to_LF"
+  },
+  "python-runtime-audit.log": {
+    "normalized_bytes": 617,
+    "sha256": "808a313c2fcf788b9fa21c0146c1034cab5f6a8c021813c37201c0a90c243edb",
+    "normalization": "CRLF_to_LF"
+  },
+  "python-test-audit.log": {
+    "normalized_bytes": 616,
+    "sha256": "97fbe6dac5f9a4cfbd21ee827c6079a1399fde35c7f09f42b905bd5bfd6d5895",
+    "normalization": "CRLF_to_LF"
+  },
+  "screenshots\\capture.json": {
+    "normalized_bytes": 1691,
+    "sha256": "e9408222ff083b382cc78461f1bd7942df29464ee2bb412f4af342ad3b3e14bc",
+    "normalization": "CRLF_to_LF"
+  },
+  "screenshots\\payments-desktop.png": {
+    "normalized_bytes": 203299,
+    "sha256": "a8f8c0d5cd25f00b6262e68260319adad2e821f2462302fab28e0bfead5a2f70",
+    "normalization": "raw"
+  },
+  "screenshots\\payments-mobile.png": {
+    "normalized_bytes": 636850,
+    "sha256": "cdc35e0e447e180fa9bab72d4b8bba0a98ec8952612b1aac2d59e51f9b6bf0bb",
+    "normalization": "raw"
+  },
+  "screenshots\\tariffs-after-1280.png": {
+    "normalized_bytes": 105913,
+    "sha256": "4a3ad110a9d494ccb610b2ae93e0d70f93c9a453b1d247fb542f944798b90d42",
+    "normalization": "raw"
+  },
+  "screenshots\\tariffs-after-360.png": {
+    "normalized_bytes": 103111,
+    "sha256": "75bca83f83dc0459ed77315715ffe89f152dcb9c296373348c749b99e0b136ed",
+    "normalization": "raw"
+  },
+  "screenshots\\tariffs-before-1280.png": {
+    "normalized_bytes": 98964,
+    "sha256": "27b7a47392fd94af94431db184a06f272a4d273ec19aafe2b2addc39a2b57817",
+    "normalization": "raw"
+  },
+  "screenshots\\tariffs-before-360.png": {
+    "normalized_bytes": 89993,
+    "sha256": "630d50e31d4208cbfc36a9b6abe9a6c851812d884d7228a9a26afe8ab89c84b6",
+    "normalization": "raw"
+  },
+  "security-summary.json": {
+    "normalized_bytes": 772,
+    "sha256": "5af1032e103e05fc04d633a67a0bedf62d31afc2af4dd3ec7c9285fa85e1b266",
+    "normalization": "CRLF_to_LF"
+  },
+  "storybook.log": {
+    "normalized_bytes": 1767,
+    "sha256": "03eb1251fb0e02c0b51cd5fa925e6425babfab31cdc0664788efce6b459bebc8",
+    "normalization": "CRLF_to_LF"
+  },
+  "wb-simulator-final.log": {
+    "normalized_bytes": 3194,
+    "sha256": "36fdaa8b724ba37931ad25f4cef2ecb7a1887d2ec70f008cad085afea251b14e",
+    "normalization": "CRLF_to_LF"
+  }
+}

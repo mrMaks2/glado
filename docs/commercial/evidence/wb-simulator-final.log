@@ -1,0 +1,57 @@
+Seeded two WB cabinets. Login: wb-sim / Glado-Simulator-123!
+Frontend: http://127.0.0.1:4183
+WB simulator: http://127.0.0.1:8099
+Artifacts: C:\my_projects\Glado\glado\.wb-sim\run-20261215-162033-593066
+PASS: seller-info
+PASS: prices include both SKUs and seller prices
+PASS: campaign bids are decoded from kopecks
+PASS: campaign-SKU statistics
+PASS: minimum bids
+PASS: bid recommendations
+PASS: daily advertising spend
+PASS: public SEO search
+PASS: A/B logged content client
+PASS: A/B logged promotion client
+PASS: A/B validates and hashes real mock media
+PASS: aiohttp supplier stocks with sizes
+PASS: analytics warehouse inventory adaptation
+PASS: leftovers supplier inventory transport
+PASS: full statistics synchronization
+PASS: statistics persisted actual fractional buyouts
+PASS: Chromium parses normal HTML
+PASS: Chromium parses delayed HTML
+PASS: Chromium parses empty HTML
+PASS: Chromium detects blocked HTML
+PASS: Chromium detects loading HTML
+PASS: Chromium detects malformed HTML
+PASS: 429 retry recovers
+PASS: malformed success response is rejected
+PASS: no unknown simulator routes
+25 real client checks passed
+
+Running 10 tests using 1 worker
+
+
+python.exe : (node:14396) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+строка:2 знак:92
++ ... NG='utf-8'; & '..\.audit-tools\commercial-venv\Scripts\python.exe' sc ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ((node:14396) Wa... env being set.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+(Use `node.EXE --trace-warnings ...` to show where the warning was created)
+[1/10] [desktop] › e2e-wb-sim\commercial.spec.js:3:1 › commercial plans show finite usage and read-only member cannot access billing
+[2/10] [desktop] › e2e-wb-sim\project.spec.js:44:1 › real login, catalogue, WB search, statistics and economics UI
+[3/10] [desktop] › e2e-wb-sim\project.spec.js:64:1 › joint plan changes bids and prices, waits for actual WB confirmation
+[4/10] [desktop] › e2e-wb-sim\project.spec.js:149:1 › financial mock file is previewed and persisted; purchase orders feed the planner
+[5/10] [desktop] › e2e-wb-sim\project.spec.js:210:1 › card edits and media uploads reach WB; foreign cabinet writes are denied
+(node:16048) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node.EXE --trace-warnings ...` to show where the warning was created)
+
+[6/10] [mobile] › e2e-wb-sim\commercial.spec.js:3:1 › commercial plans show finite usage and read-only member cannot access billing
+[7/10] [mobile] › e2e-wb-sim\project.spec.js:44:1 › real login, catalogue, WB search, statistics and economics UI
+[8/10] [mobile] › e2e-wb-sim\project.spec.js:64:1 › joint plan changes bids and prices, waits for actual WB confirmation
+[9/10] [mobile] › e2e-wb-sim\project.spec.js:149:1 › financial mock file is previewed and persisted; purchase orders feed the planner
+[10/10] [mobile] › e2e-wb-sim\project.spec.js:210:1 › card edits and media uploads reach WB; foreign cabinet writes are denied
+  10 passed (2.0m)
+WB SIMULATOR E2E: PASSED
