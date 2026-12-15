@@ -51,9 +51,8 @@ runner:cleanup:
   script:
     - |
       ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" \
-        "docker container prune -f && \
-        docker image prune -af && \
-        docker builder prune -af && \
+        "docker image prune -f --filter until=168h && \
+        docker builder prune -f --filter until=168h --keep-storage 10GB && \
         df -h / && \
         docker system df"
   after_script:
@@ -94,7 +93,7 @@ backend:test:
     PYTHONDONTWRITEBYTECODE: "1"
     PIP_DISABLE_PIP_VERSION_CHECK: "1"
   before_script:
-    - sh scripts/install_python_dependencies.sh requirements.txt
+    - sh scripts/install_python_dependencies.sh requirements-test.txt
   script:
     - python manage.py check
     - python manage.py makemigrations --check --dry-run

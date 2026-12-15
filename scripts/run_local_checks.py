@@ -25,6 +25,7 @@ os.environ.update(
         "USE_LOCMEM_CACHE": "True",
         "S3_ENABLED": "False",
         "SENTRY_DSN": "",
+        "WB_SERVICE_SECRET": "",
         "SECRET_KEY": "local-audit-testing-only-32-byte-secret",
         "FIELD_ENCRYPTION_KEYS": "",
         "FIELD_ENCRYPTION_KEY": "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",

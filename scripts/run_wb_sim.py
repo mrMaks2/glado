@@ -116,7 +116,7 @@ def main():
         "PLAYWRIGHT_EXTERNAL_SERVER": "1", "WB_SIM_E2E": "1", "PYTHONUNBUFFERED": "1",
         "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
         "WB_SIM_REPORT_DIR": str(run_dir / "browser"), "ALLOWED_HOSTS": "localhost,127.0.0.1",
-        "TELEGRAM_BOT_TOKEN": "", "YOOKASSA_SECRET_KEY": "", "LOG_LEVEL": "ERROR"})
+        "TELEGRAM_BOT_TOKEN": "", "YOOKASSA_SECRET_KEY": "", "WB_SERVICE_SECRET": "", "LOG_LEVEL": "ERROR"})
     environment["PATH"] = str(Path(args.node).resolve().parent) + os.pathsep + environment.get("PATH", "")
     processes, logs = [], []
 
