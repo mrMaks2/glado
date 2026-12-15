@@ -134,6 +134,8 @@ def aggregate_economics(rows):
     )
     totals["data_quality"] = "estimated" if totals["profit"] is not None else "missing"
     totals["profit_basis"] = "buyouts"
+    totals["ad_spend_sources"] = sorted({row.get("ad_spend_source", "unspecified") for row in rows})
+    totals["ad_spend_verified"] = bool(rows) and all(row.get("ad_spend_source") == "wb_campaign_sku" for row in rows)
     totals["missing_inputs"] = sorted(
         {key for row in rows for key in row.get("missing_inputs", [])}
     )

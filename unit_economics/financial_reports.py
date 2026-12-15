@@ -55,14 +55,17 @@ def normalize_operation(row):
     )
     values = {}
     for name, aliases in FIELDS.items():
-        raw_value = field(row, *aliases)
-        if raw_value in (None, ""):
+        raw_values = [row[key] for key in dict.fromkeys(aliases) if key in row and row[key] not in (None, "")]
+        if not raw_values:
             values[name] = None
             continue
         try:
-            amount = Decimal(str(raw_value))
-            if not amount.is_finite() or abs(amount) > Decimal("99999999999999.99"):
+            amounts = [Decimal(str(raw_value)) for raw_value in raw_values]
+            if any(not amount.is_finite() or abs(amount) > Decimal("99999999999999.99") for amount in amounts):
                 raise ValueError()
+            if len(set(amounts)) != 1:
+                raise ValidationError(f"Противоречащие друг другу aliases {name} в строке {external_id}; уточните сопоставление колонок.")
+            amount = amounts[0]
         except (InvalidOperation, ValueError, TypeError) as exc:
             raise ValidationError(
                 f"Некорректная сумма {aliases[0]} в строке {external_id}."

@@ -98,8 +98,8 @@ class Command(BaseCommand):
             control("scenario", {"seller": "9001", "html_mode": mode})
             try:
                 rows = parse_wb_dom_prices(seller_id="9001", article_ids=["101", "102"])
-            except WBDOMPageStateError:
-                check(f"Chromium detects {mode} HTML", mode in {"blocked", "loading", "malformed"})
+            except WBDOMPageStateError as exc:
+                check(f"Chromium detects {mode} HTML ({exc.state})", mode in {"blocked", "loading", "malformed"})
             else:
                 check(f"Chromium parses {mode} HTML", (len(rows) == 2 and rows["101"]["price"] == 1000) if mode in {"normal", "delayed"} else mode == "empty" and rows == {})
         control("scenario", {"html_mode": "normal"})

@@ -129,9 +129,9 @@ def usage_summary(owner, *, at=None):
     used = rows.filter(state="committed").count()
     reserved = rows.filter(state="reserved").count()
     limit = PLAN_DEFINITIONS.get(subscription.plan, {}).get("limits", {}).get("parser_runs", 0)
-    return {"resource": "parser_runs", "label": "Публичные проверки цен", "used": used,
+    return {"resource": "parser_runs", "label": "Публичные проверки цен и поиска", "used": used,
             "reserved": reserved, "limit": limit, "remaining": max(0, limit-used-reserved),
             "period_start": start, "renews_at": end,
             "warning": used + reserved >= limit * 0.8,
             "enabled": bool(getattr(settings, "EXTERNAL_MONTHLY_BUDGET_KOPECKS", 0) and getattr(settings, "PARSER_BILLING_CAP_VERIFIED", False)),
-            "policy": "Одна попытка загрузки страницы кабинета — одна проверка, включая пустой результат и ошибку. Автоматических доплат нет."}
+            "policy": "Общая квота: одна загрузка страницы кабинета с ценами либо один HTTP-запрос публичного поиска, включая повторы и ошибки. Автоматических доплат нет."}

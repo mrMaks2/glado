@@ -419,7 +419,7 @@ def dashboard_api(request):
                     "kind": "advertising",
                     "title": f"ДРР {item['drr']:.1f}% у SKU {item['article_id']}",
                     "reason": "Расход рекламы превысил 20% выручки за выбранный период.",
-                    "confidence": "high",
+                    "confidence": "high" if economics.get("ad_spend_verified") else "medium",
                     "article_id": item["article_id"],
                     "actions": [
                         {"label": "Открыть товар", "url": f"/products/{item['article_id']}"},
@@ -447,17 +447,24 @@ def dashboard_api(request):
         snapshot = cabinet_product.snapshots.order_by("-captured_at").first()
         if snapshot:
             latest_snapshot_ids.append(snapshot.id)
-            if snapshot.stock is not None and snapshot.stock <= 10:
+            if (snapshot.stock is not None and snapshot.stock <= 10
+                    and snapshot.data_quality == "actual"
+                    and timezone.now() - timedelta(hours=48) <= snapshot.captured_at <= timezone.now()):
                 attention.append(
                     {
-                        "id": f"stock-{cabinet_product.product.external_id}",
+                        "id": f"stock-{cabinet_product.cabinet_id}-{cabinet_product.product.external_id}",
                         "severity": "critical" if snapshot.stock <= 3 else "warning",
                         "kind": "stock",
                         "title": f"Остаток SKU {cabinet_product.product.external_id}: {snapshot.stock} шт.",
-                        "reason": "Остаток ниже безопасного уровня.",
+                        "reason": "Остаток не выше контрольного порога 10 шт. Проверьте спрос и срок поставки: порог сам по себе не доказывает дефицит.",
+                        "observed_at": snapshot.captured_at,
+                        "source": "actual_product_snapshot",
+                        "threshold_units": 10,
                         "confidence": "high",
                         "article_id": cabinet_product.product.external_id,
-                        "actions": [{"label": "Рассчитать поставку", "url": f"/leftovers?article={cabinet_product.product.external_id}"}],
+                        "token_id": cabinet_product.cabinet.token_id,
+                        "actions": [{"label": "Рассчитать поставку", "url": _product_action_url(
+                            "/leftovers", cabinet_product.product.external_id, cabinet_product.cabinet.token_id)}],
                     }
                 )
 
@@ -505,9 +512,9 @@ def dashboard_api(request):
             "revenue": _metric(current["revenue"], quality=quality, previous=previous["revenue"], unit="₽"),
             "profit": _metric(current["profit"], quality="estimated" if current["profit"] is not None else "missing", previous=previous["profit"], unit="₽"),
             "margin": _metric(current["margin"], quality="estimated" if current["margin"] is not None else "missing", previous=previous["margin"], unit="%"),
-            "drr": _metric(current["drr"], quality=quality, previous=previous["drr"], unit="%"),
+            "drr": _metric(current["drr"], quality=quality if current.get("ad_spend_verified") else "estimated", previous=previous["drr"], unit="%"),
             "orders": _metric(current["orders"], quality=quality, previous=previous["orders"]),
-            "ad_spend": _metric(current["ad_spend"], quality=quality, previous=previous["ad_spend"], unit="₽"),
+            "ad_spend": _metric(current["ad_spend"], quality=quality if current.get("ad_spend_verified") else "estimated", previous=previous["ad_spend"], unit="₽"),
         },
         "attention": sorted(attention, key=lambda item: 0 if item["severity"] == "critical" else 1)[:20],
         "chart": [daily[key] for key in sorted(daily)],
@@ -521,6 +528,11 @@ def dashboard_api(request):
 @permission_classes([HasDashboardAccess])
 def product_detail_api(request, article_id):
     cabinets = _cabinet_queryset(request.user)
+    selected_token = request.GET.get("token_id")
+    if selected_token:
+        if not str(selected_token).isdigit():
+            return JsonResponse({"success": False, "error": "Выберите кабинет"}, status=400)
+        cabinets = cabinets.filter(token_id=selected_token)
     cabinet_products = list(
         CabinetProduct.objects.filter(
             cabinet__in=cabinets,
@@ -556,13 +568,15 @@ def product_detail_api(request, article_id):
         }
         for event in events
     )
-    snapshots = ProductSnapshot.objects.filter(cabinet_product__in=cabinet_products).order_by("-captured_at")[:30]
-    product_token_ids = sorted({item.cabinet.token_id for item in cabinet_products})
+    snapshots = ProductSnapshot.objects.filter(cabinet_product__in=cabinet_products).select_related("cabinet_product__cabinet").order_by("-captured_at")[:30]
+    product_token_ids = sorted({item.cabinet.token_id for item in cabinet_products} | {row.token_id for row in stat_rows})
     action_token_id = product_token_ids[0] if len(product_token_ids) == 1 else None
     return JsonResponse(
         json_safe(
             {
                 "success": True,
+                "scope": {"token_id": selected_token, "ambiguous": len(product_token_ids) > 1,
+                          "timeline_audit_scope": "workspace_unattributed"},
                 "product": {
                     "article_id": str(article_id),
                     "name": (product.title if product else "") or (newest_stat.product_name if newest_stat else ""),
@@ -582,6 +596,7 @@ def product_detail_api(request, article_id):
                 "snapshots": [
                     {
                         "captured_at": item.captured_at,
+                        "token_id": item.cabinet_product.cabinet.token_id,
                         "price": item.price,
                         "sale_price": item.sale_price,
                         "stock": item.stock,
@@ -599,7 +614,7 @@ def product_detail_api(request, article_id):
                     for capability, action in (
                         (
                             "sales_funnel",
-                            {"label": "Воронка", "url": _product_action_url("/statistics", article_id)},
+                            {"label": "Воронка", "url": _product_action_url("/statistics", article_id, action_token_id)},
                         ),
                         (
                             "search_seo",

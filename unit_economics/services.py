@@ -41,7 +41,7 @@ class CostResolver:
 
 def economics_for_stat(row, resolver):
     cost = resolver.get(row.token_id, row.article_number_WB, row.date)
-    return calculate_economics(
+    result = calculate_economics(
         revenue=row.total_sum_orders,
         orders=row.total_num_orders,
         buyouts_sum=row.buyouts_sum,
@@ -49,3 +49,5 @@ def economics_for_stat(row, resolver):
         ad_cost=row.adv_expenses,
         cost=cost,
     )
+    result["ad_spend_source"] = getattr(row, "ad_spend_source", "legacy_unverified")
+    return result

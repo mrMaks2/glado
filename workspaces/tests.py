@@ -407,7 +407,7 @@ class WorkspaceManagementApiTests(TestCase):
         self.assertEqual(
             {item["label"]: item["url"] for item in payload["actions"]},
             {
-                "Воронка": f"/statistics?article={article_id}",
+                "Воронка": f"/statistics?article={article_id}&cabinet={token.id}",
                 "SEO": f"/search-seo?article={article_id}&cabinet={token.id}",
                 "A/B-тест": f"/ab-tests?article={article_id}&cabinet={token.id}",
                 "Карточка": f"/product-cards?article={article_id}&cabinet={token.id}",

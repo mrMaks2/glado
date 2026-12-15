@@ -312,10 +312,10 @@ def get_turnover_report_data(stocks_data, orders_data):
     total_row = {
         'supplier_article': 'ИТОГО',
         'subject': '',
-        'clusters': {cluster: {'stocks': 0, 'orders': 0, 'turnover': 0} for cluster in clusters},
+        'clusters': {cluster: {'stocks': 0, 'orders': 0, 'turnover': None} for cluster in clusters},
         'total_stocks': 0,
         'total_orders': 0,
-        'total_turnover': 0
+        'total_turnover': None
     }
     
     # Собираем все nm_id из обоих отчетов
@@ -353,9 +353,9 @@ def get_turnover_report_data(stocks_data, orders_data):
                 total_daily_orders = total_orders / 14
                 total_turnover = total_stocks / total_daily_orders if total_daily_orders > 0 else 0
             else:
-                total_turnover = 0
+                total_turnover = None
         except ZeroDivisionError:
-            total_turnover = 0
+            total_turnover = None
         
         report_data[nm_id] = {
             'supplier_article': supplier_article,
@@ -363,7 +363,7 @@ def get_turnover_report_data(stocks_data, orders_data):
             'clusters': cluster_data,
             'total_stocks': total_stocks,
             'total_orders': total_orders,
-            'total_turnover': round(total_turnover, 0)
+            'total_turnover': round(total_turnover, 0) if total_turnover is not None else None
         }
         
         # Добавляем в итоговую строку
@@ -375,9 +375,9 @@ def get_turnover_report_data(stocks_data, orders_data):
                     total_row_orders = total_row['clusters'][cluster]['orders'] / 14
                     total_row['clusters'][cluster]['turnover'] = round(total_row['clusters'][cluster]['stocks'] / total_row_orders if total_row_orders > 0 else 0, 0)
                 else:
-                    total_row['clusters'][cluster]['turnover'] = 0
+                    total_row['clusters'][cluster]['turnover'] = None
             except ZeroDivisionError:
-                total_row['clusters'][cluster]['turnover'] = 0
+                total_row['clusters'][cluster]['turnover'] = None
         
         total_row['total_stocks'] += total_stocks
         total_row['total_orders'] += total_orders
@@ -386,17 +386,20 @@ def get_turnover_report_data(stocks_data, orders_data):
                 total_row_total_orders = total_row['total_orders'] / 14
                 total_row['total_turnover'] = round(total_row['total_stocks'] / total_row_total_orders if total_row_total_orders > 0 else 0, 0)
             else:
-                total_row['total_turnover'] = 0
+                total_row['total_turnover'] = None
         except ZeroDivisionError:
-            total_row['total_turnover'] = 0
+            total_row['total_turnover'] = None
     
     # Добавляем итоговую строку в report_data
     report_data['total'] = total_row
     
     return {
         'report_data': report_data,
-        'clusters': clusters
+        'clusters': clusters,
+        'demand_basis': 'observed_orders_per_calendar_day',
+        'explanation': 'Покрытие рассчитано по заказам за 14 календарных дней, без восстановления спроса в дни отсутствия товара. При отсутствии заказов срок неизвестен; это не ноль дней и не прогноз спроса.'
     }
+
 
 def calculate_turnover_by_cluster(stock_info, order_info, clusters):
     """
@@ -421,17 +424,18 @@ def calculate_turnover_by_cluster(stock_info, order_info, clusters):
                 daily_orders = orders_in_cluster / 14
                 turnover = stocks_in_cluster / daily_orders if daily_orders > 0 else 0
             else:
-                turnover = 0
+                turnover = None
         except ZeroDivisionError:
-            turnover = 0
+            turnover = None
         
         cluster_data[cluster] = {
             'stocks': stocks_in_cluster,
             'orders': orders_in_cluster,
-            'turnover': round(turnover, 0)
+            'turnover': round(turnover, 0) if turnover is not None else None
         }
     
     return cluster_data
+
 
 def get_stocks_report_data(stocks_data):
     """Подготавливает данные для отчета по остаткам"""
@@ -646,7 +650,8 @@ def get_needs_report_data(stocks_data, orders_data, period_multiplier=1, min_res
         'report_data': report_data,
         'regions': orders_report['regions'],
         'min_residual': min_residual,
-        'period_multiplier': period_multiplier
+        'period_multiplier': period_multiplier,
+        'explanation': 'Потребность — эвристика по историческим заказам и заданному минимальному остатку. Дни отсутствия товара, сезонность и будущие поступления здесь не восстанавливаются. Для заказа используйте отдельный план закупки со своим прогнозом спроса.'
     }
 
 def calculate_needs(stock_info, order_info, regions, period_multiplier=1, min_residual=50):

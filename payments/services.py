@@ -230,13 +230,26 @@ def apply_refund(payment, amount, *, refunded_at=None):
     if matches_current_period:
         if payment.entitlement_seconds:
             subscription.end_date -= timedelta(seconds=payment.entitlement_seconds)
-        elif payment.action == "upgrade" and subscription.plan == payment.subscription_plan and not Payment.objects.filter(
-            user=payment.user, subscription_plan=subscription.plan,
-            entitlement_applied_at__gt=payment.entitlement_applied_at,
-            entitlement_revoked_at__isnull=True, refunded_amount__lt=F("amount"),
-        ).exists():
-            # A refunded upgrade removes the higher tier, preserving purchased days.
-            subscription.plan = payment.previous_plan or "expired"
+        elif payment.action == "upgrade" and subscription.plan == payment.subscription_plan:
+            later_grants = Payment.objects.filter(
+                user=payment.user, subscription_plan=subscription.plan,
+                entitlement_applied_at__isnull=False, entitlement_seconds__gt=0,
+                entitlement_revoked_at__isnull=True, refunded_amount__lt=F("amount"),
+            )
+            grant = SubscriptionChange.objects.filter(payment=payment, change_type="upgraded").first()
+            if grant:
+                # Grants are serialized by the user lock. Ledger order survives
+                # equal clock ticks and quotes created before an earlier grant.
+                later_grants = later_grants.filter(
+                    subscription_changes__pk__gt=grant.pk,
+                    subscription_changes__change_type__in=("started", "renewed"),
+                )
+            else:
+                # Legacy records may lack a ledger entry; preserve a paid tier
+                # when the timestamp cannot disambiguate its independent grant.
+                later_grants = later_grants.filter(entitlement_applied_at__gte=payment.entitlement_applied_at)
+            if not later_grants.exists():
+                subscription.plan = payment.previous_plan or "expired"
         subscription.is_active = subscription.end_date > refunded_at and subscription.plan != "expired"
         subscription.cancel_at_period_end = False
         subscription.next_plan = None

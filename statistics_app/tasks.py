@@ -2046,7 +2046,7 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                             objects_to_create,
                             update_conflicts=True,
                             update_fields=[
-                                'adv_expenses', 'clicks_PK', 'views_PK', 'total_num_orders', 'total_sum_orders', 
+                                'adv_expenses', 'ad_spend_source', 'clicks_PK', 'views_PK', 'total_num_orders', 'total_sum_orders',
                                 'total_basket', 'basket_PK', 'orders_num_PK', 'orders_sum_PK', 'avg_spp',
                                 'views_AYK', 'clicks_AYK', 'basket_AYK', 'orders_AYK', 'cost_AYK',
                                 'views_APK', 'clicks_APK', 'basket_APK', 'orders_APK', 'cost_APK',
@@ -2139,7 +2139,8 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                         # Получаем статистику для конкретной даты и артикула
                         article_stats = get_article_stats_for_date(
                             campaign_stats, search_campaign_dict, rack_campaign_dict,
-                            report_data, article_number, date_str, advert_expenses
+                            report_data, article_number, date_str, advert_expenses,
+                            sales_present=(date_str, str(article_number)) in buyouts_by_date_article,
                         )
                         
                         # Если нет данных, пропускаем этот артикул для данной даты
@@ -2187,6 +2188,7 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                             
                             # Рекламные показатели
                             adv_expenses=article_stats.get('adv_expenses', 0),
+                            ad_spend_source=article_stats.get('ad_spend_source', 'missing'),
                             views_PK=article_stats.get('views_PK', 0),
                             clicks_PK=article_stats.get('clicks_PK', 0),
                             basket_PK=article_stats.get('basket_PK', 0),
@@ -2245,194 +2247,9 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
         logger.error(traceback.format_exc())
         return False
     
-def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campaign_dict, report_data, article_number, date_str, advert_expenses):
-    """
-    Извлекает статистику для конкретного артикула и даты
-    """
-    # Инициализируем статистику нулевыми значениями
-    stats = {
-        # Общие показатели (из отчета) - данные по конкретному товару
-        'openCardCount': 0,
-        'addToCartCount': 0,
-        'ordersCount': 0,
-        'ordersSumRub': 0,
-        
-        # Рекламные показатели (только из кампаний) - для конкретного артикула
-        'views_total': 0,
-        'clicks_total': 0,
-        'atbs_total': 0,
-        'orders_total': 0,
-        'sum_total': 0,
-        
-        # Поисковые кампании
-        'views_AYK': 0,
-        'clicks_AYK': 0,
-        'basket_AYK': 0,
-        'orders_AYK': 0,
-        'cost_AYK': 0,
-        
-        # Кампании на полке
-        'views_APK': 0,
-        'clicks_APK': 0,
-        'basket_APK': 0,
-        'orders_APK': 0,
-        'cost_APK': 0,
-        
-        # Расходы
-        'adv_expenses': 0,
-    }
-    
-    has_data = False
-    
-    # Обрабатываем данные отчета
-    if report_data and isinstance(report_data, list):
-        for report_item in report_data:
-            try:
-                report_date = report_item.get('dt')
-                if isinstance(report_date, str):
-                    if 'T' in report_date:
-                        report_date = report_date.split('T')[0]
-                    report_date = datetime.datetime.strptime(report_date, '%Y-%m-%d').strftime('%Y-%m-%d')
-                elif hasattr(report_date, 'strftime'):
-                    report_date = report_date.strftime('%Y-%m-%d')
-                else:
-                    continue
-                
-                report_article = str(report_item.get('nmID', ''))
-                if report_date == date_str and report_article == str(article_number):
-                    stats['openCardCount'] += int(report_item.get('openCardCount', 0))
-                    stats['addToCartCount'] += int(report_item.get('addToCartCount', 0))
-                    stats['ordersCount'] += int(report_item.get('ordersCount', 0))
-                    stats['ordersSumRub'] += float(report_item.get('ordersSumRub', 0))
-                    has_data = True
-            except (ValueError, TypeError) as e:
-                logger.warning(f"Ошибка обработки отчета для {article_number}: {e}")
-                continue
-    
-    # Обрабатываем данные кампаний
-    if campaign_stats and isinstance(campaign_stats, list):
-        for campaign_stat in campaign_stats:
-            if not isinstance(campaign_stat, dict):
-                continue
-
-            advert_id = campaign_stat.get('advertId')
-            if not advert_id:
-                continue
-
-            # Определяем тип кампании
-            if advert_id in search_campaign_dict:
-                campaign_type = 'search'
-            elif advert_id in rack_campaign_dict:
-                campaign_type = 'rack'
-            else:
-                continue
-
-            days = campaign_stat.get('days', [])
-            for day in days:
-                if not isinstance(day, dict):
-                    continue
-
-                campaign_date = day.get('date', '')
-                if 'T' in campaign_date:
-                    campaign_date = campaign_date.split('T')[0]
-
-                if campaign_date != date_str:
-                    continue
-
-                # Общий расход кампании за день
-                full_expense = float(advert_expenses.get((advert_id, campaign_date), 0) or 0)
-
-                apps = day.get('apps', [])
-                if not isinstance(apps, list):
-                    continue
-
-                # 1) Считаем общее количество показов по всем товарам в кампании за этот день
-                total_views_in_campaign_day = 0
-                nms_with_activity = []
-
-                for app in apps:
-                    if not isinstance(app, dict):
-                        continue
-                    for nm in app.get('nms', []):
-                        if not isinstance(nm, dict):
-                            continue
-                        views_nm = int(nm.get('views', 0))
-                        if views_nm > 0:
-                            total_views_in_campaign_day += views_nm
-                            nms_with_activity.append(nm)
-
-                # 2) Второй проход – считаем метрики и распределяем расход для нашего артикула
-                for app in apps:
-                    if not isinstance(app, dict):
-                        continue
-
-                    for nm in app.get('nms', []):
-                        if not isinstance(nm, dict):
-                            continue
-
-                        nm_id = str(nm.get('nmId', ''))
-                        if nm_id != str(article_number):
-                            continue
-
-                        views = int(nm.get('views', 0))
-                        clicks = int(nm.get('clicks', 0))
-                        atbs = int(nm.get('atbs', 0))
-                        orders = int(nm.get('orders', 0))
-                        sum_val = float(nm.get('sum', 0))
-                        sum_total = float(nm.get('sum_price', 0))
-
-                        # Распределяем расход кампании на этот товар
-                        allocated_expense = 0.0
-                        if full_expense > 0:
-                            if total_views_in_campaign_day > 0 and views > 0:
-                                allocated_expense = full_expense * (
-                                    views / total_views_in_campaign_day
-                                )
-                            elif nms_with_activity:
-                                # если показов нет, делим поровну между всеми нм с активностью
-                                allocated_expense = full_expense / len(nms_with_activity)
-
-                        stats['adv_expenses'] += allocated_expense
-
-                        if campaign_type == 'search':
-                            stats['views_AYK'] += views
-                            stats['clicks_AYK'] += clicks
-                            stats['basket_AYK'] += atbs
-                            stats['orders_AYK'] += orders
-                            stats['cost_AYK'] += sum_val
-                        else:  # rack
-                            stats['views_APK'] += views
-                            stats['clicks_APK'] += clicks
-                            stats['basket_APK'] += atbs
-                            stats['orders_APK'] += orders
-                            stats['cost_APK'] += sum_val
-
-                        stats['views_total'] += views
-                        stats['clicks_total'] += clicks
-                        stats['atbs_total'] += atbs
-                        stats['orders_total'] += orders
-                        stats['sum_total'] += sum_total
-                        has_data = True
-    
-    # Если нет данных ни из отчета, ни из кампаний, возвращаем None
-    if not has_data:
-        return None
-    
-    # Рассчитываем итоговые показатели
-    stats['total_views'] = None  # The funnel supplies openings, not impressions.
-    stats['total_clicks'] = stats['openCardCount']
-    stats['total_basket'] = stats['addToCartCount']
-    stats['total_num_orders'] = stats['ordersCount']
-    stats['total_sum_orders'] = stats['ordersSumRub']
-    
-    # Показатели по PK (общие рекламные)
-    stats['views_PK'] = stats['views_total']
-    stats['clicks_PK'] = stats['clicks_total']
-    stats['basket_PK'] = stats['atbs_total']
-    stats['orders_num_PK'] = stats['orders_total']
-    stats['orders_sum_PK'] = stats['sum_total']
-    
-    return stats
+def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campaign_dict, report_data, article_number, date_str, advert_expenses, *, sales_present=False):
+    from .daily_statistics import daily_article_statistics
+    return daily_article_statistics(campaign_stats, search_campaign_dict, rack_campaign_dict, report_data, article_number, date_str, advert_expenses, sales_present=sales_present)
 
 def convert_campaigns_to_dict(campaigns_list):
     """

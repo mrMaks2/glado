@@ -17,7 +17,7 @@ from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.core.validators import validate_email
 from django.db import DatabaseError, transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -1792,6 +1792,15 @@ def statistics_api(request):
         token__in=get_accessible_wb_tokens(user),
         date__range=(date_start, date_end),
     )
+    if token:
+        base_query = base_query.filter(token=token)
+    if article_number and not token:
+        periods = Q(date__range=(date_start, date_end))
+        if date_start_2 and date_end_2:
+            periods |= Q(date__range=(date_start_2, date_end_2))
+        if Statics.objects.filter(periods, token__in=get_accessible_wb_tokens(user),
+                article_number_WB=article_number).values("token_id").distinct().count() > 1:
+            return json_error("Артикул есть в нескольких кабинетах. Выберите кабинет для сравнимых данных.", status=409, code="cabinet_required")
     context = {
         "choice_type": choice_type,
         "total_interval": f"{date_start.strftime('%d.%m.%Y')} - {date_end.strftime('%d.%m.%Y')}",
@@ -1825,6 +1834,8 @@ def statistics_api(request):
             token__in=get_accessible_wb_tokens(user),
             date__range=(date_start_2, date_end_2),
         )
+        if token:
+            base_query_2 = base_query_2.filter(token=token)
         if choice_type == "article":
             data_range_2 = base_query_2.filter(article_number_WB=article_number)
         elif choice_type == "token" and token:
@@ -1865,6 +1876,13 @@ def rabochka_api(request):
         article_number_WB__in=article_numbers,
         date__range=(date_start, date_end),
     ).order_by("-date")
+    selected_token = data.get("token") or data.get("cabinet")
+    if selected_token:
+        if not str(selected_token).isdigit():
+            return json_error("Выберите кабинет", status=400)
+        data_range = data_range.filter(token_id=selected_token)
+    if data_range.values("article_number_WB").annotate(cabinets=Count("token_id", distinct=True)).filter(cabinets__gt=1).exists():
+        return json_error("Одинаковый артикул есть в нескольких кабинетах. Выберите кабинет Рабочки.", status=409, code="cabinet_required")
 
     if not data_range.exists():
         return json_error(f'Данные для артикулов {", ".join(article_numbers)} за указанный период не найдены', status=404)
@@ -1880,6 +1898,7 @@ def rabochka_api(request):
         "article_numbers": article_numbers,
         "product_names": product_names,
         "img_urls": img_urls,
+        "article_tokens": dict(data_range.values_list("article_number_WB", "token_id").distinct()),
         "total_interval": f"{date_start.strftime('%d.%m.%Y')} - {date_end.strftime('%d.%m.%Y')}",
         "stats_data": prepare_statistics_data(data_range, date_start, date_end),
     }
@@ -1905,12 +1924,19 @@ def rabochka_comment_api(request):
     if limit_error:
         return limit_error
 
-    stat_entry = get_object_or_404(
-        Statics.objects.select_related("token"),
+    comment_rows = Statics.objects.select_related("token").filter(
         token__in=get_accessible_wb_tokens(user),
         article_number_WB=article,
         date=comment_date,
     )
+    selected_token = data.get("token") or data.get("cabinet")
+    if selected_token:
+        if not str(selected_token).isdigit():
+            return json_error("Выберите кабинет", status=400)
+        comment_rows = comment_rows.filter(token_id=selected_token)
+    if comment_rows.count() > 1:
+        return json_error("Укажите кабинет для комментария к этому артикулу", status=409, code="cabinet_required")
+    stat_entry = get_object_or_404(comment_rows)
     stat_entry.comments = None if request.method == "DELETE" else comment_text
     stat_entry.save()
     invalidate_user_stats_cache(stat_entry.user_id)
@@ -2089,7 +2115,7 @@ def product_card_search_api(request):
         return json_error("Введите артикул товара")
     try:
         token = get_product_card_token_from_payload(request.user, data)
-        product_card = fetch_product_card(request.user, token, article_number)
+        product_card = fetch_product_card(request.user, token, article_number, fresh=data.get("fresh") is True)
         record_product_card_snapshot(request.user, token, product_card)
         product_card_history = get_product_card_history(request.user, token, product_card.get("nmID"))
     except ProductCardAPIError as exc:
@@ -2141,7 +2167,7 @@ def product_card_update_api(request):
     return JsonResponse(
         {
             "success": True,
-            "message": "Карточка товара успешно обновлена",
+            "message": "Запрос принят WB; применение изменений нужно проверить повторным чтением карточки",
             "data": json_safe(result),
         }
     )

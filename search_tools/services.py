@@ -2,6 +2,7 @@ import random
 import time
 
 import requests
+from common.wb_dom_parser import parser_allowance, WBDOMParserError
 from common.wb_transport import simulator_url, wb_transport_url
 from django.utils import timezone
 
@@ -94,11 +95,24 @@ def upsert_seo_rule(user, token, data):
     return rule
 
 
-def _search_page(session, keyword, page, destination):
+def products_from_payload(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("WB search returned invalid JSON structure")
+    block = payload.get("data", payload)
+    if not isinstance(block, dict) or not isinstance(block.get("products"), list):
+        raise ValueError("WB search returned no recognizable products array; not-found is not established")
+    products = block["products"]
+    if any(not isinstance(item, dict) or not (item.get("id") or item.get("nmId")) for item in products):
+        raise ValueError("WB search returned invalid product rows")
+    return products
+
+
+def _search_page(session, keyword, page, destination, *, billing_token=None):
     last_error = None
     for attempt in range(SEO_REQUEST_RETRIES):
         try:
-            response = session.get(
+            with parser_allowance(billing_token) as measurement:
+                response = session.get(
                 wb_transport_url(WB_SEARCH_URL),
                 **({"allow_redirects": False} if simulator_url() else {}),
                 params={
@@ -111,7 +125,13 @@ def _search_page(session, keyword, page, destination):
                 },
                 headers={"User-Agent": SEO_USER_AGENT, "Accept": "application/json"},
                 timeout=SEO_REQUEST_TIMEOUT,
-            )
+                )
+                if response.status_code < 400:
+                    payload = response.json()
+                    products = products_from_payload(payload)
+                    measurement["outcome"] = "success" if products else "empty"
+                else:
+                    measurement["outcome"] = "blocked" if response.status_code == 429 else "http_error"
             if response.status_code == 429 or response.status_code >= 500:
                 last_error = ValueError(f"WB search returned {response.status_code}")
                 if attempt < SEO_REQUEST_RETRIES - 1:
@@ -124,10 +144,9 @@ def _search_page(session, keyword, page, destination):
                     continue
             if response.status_code >= 400:
                 raise ValueError(f"WB search returned {response.status_code}")
-            payload = response.json()
-            if not isinstance(payload, dict):
-                raise ValueError("WB search returned invalid JSON")
             return payload
+        except WBDOMParserError as exc:
+            raise ValueError(str(exc)) from None  # Quota/budget exhaustion is not a retryable HTTP failure.
         except (requests.RequestException, ValueError) as exc:
             last_error = exc
             if attempt < SEO_REQUEST_RETRIES - 1:
@@ -136,13 +155,15 @@ def _search_page(session, keyword, page, destination):
     raise ValueError(str(last_error or "WB search is unavailable"))
 
 
-def find_article_rank(keyword, article_id, *, max_pages=3, destination="-1257786"):
+def find_article_rank(keyword, article_id, *, max_pages=3, destination="-1257786", billing_token=None):
+    if not isinstance(max_pages, int) or not 1 <= max_pages <= 10:
+        raise ValueError("Публичный замер ограничен 1–10 страницами")
     article_text = str(article_id)
     rank_offset = 0
     with requests.Session() as session:
         for page in range(1, max_pages + 1):
-            data = _search_page(session, keyword, page, destination)
-            products = ((data.get("data") or {}).get("products") or [])
+            data = _search_page(session, keyword, page, destination, billing_token=billing_token)
+            products = products_from_payload(data)
             for index, product in enumerate(products, start=1):
                 nm_id = str(product.get("id") or product.get("nmId") or "")
                 if nm_id == article_text:
@@ -150,12 +171,17 @@ def find_article_rank(keyword, article_id, *, max_pages=3, destination="-1257786
                         "rank": rank_offset + index,
                         "page": page,
                         "position": index,
-                        "raw_payload": {"name": product.get("name"), "brand": product.get("brand")},
+                        "raw_payload": {"name": product.get("name"), "brand": product.get("brand"),
+                                        "examined_results": rank_offset + len(products), "searched_pages": page,
+                                        "rank_scope": "observed_public_results", "organic_position_verified": False},
                     }
             rank_offset += len(products)
             if not products:
                 break
-    return {"rank": None, "page": None, "position": None, "raw_payload": {}}
+    return {"rank": None, "page": None, "position": None,
+            "raw_payload": {"examined_results": rank_offset, "searched_pages": page,
+                            "not_found_reason": "not_in_examined_results",
+                            "rank_scope": "observed_public_results", "organic_position_verified": False}}
 
 
 def run_seo_tracking_rule(rule):
@@ -170,6 +196,7 @@ def run_seo_tracking_rule(rule):
                 rule.article_id,
                 max_pages=rule.max_pages,
                 destination=rule.destination,
+                billing_token=rule.token,
             )
             snapshot = SeoTrackingSnapshot.objects.create(
                 user=rule.user,
@@ -208,6 +235,7 @@ def serialize_seo_snapshot(snapshot):
         "source": snapshot.source,
         "region_name": snapshot.region_name,
         "destination": snapshot.destination,
+        "measurement": snapshot.raw_payload,
         "created_at": snapshot.created_at,
     }
 

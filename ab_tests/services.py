@@ -1570,18 +1570,8 @@ def interval_has_commercial_changes(test, interval):
 
 
 def two_proportion_p_value(first_successes, first_total, second_successes, second_total):
-    if first_successes < 0 or second_successes < 0 or first_successes > first_total or second_successes > second_total:
-        return None
-    if not first_total or not second_total:
-        return None
-    p1 = first_successes / first_total
-    p2 = second_successes / second_total
-    pooled = (first_successes + second_successes) / (first_total + second_total)
-    variance = pooled * (1 - pooled) * (1 / first_total + 1 / second_total)
-    if variance <= 0:
-        return 0.0 if p1 != p2 else 1.0
-    z_score = (p1 - p2) / math.sqrt(variance)
-    return math.erfc(abs(z_score) / math.sqrt(2))
+    from .statistical_comparison import compare_proportions
+    return compare_proportions(first_successes, first_total, second_successes, second_total)["p_value"]
 
 
 def variant_metrics(variant, *, interval_stats=None, thresholds=None):
@@ -1662,9 +1652,10 @@ def build_test_comparison(test, *, final=False):
     ready = len(eligible) == len(active) and len(eligible) >= 2 and all(item["cycles_count"] >= planned_cycles for item in eligible)
     if ready:
         from itertools import combinations
+        from .statistical_comparison import compare_proportions
         for first, second in combinations(eligible, 2):
-            p = two_proportion_p_value(first["atbs"], first["views"], second["atbs"], second["views"])
-            comparisons.append({"first": first["id"], "second": second["id"], "p_value": p, "adjusted_p_value": None})
+            result = compare_proportions(first["atbs"], first["views"], second["atbs"], second["views"])
+            comparisons.append({"first": first["id"], "second": second["id"], **result, "adjusted_p_value": None})
         if all(item["p_value"] is not None for item in comparisons):
             ordered_pairs = sorted(comparisons, key=lambda item: item["p_value"])
             previous = 0.0
@@ -1689,13 +1680,14 @@ def build_test_comparison(test, *, final=False):
             else:
                 winner_status = "no_significant_winner"
         else:
-            winner_status = "invalid_metrics"
+            winner_status = "insufficient_events" if any(item.get("reason") == "sparse_table_limit" for item in comparisons) else "invalid_metrics"
     return {
         "variants": variants, "rankings": rankings, "winner": winner, "winner_status": winner_status,
         "p_value": round(p_value, 6) if p_value is not None else None,
         "comparisons": comparisons, "primary_metric": "cart_rate", "correction": "holm_all_pairs",
         "planned_cycles": planned_cycles, "causal_effect_proven": False,
-        "interpretation": "sequential_observation", "statistics_version": 2,
+        "interpretation": "sequential_observation", "statistics_version": 3,
+        "independent_observations_verified": False,
     }
 
 

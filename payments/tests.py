@@ -179,6 +179,36 @@ class SubscriptionLifecycleTests(TestCase):
         self.assertEqual(subscription.plan, "advanced")
         self.assertEqual(subscription.end_date, end)
 
+    def test_equal_grant_times_and_reverse_quote_order_preserve_paid_renewal(self):
+        instant = timezone.now()
+        with patch("payments.services.timezone.now", return_value=instant):
+            activate_subscription(self.payment())
+            renewal = self.payment(plan="advanced", action="renew", amount=2490)
+            upgrade = self.payment(plan="advanced", action="upgrade", amount=500)
+            activate_subscription(upgrade)
+            activate_subscription(renewal)
+            end = Subscription.objects.get(user=self.user).end_date
+            apply_refund(upgrade, 500)
+        subscription = Subscription.objects.get(user=self.user)
+        self.assertEqual(subscription.plan, "advanced")
+        self.assertEqual(subscription.end_date, end)
+        self.user.profile.refresh_from_db()
+        self.assertEqual(self.user.profile.subscription_plan, "advanced")
+
+    def test_equal_grant_times_do_not_preserve_a_fully_refunded_renewal(self):
+        instant = timezone.now()
+        with patch("payments.services.timezone.now", return_value=instant):
+            activate_subscription(self.payment())
+            upgrade = self.payment(plan="advanced", action="upgrade", amount=500)
+            activate_subscription(upgrade)
+            renewal = self.payment(plan="advanced", action="renew", amount=2490)
+            activate_subscription(renewal)
+            apply_refund(renewal, 2490)
+            apply_refund(upgrade, 500)
+        subscription = Subscription.objects.get(user=self.user)
+        self.assertEqual(subscription.plan, "beginner")
+        self.assertEqual(subscription.end_date, instant + timedelta(days=30))
+
     def test_authorized_return_does_not_grant_unsettled_payment(self):
         payment = self.payment()
         with patch("payments.views.TBankPayment.get_payment_status", return_value={"Success": True, "Status": "AUTHORIZED"}):

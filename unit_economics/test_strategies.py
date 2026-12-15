@@ -56,6 +56,7 @@ class SharedCommercialStrategyTests(TestCase):
                 buyouts_num=5,
                 buyouts_sum=1000,
                 adv_expenses=100,
+                ad_spend_source="wb_campaign_sku",
             )
         self.client = APIClient()
         self.client.force_authenticate(self.user)

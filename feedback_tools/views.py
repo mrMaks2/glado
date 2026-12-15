@@ -112,7 +112,10 @@ def feedback_run_api(request):
                 entity_id=item.get("feedback_id"),
                 after={"response_text": item.get("response_text"), "rating": item.get("rating")},
                 reason="Ответ на отзыв после предпросмотра",
-                status="preview" if dry_run else "applied" if item.get("status") == "sent" else "error",
+                status="preview" if dry_run else {
+                    "sent": "applied", "manual_review": "confirmation_required",
+                    "unknown": "pending", "sending": "pending", "skipped": "blocked",
+                }.get(item.get("status"), "error"),
                 request_id=getattr(request, "request_id", ""),
                 can_rollback=False,
             )

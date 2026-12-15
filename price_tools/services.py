@@ -10,7 +10,7 @@ from common.wb_transport import simulator_url, wb_transport_url
 from django.core.exceptions import ValidationError
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
 from common.wb_api import WBAPIError, get_accessible_wb_tokens, is_demo_token, number, resolve_wb_seller_id, wb_request
@@ -356,6 +356,11 @@ def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None, fres
             price = number(first_size.get("price") or good.get("price"))
             discounted_price = number(first_size.get("discountedPrice") or good.get("discountedPrice"))
             discount = number(good.get("discount"))
+            size_prices = {
+                (decimal_number(size.get("price")), decimal_number(size.get("discountedPrice")))
+                for size in sizes if isinstance(size, dict)
+            }
+            heterogeneous_sizes = len(size_prices) > 1
             seen.add(article)
             rows.append(
                 {
@@ -368,7 +373,9 @@ def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None, fres
                     "seller_base_price": price,
                     "seller_discount": discount,
                     "seller_discounted_price": discounted_price,
-                    "seller_price_verified": bool(price or discounted_price),
+                    "seller_price_verified": bool(price or discounted_price) and not heterogeneous_sizes,
+                    "size_prices_differ": heterogeneous_sizes,
+                    "price_scope": "first_size_observation" if heterogeneous_sizes else "uniform_sizes",
                 }
             )
             if max_articles and len(rows) >= int(max_articles):
@@ -592,11 +599,12 @@ def hourly_reprice_active_tokens(token_ids=None):
 
 def decimal_number(value, default="0"):
     try:
-        if value in ("", None):
-            return Decimal(str(default))
-        return Decimal(str(value))
+        result = Decimal(str(default if value in ("", None) else value))
     except Exception:
-        return Decimal(str(default))
+        raise ValidationError("Цена, расход и ограничение должны быть числом")
+    if not result.is_finite():
+        raise ValidationError("Цена, расход и ограничение должны быть конечным числом")
+    return result
 
 
 def sync_repricer_article_rules(rule):
@@ -814,13 +822,15 @@ def cost_map_for_articles(user, article_ids, token=None):
         Statics.objects.filter(token=token, article_number_WB__in=article_ids, date__gte=date_from)
         .values("article_number_WB")
         .annotate(ad_spend=Sum("adv_expenses"), buyouts=Sum("buyouts_num"),
-                  row_count=Count("id"), ad_count=Count("adv_expenses"), buyout_count=Count("buyouts_num"))
+                  row_count=Count("id"), ad_count=Count("adv_expenses"), buyout_count=Count("buyouts_num"),
+                  verified_count=Count("id", filter=Q(ad_spend_source="wb_campaign_sku")))
     )
     for row in ad_rows:
         article = str(row["article_number_WB"])
         if article not in result:
             continue
-        if row["ad_count"] != row["row_count"] or row["buyout_count"] != row["row_count"]:
+        if (row["ad_count"] != row["row_count"] or row["buyout_count"] != row["row_count"]
+                or row["verified_count"] != row["row_count"]):
             continue
         buyouts = row.get("buyouts")
         if buyouts:
@@ -896,7 +906,8 @@ def decide_reprice(row, rule, costs):
             "old_base_price": old_base_price.quantize(Decimal("0.01")),
             "new_base_price": old_base_price.quantize(Decimal("0.01")),
             "discount": discount.quantize(Decimal("0.01")),
-            "decision": "blocked: цена продавца не подтверждена Prices API",
+            "decision": ("blocked: у размеров разные цены; требуется отдельное управление размерами"
+                         if row.get("size_prices_differ") else "blocked: цена продавца не подтверждена Prices API"),
             "metrics": {
                 "dom_price": float(dom_price),
                 "seller_price_verified": False,
@@ -1004,6 +1015,13 @@ def decide_reprice(row, rule, costs):
     if not changed:
         decision = "hold: inside limits"
     projected_profit = unit_profit(target_price, fixed_cost, tax_rate, commission_rate)
+    margin_percent = (projected_profit / target_price * 100) if target_price else Decimal("0")
+    target_margin_achieved = None
+    if rule.strategy == "target_margin":
+        target_margin_achieved = margin_percent >= rule.target_margin
+        if not target_margin_achieved:
+            decision = ("step toward target margin: target not reached within limits" if changed
+                        else "hold: target margin cannot be reached within limits")
     return {
         "article_id": article,
         "old_price": old_price.quantize(Decimal("0.01")),
@@ -1021,7 +1039,8 @@ def decide_reprice(row, rule, costs):
             "tax_rate": float(tax_rate),
             "commission_rate": float(commission_rate),
             "projected_profit": float(projected_profit),
-            "margin_percent": float((projected_profit / target_price * 100) if target_price else 0),
+            "margin_percent": float(margin_percent),
+            "target_margin_achieved": target_margin_achieved,
             "dom_price": float(dom_price),
             "seller_price_verified": seller_verified,
             "source": row.get("status") or "WB DOM",

@@ -112,7 +112,7 @@ PLAN_DEFINITIONS["advanced"]["limits"].update(
 for _plan in PLAN_DEFINITIONS.values():
     _plan["catalog_version"] = CATALOG_VERSION
     _plan["support"] = "Письменно, по рабочим дням, ответ в течение 2 рабочих дней"
-    _plan["parser_policy"] = "Одна попытка загрузки публичной страницы кабинета; повторы учитываются. При сбое используется API WB."
+    _plan["parser_policy"] = "Общая квота цен и поиска: одна загрузка страницы кабинета либо один HTTP-запрос публичного поиска. Повторы и ошибки учитываются; автоматических доплат нет."
 
 
 def subscription_plan_definition(subscription, *, at):
