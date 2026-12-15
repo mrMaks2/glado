@@ -81,7 +81,7 @@ def sync_token_catalog(token, articles=None, *, product_details=None):
             if str(value).strip()
         )
     )
-    products_limit = plan_limit(token.user, "products", default=0)
+    products_limit = plan_limit(token.user, "products", default=0, token=token)
     article_ids = requested_article_ids if products_limit is None else requested_article_ids[: max(int(products_limit), 0)]
     details = {str(item.get("external_id")): item for item in product_details or [] if item.get("external_id")}
     active_product_ids = []

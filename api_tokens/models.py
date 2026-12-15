@@ -107,7 +107,7 @@ class UserWBToken(models.Model):
             
             # Direct model creation is used by imports/tests before billing is
             # attached; the API still requires an active entitlement.
-            allowed_tokens = plan_limit(self.user, "wb_cabinets", default=1)
+            allowed_tokens = plan_limit(self.user, "wb_cabinets", default=1, own_subscription=True)
             if allowed_tokens is not None:
                 if self.pk is None and active_tokens_count >= allowed_tokens:
                     raise ValidationError(f'Лимит кабинетов для текущего тарифа: {allowed_tokens}')

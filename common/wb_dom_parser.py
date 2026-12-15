@@ -9,6 +9,7 @@ import time
 from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
+from contextlib import contextmanager
 
 try:
     from DrissionPage import ChromiumOptions, ChromiumPage
@@ -665,15 +666,49 @@ def parse_seller_page(page, seller_id, article_ids=None, max_scrolls=12):
     return rows_from_snapshot(snapshot, article_ids=target_ids)
 
 
-def parse_wb_dom_prices(*, seller_id=None, article_ids=None, max_scrolls=12):
+@contextmanager
+def parser_allowance(token, *, actor=None):
+    """Meter product work; raw diagnostic calls remain an operator-only tool."""
+    if token is None and actor is None:
+        yield {}
+        return
+    from django.conf import settings
+    from common.wb_transport import simulator_url
+    if not getattr(settings, "PARSER_BILLING_CAP_VERIFIED", False) and not simulator_url():
+        raise WBDOMParserError("Публичные проверки приостановлены до проверки оплачиваемого трафика и предела провайдера")
+    import uuid
+    from accounts.usage import ResourceLimitExceeded, reserve_parser_run, reserve_operator_parser_run, finish_parser_run
+    try:
+        reservation, fresh = reserve_operator_parser_run(actor, uuid.uuid4().hex) if actor else reserve_parser_run(token, uuid.uuid4().hex)
+    except ResourceLimitExceeded as exc:
+        raise WBDOMParserError(str(exc)) from exc
+    if not fresh:
+        raise WBDOMParserError("Проверка уже зарегистрирована")
+    started = time.monotonic()
+    measurement = {"outcome": "error"}
+    try:
+        yield measurement
+        if measurement["outcome"] == "error":
+            measurement["outcome"] = "completed"
+    except Exception as exc:
+        state = str(getattr(exc, "state", ""))
+        measurement["outcome"] = "blocked" if state == "wb_block_page" else ("timeout" if "timeout" in str(exc).lower() else "unrecognized_or_error")
+        raise
+    finally:
+        finish_parser_run(reservation.pk, outcome=measurement["outcome"], elapsed_ms=(time.monotonic()-started)*1000)
+
+
+def parse_wb_dom_prices(*, seller_id=None, article_ids=None, max_scrolls=12, billing_token=None):
     if not seller_id:
         raise WBDOMParserError("seller_id is required for WB DOM parsing")
 
     page = None
     rows = {}
     try:
-        page = make_browser()
-        rows.update(parse_seller_page(page, seller_id, article_ids=article_ids, max_scrolls=max_scrolls))
+        with parser_allowance(billing_token) as measurement:
+            page = make_browser()
+            rows.update(parse_seller_page(page, seller_id, article_ids=article_ids, max_scrolls=max_scrolls))
+            measurement["outcome"] = "success" if rows else "empty"
 
         return rows
     except Exception as exc:
@@ -706,6 +741,7 @@ def parse_wb_dom_prices_batch(
     max_scrolls=12,
     session_size=None,
     max_transitions_per_minute=None,
+    billing_tokens=None,
 ):
     """Parse cabinets sequentially while reusing Chromium and deferring blocked pages."""
 
@@ -738,14 +774,6 @@ def parse_wb_dom_prices_batch(
     try:
         total = len(normalized_ids)
         for index, seller_id in enumerate(normalized_ids, start=1):
-            if page is None or session_uses >= session_size:
-                if page is not None:
-                    close_browser(page)
-                page = make_browser()
-                session_uses = 0
-                session_number += 1
-
-            limiter.wait()
             started_at = time.monotonic()
             entry = {
                 "seller_id": seller_id,
@@ -753,7 +781,18 @@ def parse_wb_dom_prices_batch(
                 "user_agent": str(getattr(page, "_glado_user_agent", "")),
             }
             try:
-                rows = parse_seller_page(page, seller_id, max_scrolls=max_scrolls)
+                with parser_allowance((billing_tokens or {}).get(seller_id)) as measurement:
+                    if page is None or session_uses >= session_size:
+                        if page is not None:
+                            close_browser(page)
+                        page = make_browser()
+                        session_uses = 0
+                        session_number += 1
+                    entry["session"] = session_number
+                    entry["user_agent"] = str(getattr(page, "_glado_user_agent", ""))
+                    limiter.wait()
+                    rows = parse_seller_page(page, seller_id, max_scrolls=max_scrolls)
+                    measurement["outcome"] = "success" if rows else "empty"
                 entry.update(
                     {
                         "status": "success" if rows else "empty",

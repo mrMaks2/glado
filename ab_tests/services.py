@@ -38,7 +38,7 @@ from .models import ABStatSnapshot, ABTest, ABTestInterval, ABTestLog, ABTestVar
 CONTENT_CARDS_URL = "https://content-api.wildberries.ru/content/v2/get/cards/list"
 CONTENT_MEDIA_UPLOAD_URL = "https://content-api.wildberries.ru/content/v3/media/file"
 CONTENT_MEDIA_SAVE_URL = "https://content-api.wildberries.ru/content/v3/media/save"
-PROMOTION_CAMPAIGNS_URL = "https://advert-api.wildberries.ru/api/advert/v2/adverts"
+PROMOTION_CAMPAIGNS_URL = "https://advert-api.wildberries.ru/api/advert/v3/adverts"
 PROMOTION_STATS_URL = "https://advert-api.wildberries.ru/adv/v3/fullstats"
 
 MAX_IMAGE_SIZE = 32 * 1024 * 1024
@@ -715,7 +715,7 @@ def validate_test_configuration(test):
 
 def create_test(user, data, *, variant_files=None):
     token = get_token_for_user(user, data.get("token_id"), "WB API Token")
-    tests_limit = plan_limit(user, "ab_tests", default=0)
+    tests_limit = plan_limit(user, "ab_tests", default=0, token=token)
     active_count = ABTest.objects.filter(token=token, archived_at__isnull=True).exclude(
         status__in=(ABTest.STATUS_COMPLETED, ABTest.STATUS_CANCELLED, ABTest.STATUS_FAILED)
     ).count()

@@ -121,7 +121,7 @@ class RepricerPriceSourceTests(SimpleTestCase):
         rows = fetch_dom_price_rows(SimpleNamespace(), self.token)
 
         self.assertEqual(rows[0]["article"], "101")
-        parser_mock.assert_called_once_with(seller_id="92041")
+        parser_mock.assert_called_once_with(seller_id="92041", billing_token=self.token)
 
     @patch("price_tools.services.fetch_dom_price_rows")
     def test_repricer_retries_transient_dom_state_before_api_fallback(self, dom_mock):
@@ -322,7 +322,7 @@ class RepricerPriceSourceTests(SimpleTestCase):
 
         report = hourly_reprice_active_tokens()
 
-        batch_mock.assert_called_once_with(["77"])
+        batch_mock.assert_called_once_with(["77"], billing_tokens={"77": token})
         self.assertEqual(report["processed"], 1)
         self.assertEqual(report["deferred_token_ids"], [])
         cache_mock.assert_called_once()
@@ -798,7 +798,7 @@ class WBDOMDiagnosticTaskTests(TestCase):
         self.assertTrue(result["success"])
         self.assertEqual(result["request_id"], "req-1")
         self.assertEqual(result["cabinet"]["token_id"], self.token.id)
-        diagnose_mock.assert_called_once_with(seller_id="77")
+        diagnose_mock.assert_called_once_with(seller_id="77", billing_actor=self.superuser)
 
         with self.assertRaises(PermissionError):
             run_wb_dom_diagnostic.run(self.user.id, token_id=self.token.id)
@@ -830,7 +830,7 @@ class WBDOMDiagnosticTaskTests(TestCase):
         self.assertTrue(result["success"])
         self.assertIsNone(result["cabinet"]["token_id"])
         self.assertEqual(result["cabinet"]["seller_id"], "92041")
-        diagnose_mock.assert_called_once_with(seller_id="92041")
+        diagnose_mock.assert_called_once_with(seller_id="92041", billing_actor=self.superuser)
         fallback_mock.assert_not_called()
 
         with self.assertRaises(ValueError):

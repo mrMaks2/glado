@@ -41,6 +41,8 @@ class Subscription(models.Model):
     auto_renew = models.BooleanField(default=False, verbose_name='Автопродление')
     cancel_at_period_end = models.BooleanField(default=False, verbose_name='Отключить в конце периода')
     next_plan = models.CharField(max_length=20, choices=PLAN_CHOICES, null=True, blank=True, verbose_name='Следующий тариф')
+    legacy_limits_until = models.DateTimeField(null=True, blank=True, editable=False)
+    usage_anchor_at = models.DateTimeField(null=True, blank=True, editable=False, verbose_name='Начало цикла квот')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='Обновлена')
     
     class Meta:
@@ -110,6 +112,47 @@ class User(AuthUser):
 
         return has_entitlement(self)
     
+
+class ResourceReservation(models.Model):
+    """Durable operation journal; active leases count against the allowance."""
+
+    owner = models.ForeignKey(AuthUser, on_delete=models.PROTECT, related_name="resource_reservations")
+    subscription = models.ForeignKey(Subscription, on_delete=models.PROTECT, null=True)
+    token = models.ForeignKey("api_tokens.UserWBToken", on_delete=models.SET_NULL, null=True)
+    resource = models.CharField(max_length=40)
+    operation_key = models.CharField(max_length=128)
+    period_start = models.DateTimeField()
+    period_end = models.DateTimeField()
+    state = models.CharField(max_length=16, default="reserved")
+    cost_kopecks = models.PositiveIntegerField(default=0)
+    budget_month = models.DateField()
+    expires_at = models.DateTimeField()
+    elapsed_ms = models.PositiveIntegerField(default=0)
+    outcome = models.CharField(max_length=32, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["owner", "resource", "operation_key"], name="unique_resource_operation")]
+        indexes = [models.Index(fields=["owner", "resource", "period_start", "state"])]
+
+
+class ExternalBudget(models.Model):
+    month = models.DateField(unique=True)
+    committed_kopecks = models.PositiveBigIntegerField(default=0)
+    reserved_kopecks = models.PositiveBigIntegerField(default=0)
+
+
+class ProductJourneyEvent(models.Model):
+    user = models.ForeignKey(AuthUser, on_delete=models.CASCADE)
+    workspace = models.ForeignKey('workspaces.Workspace', on_delete=models.CASCADE)
+    event = models.CharField(max_length=40)
+    day = models.DateField()
+    first_seen_at = models.DateTimeField(auto_now_add=True)
+    is_demo = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user', 'workspace', 'event', 'day'], name='unique_daily_journey_event')]
+
 
 class TrafficSource(models.Model):
     """Модель для отслеживания источников трафика пользователей"""

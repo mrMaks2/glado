@@ -66,7 +66,7 @@ def page_dom_diagnostics(page):
     }
 
 
-def diagnose_wb_dom(*, seller_id, max_scrolls=2, max_attempts=2):
+def diagnose_wb_dom(*, seller_id, max_scrolls=2, max_attempts=2, billing_actor=None):
     """Inspect the parser and retry transient page states in fresh browser sessions."""
 
     seller_id = str(seller_id or "").strip()
@@ -89,13 +89,15 @@ def diagnose_wb_dom(*, seller_id, max_scrolls=2, max_attempts=2):
             "status": "failed",
         }
         try:
-            page = wb_dom_parser.make_browser()
-            attempt["browser_started"] = True
-            attempt_rows = wb_dom_parser.parse_seller_page(
-                page,
-                seller_id,
-                max_scrolls=max(0, min(int(max_scrolls), 5)),
-            )
+            with wb_dom_parser.parser_allowance(None, actor=billing_actor) as measurement:
+                page = wb_dom_parser.make_browser()
+                attempt["browser_started"] = True
+                attempt_rows = wb_dom_parser.parse_seller_page(
+                    page,
+                    seller_id,
+                    max_scrolls=max(0, min(int(max_scrolls), 5)),
+                )
+                measurement["outcome"] = "success" if attempt_rows else "empty"
             attempt.update(page_dom_diagnostics(page))
             if attempt.get("page_state") in {"wb_block_page", "wb_page_stuck_loading"}:
                 attempt_error = wb_dom_parser.WBDOMParserError(attempt["page_state"])

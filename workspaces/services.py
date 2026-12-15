@@ -29,7 +29,7 @@ def workspace_team_limit(workspace):
     from accounts.entitlements import plan_limit
 
     hard_limit = max(int(getattr(settings, "WORKSPACE_TEAM_HARD_LIMIT", 50)), 1)
-    plan_value = plan_limit(workspace.organization.owner, "team_members", default=1)
+    plan_value = plan_limit(workspace.organization.owner, "team_members", default=1, own_subscription=True)
     if plan_value is None:
         return hard_limit
     return min(max(int(plan_value), 1), hard_limit)

@@ -217,7 +217,7 @@ def fetch_dom_price_rows(user, token):
     if not seller_id:
         raise WBDOMParserError("cabinet_seller_not_found")
 
-    parsed_rows = parse_wb_dom_prices(seller_id=seller_id)
+    parsed_rows = parse_wb_dom_prices(seller_id=seller_id, billing_token=token)
     return serialize_dom_price_rows(user, token, parsed_rows)
 
 
@@ -242,7 +242,7 @@ def fetch_dom_price_rows_with_retry(user, token, *, max_attempts=None):
     return []
 
 
-def retry_transient_dom_batch(batch):
+def retry_transient_dom_batch(batch, *, billing_tokens=None):
     """Repeat transient seller pages once after the main sequential batch."""
 
     results = list(batch.get("results") or [])
@@ -257,7 +257,7 @@ def retry_transient_dom_batch(batch):
         return batch
 
     try:
-        retry_batch = parse_wb_dom_prices_batch(retry_seller_ids)
+        retry_batch = parse_wb_dom_prices_batch(retry_seller_ids, **({"billing_tokens": billing_tokens} if billing_tokens else {}))
     except Exception as exc:
         logger.warning("Transient WB DOM batch retry failed: %s", exc)
         return {
@@ -531,7 +531,11 @@ def hourly_reprice_active_tokens(token_ids=None):
     batch_by_seller = {}
     if seller_ids:
         try:
-            batch = retry_transient_dom_batch(parse_wb_dom_prices_batch(seller_ids))
+            billing_tokens = {token_sellers[token.id]: token for token in tokens if token_sellers.get(token.id)}
+            batch = retry_transient_dom_batch(
+                parse_wb_dom_prices_batch(seller_ids, billing_tokens=billing_tokens),
+                billing_tokens=billing_tokens,
+            )
             batch_by_seller = {item["seller_id"]: item for item in batch.get("results", [])}
         except Exception as exc:
             logger.exception("WB DOM cabinet batch failed; using Prices API fallback")
@@ -749,7 +753,7 @@ def update_repricer_rule(rule, data):
                 )
             )
 
-        enabled_limit = plan_limit(rule.user, "repricer_skus", default=0)
+        enabled_limit = plan_limit(rule.user, "repricer_skus", default=0, token=rule.token)
         if enabled_limit is not None and len(projected_enabled) > enabled_limit:
             raise ValidationError(f"Тариф разрешает включить репрайсер максимум для {enabled_limit} товаров")
 

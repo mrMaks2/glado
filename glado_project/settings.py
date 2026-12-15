@@ -249,6 +249,10 @@ SUBSCRIPTION_EXPIRY_NOTICE_DAYS = max(
 from celery.schedules import crontab
 
 CELERY_BEAT_SCHEDULE = {
+    'recover-resource-reservations': {
+        'task': 'accounts.tasks.recover_resource_reservations',
+        'schedule': 60.0,
+    },
     'monitoring-heartbeat-every-minute': {
         'task': 'common.tasks.monitoring_heartbeat',
         'schedule': 60.0,
@@ -376,6 +380,10 @@ if isinstance(FIELD_ENCRYPTION_KEY, list) and len(FIELD_ENCRYPTION_KEY) != len(s
 
 TBANK_TERMINAL_KEY = os.getenv('TBANK_TERMINAL_KEY')
 TBANK_PASSWORD = os.getenv('TBANK_PASSWORD') 
+PAYMENTS_ENABLED = os.getenv('PAYMENTS_ENABLED', 'False').lower() == 'true'
+TBANK_RECEIPT_TAXATION = os.getenv('TBANK_RECEIPT_TAXATION', '')
+TBANK_RECEIPT_TAX = os.getenv('TBANK_RECEIPT_TAX', '')
+TBANK_PARTIAL_REFUND_AMOUNT_MODE = os.getenv('TBANK_PARTIAL_REFUND_AMOUNT_MODE', 'unverified')
 
 # Цены подписок (в рублях)
 SUBSCRIPTION_PRICES = {
@@ -465,6 +473,11 @@ JWT_REFRESH_COOKIE_SECURE = env_bool('JWT_REFRESH_COOKIE_SECURE', not DEBUG)
 JWT_REFRESH_COOKIE_SAMESITE = os.getenv('JWT_REFRESH_COOKIE_SAMESITE', 'Strict')
 JWT_REFRESH_COOKIE_PATH = '/api/frontend/auth/'
 LEGAL_DOCUMENTS_VERSION = os.getenv('LEGAL_DOCUMENTS_VERSION', '2026-07-18')
+WB_SERVICE_SECRET = os.getenv('WB_SERVICE_SECRET', '')
+# A zero budget disables optional external browser work until the owner sets a cap.
+EXTERNAL_MONTHLY_BUDGET_KOPECKS = int(os.getenv('EXTERNAL_MONTHLY_BUDGET_KOPECKS', '0'))
+PARSER_RUN_RESERVE_KOPECKS = int(os.getenv('PARSER_RUN_RESERVE_KOPECKS', '2000'))
+PARSER_BILLING_CAP_VERIFIED = os.getenv('PARSER_BILLING_CAP_VERIFIED', 'False').lower() == 'true'
 
 SENTRY_DSN = os.getenv('SENTRY_DSN', '')
 if SENTRY_DSN:

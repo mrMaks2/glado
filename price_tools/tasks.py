@@ -145,7 +145,7 @@ def run_wb_dom_diagnostic(actor_id, *, token_id=None, seller_id="", request_id="
     token = get_user_wb_token(actor, token_id) if has_token else None
     resolved_seller_id = resolve_cabinet_dom_seller_id(token) if token else seller_id
     if resolved_seller_id:
-        report = diagnose_wb_dom(seller_id=resolved_seller_id)
+        report = diagnose_wb_dom(seller_id=resolved_seller_id, billing_actor=actor)
     else:
         report = {
             "success": False,

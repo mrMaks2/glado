@@ -37,7 +37,7 @@ def article_pool_capacity(rule):
         )
     )
     token_article_count = len(token_articles)
-    sku_limit = plan_limit(rule.user, "auto_reply_skus", default=0)
+    sku_limit = plan_limit(rule.user, "auto_reply_skus", default=0, token=rule.token)
     article_pool_limit = (
         token_article_count
         if sku_limit is None
@@ -97,7 +97,7 @@ def choose_response(rule, nm_id):
 def process_rule(rule, *, dry_run=False, limit=None, prepared=None):
     today = timezone.now() - timedelta(hours=24)
     sent_today = FeedbackReplyLog.objects.filter(rule=rule, status="sent", created_at__gte=today).count()
-    sku_limit = plan_limit(rule.user, "auto_reply_skus", default=0)
+    sku_limit = plan_limit(rule.user, "auto_reply_skus", default=0, token=rule.token)
     known_skus = normalized_article_ids(rule.token)
     if not known_skus:
         known_skus = list(

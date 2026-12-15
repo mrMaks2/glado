@@ -404,6 +404,7 @@ def serialize_subscription(user):
         "cancel_at_period_end": subscription.cancel_at_period_end,
         "next_plan": subscription.next_plan,
         "next_plan_label": subscription.get_next_plan_display() if subscription.next_plan else None,
+        "legacy_limits_until": subscription.legacy_limits_until,
     }
 
 
@@ -563,6 +564,7 @@ def serialize_payment(payment):
             "period_end": payment.period_end,
             "refunded_amount": payment.refunded_amount,
             "refunded_at": payment.refunded_at,
+            "reconciliation_reason": payment.reconciliation_reason,
             "created_at": payment.created_at,
             "updated_at": payment.updated_at,
         }
@@ -2194,6 +2196,8 @@ def product_card_reorder_api(request):
 @api_view(["GET"])
 @permission_classes([HasBillingAccess])
 def payments_profile_api(request):
+    from accounts.usage import usage_summary
+    from accounts.plans import CATALOG_VERSION
     billing_user = workspace_billing_user(request.user)
     payments = billing_user.payments.all()[:10]
     changes = SubscriptionChange.objects.filter(user=billing_user).select_related("payment")[:20]
@@ -2202,6 +2206,10 @@ def payments_profile_api(request):
             {
                 "success": True,
                 "subscription": serialize_subscription(billing_user),
+                "catalog_version": CATALOG_VERSION,
+                "checkout_enabled": bool(settings.PAYMENTS_ENABLED and settings.TBANK_RECEIPT_TAXATION and settings.TBANK_RECEIPT_TAX),
+                "usage": usage_summary(billing_user),
+                "effective_limits": get_entitlement_context(billing_user, own_subscription=True).limits,
                 "payments": [serialize_payment(payment) for payment in payments],
                 "changes": [
                     {
@@ -2225,6 +2233,10 @@ def payments_profile_api(request):
 @api_view(["POST"])
 @permission_classes([HasBillingAccess])
 def create_payment_api(request):
+    if not (settings.PAYMENTS_ENABLED and settings.TBANK_TERMINAL_KEY and settings.TBANK_PASSWORD
+            and settings.TBANK_RECEIPT_TAXATION and settings.TBANK_RECEIPT_TAX):
+        return JsonResponse({"success": False, "code": "payment_configuration_required",
+            "error": "Оплата временно недоступна. Настройка платёжного подключения ещё не завершена."}, status=503)
     billing_user = workspace_billing_user(request.user)
     data = parse_payload(request)
     plan_type = data.get("plan_type")

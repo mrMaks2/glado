@@ -1,0 +1,19 @@
+from celery import shared_task
+
+from .usage import recover_expired_reservations
+
+
+@shared_task
+def recover_resource_reservations():
+    recover_expired_reservations()
+    from datetime import timedelta
+    from django.utils import timezone
+    from accounts.models import ProductJourneyEvent
+    ProductJourneyEvent.objects.filter(day__lt=timezone.localdate()-timedelta(days=180)).delete()
+
+
+@shared_task
+def resource_worker_probe():
+    import os
+    import socket
+    return {"pid": os.getpid(), "host": socket.gethostname()}

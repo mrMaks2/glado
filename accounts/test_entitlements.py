@@ -77,6 +77,7 @@ class EntitlementTests(TestCase):
                 "autobidder_campaigns": 1,
                 "ab_tests": 1,
                 "team_members": 1,
+                "parser_runs": 2,
             },
         )
         self.assertEqual(
@@ -87,22 +88,24 @@ class EntitlementTests(TestCase):
                 "history_days": 365,
                 "auto_reply_skus": 500,
                 "repricer_skus": 50,
-                "autobidder_campaigns": 100,
-                "ab_tests": 50,
+                "autobidder_campaigns": 10,
+                "ab_tests": 3,
                 "team_members": 5,
+                "parser_runs": 10,
             },
         )
         self.assertEqual(
             plans["advanced"]["limits"],
             {
                 "wb_cabinets": 5,
-                "products": None,
+                "products": 1500,
                 "history_days": 730,
-                "auto_reply_skus": None,
+                "auto_reply_skus": 1500,
                 "repricer_skus": 500,
-                "autobidder_campaigns": None,
-                "ab_tests": None,
-                "team_members": 50,
+                "autobidder_campaigns": 30,
+                "ab_tests": 10,
+                "team_members": 10,
+                "parser_runs": 30,
             },
         )
         self.assertIn("team_roles", plans["beginner"]["features"])

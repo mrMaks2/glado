@@ -54,6 +54,10 @@ class Payment(models.Model):
     period_end = models.DateTimeField(null=True, blank=True, verbose_name='Конец оплаченного периода')
     refunded_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0, verbose_name='Сумма возврата')
     refunded_at = models.DateTimeField(null=True, blank=True, verbose_name='Дата возврата')
+    entitlement_applied_at = models.DateTimeField(null=True, blank=True, editable=False)
+    entitlement_revoked_at = models.DateTimeField(null=True, blank=True, editable=False)
+    entitlement_seconds = models.PositiveIntegerField(default=0, editable=False)
+    reconciliation_reason = models.CharField(max_length=80, blank=True, default='', editable=False, verbose_name='Причина ручной сверки')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='Создан')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='Обновлен')
     
@@ -64,10 +68,23 @@ class Payment(models.Model):
 
     def can_be_deleted(self):
         """Проверяет, можно ли удалить платеж"""
-        return self.status in ['NEW', 'pending']
+        # A bank may confirm an outstanding order after this page is closed.
+        # Keep its correlation row permanently once Init assigned an ID.
+        return self.status in ['NEW', 'pending'] and not self.tbank_payment_id
     
     def __str__(self):
         return f"Платеж {self.id} - {self.user.username} - {self.amount} руб."
+
+
+class PaymentNotification(models.Model):
+    payment = models.ForeignKey(Payment, on_delete=models.PROTECT, related_name='notifications')
+    fingerprint = models.CharField(max_length=64)
+    bank_status = models.CharField(max_length=32)
+    amount_kopecks = models.PositiveBigIntegerField()
+    received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['payment', 'fingerprint'], name='unique_payment_notification')]
 
 
 class SubscriptionChange(models.Model):
