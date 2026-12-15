@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 from api_tokens.models import UserWBToken
 from catalog.services import sync_token_catalog
 from .models import Statics
-from .views import prepare_statistics_data
+from .views import invalidate_user_stats_cache, prepare_statistics_data
 
 
 class CoreModulesMethodologyTests(TestCase):
@@ -100,3 +100,30 @@ class CoreModulesMethodologyTests(TestCase):
         self.assertEqual(comment.status_code,200,comment.content)
         row.refresh_from_db(); self.assertEqual(row.comments,'only first cabinet')
         self.assertFalse(Statics.objects.get(token=other).comments)
+
+    def test_comment_write_and_delete_invalidate_cached_worksheet(self):
+        self.row()
+        self.assertEqual(self.report()['articles_data']['123456'][str(self.today)]['all']['comments'],'')
+        payload={'article_number':'123456','token':self.token.pk,'comment_date':str(self.today),
+                 'comment_text':'fresh after cache hit'}
+        response=self.client.post('/api/frontend/rabochka/comment/',payload,format='json')
+        self.assertEqual(response.status_code,200,response.content)
+        self.assertEqual(self.report()['articles_data']['123456'][str(self.today)]['all']['comments'],'fresh after cache hit')
+        # Evicting a generation must not resurrect the initial stale cache key.
+        cache.delete(f'stats_generation_u{self.user.pk}')
+        self.assertEqual(self.report()['articles_data']['123456'][str(self.today)]['all']['comments'],'fresh after cache hit')
+        response=self.client.delete('/api/frontend/rabochka/comment/',payload,format='json')
+        self.assertEqual(response.status_code,200,response.content)
+        self.assertEqual(self.report()['articles_data']['123456'][str(self.today)]['all']['comments'],'')
+
+    def test_aggregate_cache_invalidation_tracks_all_row_owners(self):
+        self.row()
+        other_user=User.objects.create_user(username='other-data-owner')
+        other_token=UserWBToken.objects.create(user=other_user,wb_api_token='demo-wb-token-other-owner')
+        row=Statics.objects.create(user=other_user,token=other_token,article_number_WB='999999',date=self.today)
+        def combined():
+            return prepare_statistics_data(Statics.objects.filter(date=self.today),self.today,self.today)
+        combined()
+        row.comments='second owner changed'; row.save(update_fields=['comments'])
+        invalidate_user_stats_cache(other_user.pk)
+        self.assertEqual(combined()['articles_data']['999999'][str(self.today)]['all']['comments'],'second owner changed')

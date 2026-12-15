@@ -10,6 +10,7 @@ from django.contrib.auth.decorators import login_required
 from common.decorators import subscription_required
 from django.core.cache import cache
 import hashlib
+import uuid
 import json
 
 logging.basicConfig(level=logging.INFO)
@@ -244,6 +245,7 @@ def make_stats_cache_key(user_id, queryset, date_start, date_end):
     )
     token_ids = [t for t in token_ids if t is not None]
     token_ids.sort()
+    owner_ids = set(queryset.values_list('user_id', flat=True))
 
     payload = {
         "user_id": user_id,
@@ -251,6 +253,9 @@ def make_stats_cache_key(user_id, queryset, date_start, date_end):
         "tokens": token_ids,
         "date_start": date_start.isoformat(),
         "date_end": date_end.isoformat(),
+        "owner_generations": {str(owner): cache.get_or_set(f"stats_generation_u{owner}",
+                                                          lambda: uuid.uuid4().hex, timeout=None)
+                              for owner in sorted(owner_ids)},
     }
 
     # Каноническая строка параметров → хеш
@@ -258,7 +263,7 @@ def make_stats_cache_key(user_id, queryset, date_start, date_end):
     key_hash = hashlib.md5(raw.encode()).hexdigest()[:16]
 
     # Сам ключ
-    return f"stats_u{user_id}_v4_{key_hash}"
+    return f"stats_u{user_id}_v5_{key_hash}"
 
 
 def prepare_statistics_data(queryset, date_start, date_end):
@@ -443,9 +448,12 @@ def get_russian_day_name(date_obj):
 
 def invalidate_user_stats_cache(user_id):
     """Удаляет все кеши статистики для пользователя"""
+    # A generation also invalidates cached aggregates containing this owner's
+    # rows, and works on backends without pattern deletion (e.g. LocMemCache).
+    # In-flight readers may finish an old key; that key is never read again.
+    cache.set(f"stats_generation_u{user_id}", uuid.uuid4().hex, timeout=None)
     delete_pattern = getattr(cache, "delete_pattern", None)
     if not callable(delete_pattern):
-        # LocMemCache is used in tests/local demos and has no safe key scan.
         return 0
     deleted = delete_pattern(f"*stats_u{user_id}_*")
     logger.info("Deleted %s cache keys for user %s", deleted, user_id)
