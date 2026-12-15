@@ -1,0 +1,30 @@
+{
+  "checks": [
+    "seller-info",
+    "prices include both SKUs and seller prices",
+    "campaign bids are decoded from kopecks",
+    "campaign-SKU statistics",
+    "minimum bids",
+    "bid recommendations",
+    "daily advertising spend",
+    "public SEO search",
+    "A/B logged content client",
+    "A/B logged promotion client",
+    "A/B validates and hashes real mock media",
+    "aiohttp supplier stocks with sizes",
+    "analytics warehouse inventory adaptation",
+    "leftovers supplier inventory transport",
+    "full statistics synchronization",
+    "statistics persisted actual fractional buyouts",
+    "Chromium parses normal HTML",
+    "Chromium parses delayed HTML",
+    "Chromium parses empty HTML",
+    "Chromium detects blocked HTML (wb_block_page)",
+    "Chromium detects loading HTML (wb_dom_not_ready)",
+    "Chromium detects malformed HTML (wb_dom_not_ready)",
+    "429 retry recovers",
+    "malformed success response is rejected",
+    "no unknown simulator routes"
+  ],
+  "request_count": 30
+}

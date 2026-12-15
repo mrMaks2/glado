@@ -1,5 +1,10 @@
 # Проверки кандидата GlaDO
 
+Ниже — исторические проверки коммерческого основания. Новые изменения отдельных
+веток предметного этапа, их результаты/непройденные условия:
+[TOOLS_CHANGELOG](../tool-methodology/TOOLS_CHANGELOG.md) и
+[reproducible cases](../tool-methodology/TOOLS_REFERENCE_CASES.md).
+
 Дата: 15.12.2026, Europe/Moscow. Проверенные исходники backend:
 `447993e9a56db2fbea92ff5c3d4fe7429bd66f84`, frontend:
 `3ca36642deeef4802008b9761ad07fcdc5390ffa`. Более поздний backend commit содержит

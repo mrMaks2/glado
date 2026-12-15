@@ -1,0 +1,41 @@
+{
+  "input": [
+    {
+      "advertId": 1,
+      "days": [
+        {
+          "date": "2026-12-01",
+          "apps": [
+            {
+              "nms": [
+                {
+                  "nmId": 101,
+                  "views": 100,
+                  "clicks": 10,
+                  "atbs": 4,
+                  "orders": 2,
+                  "sum": "12.34",
+                  "sum_price": "123.45"
+                },
+                {
+                  "nmId": 102,
+                  "views": 900,
+                  "clicks": 30,
+                  "atbs": 5,
+                  "orders": 3,
+                  "sum": "87.66",
+                  "sum_price": "876.55"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "campaign_cash_spend": 1000,
+  "expected_sku_spend": "12.34",
+  "actual_sku_spend": "100.0",
+  "expected_prepared_cents": "12.34",
+  "actual_field_prep": "12"
+}

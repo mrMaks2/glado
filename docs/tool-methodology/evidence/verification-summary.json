@@ -1,0 +1,126 @@
+{
+  "date": "2026-12-15",
+  "timezone": "Europe/Moscow",
+  "backend_code_head": "b2146606429c89c16c7e137693f7e3017be7c6dd",
+  "frontend_head": "bcd95969daf984403d9aa172b2a2af0a79996862",
+  "scope": "isolated SQLite, fake credentials, HTTP/Chromium WB simulator; no production DB or live WB writes",
+  "backend": {
+    "run": 426,
+    "passed": 422,
+    "skipped_postgresql_only": 4,
+    "duration_seconds": 225.583
+  },
+  "frontend": {
+    "passed": 129,
+    "files": 35,
+    "duration_seconds": 64.77,
+    "format_lint_types_build_size": "passed",
+    "javascript_kb_brotli": 220.56,
+    "css_kb_brotli": 33.53
+  },
+  "methodology_subset": {
+    "passed": 158,
+    "duration_seconds": 25.613,
+    "included_in_backend_total": true
+  },
+  "simulator": {
+    "client_checks": 25,
+    "transport_requests": 30,
+    "browser_cases": [
+      {
+        "title": "commercial plans show finite usage and read-only member cannot access billing",
+        "project": "desktop",
+        "status": "passed"
+      },
+      {
+        "title": "commercial plans show finite usage and read-only member cannot access billing",
+        "project": "mobile",
+        "status": "passed"
+      },
+      {
+        "title": "real login, catalogue, WB search, statistics and economics UI",
+        "project": "desktop",
+        "status": "passed"
+      },
+      {
+        "title": "real login, catalogue, WB search, statistics and economics UI",
+        "project": "mobile",
+        "status": "passed"
+      },
+      {
+        "title": "worksheet and funnel preserve independent forms, settings and cabinet comments",
+        "project": "desktop",
+        "status": "passed"
+      },
+      {
+        "title": "worksheet and funnel preserve independent forms, settings and cabinet comments",
+        "project": "mobile",
+        "status": "passed"
+      },
+      {
+        "title": "joint plan changes bids and prices, waits for actual WB confirmation",
+        "project": "desktop",
+        "status": "passed"
+      },
+      {
+        "title": "joint plan changes bids and prices, waits for actual WB confirmation",
+        "project": "mobile",
+        "status": "passed"
+      },
+      {
+        "title": "financial mock file is previewed and persisted; purchase orders feed the planner",
+        "project": "desktop",
+        "status": "passed"
+      },
+      {
+        "title": "financial mock file is previewed and persisted; purchase orders feed the planner",
+        "project": "mobile",
+        "status": "passed"
+      },
+      {
+        "title": "card edits and media uploads reach WB; foreign cabinet writes are denied",
+        "project": "desktop",
+        "status": "passed"
+      },
+      {
+        "title": "card edits and media uploads reach WB; foreign cabinet writes are denied",
+        "project": "mobile",
+        "status": "passed"
+      }
+    ],
+    "stats": {
+      "startTime": "2026-12-15T14:53:25.033Z",
+      "duration": 98098.66100000001,
+      "expected": 12,
+      "skipped": 0,
+      "unexpected": 0,
+      "flaky": 0
+    }
+  },
+  "security": {
+    "new_diff_findings": 0,
+    "full_history_clean": false,
+    "reason": "Known historical encryption key incident remains open; no real key rotation performed"
+  },
+  "publication_ready": false,
+  "unverified": [
+    "PostgreSQL/Redis/Celery concurrency and restore",
+    "WB SaaS registration, permissions, API fee and real write confirmation",
+    "bank sandbox and tax receipt settings",
+    "external proxy billing cap and real invoices",
+    "field demand, support time, performance and causal uplift"
+  ],
+  "storybook": "passed",
+  "django_checks": {
+    "system_check": "passed",
+    "makemigrations_check_dry_run": "no_changes",
+    "plan_catalog_sync": "matches"
+  },
+  "documentation": {
+    "required_documents": 7,
+    "validated_markdown_files": 11,
+    "broken_links": 0,
+    "encoding": "UTF-8",
+    "new_diff_findings": 0
+  }
+}

@@ -1,5 +1,10 @@
 # Матрица коммерческих сценариев
 
+Дополнение предметного этапа 15.12.2026: [14 отдельных паспортов и пять выводов](../tool-methodology/TOOLS_LOGIC_AUDIT.md),
+[70 классов контрольных примеров](../tool-methodology/TOOLS_REFERENCE_CASES.md),
+[варианты/стоимость](../tool-methodology/TOOLS_IMPROVEMENT_OPTIONS.md).
+Последние результаты и ограничения находятся в [TOOLS_CHANGELOG](../tool-methodology/TOOLS_CHANGELOG.md).
+
 Срез 15.12.2026. «Локально» означает синтетические данные и WB-симулятор.
 Стоимость — драйвер модели, а не фактический счёт поставщика.
 
@@ -17,6 +22,14 @@
 | Безопасное обновление и восстановление | Images, migrations, backup checksums | safe compose harness, config checks | Совместимый catalog/version | Isolated project/database guard | compose --check-config прошёл | Реальные Redis/Celery/PostgreSQL/restore не запущены: daemon недоступен | Hosting, offsite storage; RPO/RTO пока цели |
 | Токены доступны только владельцам | EncryptedCharField, token_hash | strict rotate_token_encryption | Ключи никогда не выдаются UI | Maintenance + exact DB guard | 7 tests: fail closed, rollback, old-key removal | ОТКРЫТ P0: ключ используется в локальных env; нужна ротация с отдельным разрешением | Окно обслуживания, аудит копий/доступов |
 | Мобильный тариф читается с 360 px | Реальный payments/profile в симуляторе | Same API | Responsive cards/table; loading state | Owner and viewer | Desktop/mobile Chromium, overflow assertion, screenshots | Local vitals ≠ field data; INP не измерен, полная a11y/темная тема ещё не сертифицированы | Ограниченные статические артефакты |
+
+Дополнительные критерии предметного этапа:
+
+| Сценарий | Исправление / проверка | Остаток / стоимость |
+| --- | --- | --- |
+| Деньги SKU не распределены из cash кампании | nms.sum/sum_price, source, Decimal; money-source before/after, round trips, guards | Старые суммы legacy_unverified; PG migration/реальный replay не выполнены. Те же fullstats, storage delta измерить |
+| Рабочка и воронка сохранены отдельно | Два маршрута/формы, cabinet comments, weighted/null metrics; Core API + desktop/mobile preservation case | Органическая/placement атрибуция unknown, смысл не подменён. Общие ряды не считать дважды |
+| Ошибка источника не создаёт рекомендацию | CPM bounds, Fisher, card version/merge, reply pending, search quota; independent/named cases | WB CAS отсутствует; review PG race/реальные лаги не подтверждены. Дополнительные fresh GET, search в общей квоте |
 
 Полнота функционального каталога не означает готовность любого сочетания функций.
 SEO, A/B, отзывы, карточки и закупки покрываются существующими наборами тестов;
