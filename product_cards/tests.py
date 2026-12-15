@@ -14,6 +14,11 @@ from .services import get_product_card_history, record_product_card_snapshot, up
 
 class ProductCardHistoryTests(TestCase):
     def setUp(self):
+        # Media transport is mocked in this class. Production Basic quotas now
+        # have a 30-minute interval; transport tests must not share live slots.
+        limiter = patch('product_cards.services.acquire_wb_api_slot')
+        limiter.start()
+        self.addCleanup(limiter.stop)
         self.user = User.objects.create_user(username="cards-history-user")
         self.token = UserWBToken.objects.create(
             user=self.user,
