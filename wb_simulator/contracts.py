@@ -14,6 +14,7 @@ CONTRACTS = [
     ("GET", "discounts-prices-api.wildberries.ru", "/api/v2/history/goods/task", 3, False),
     ("GET", "advert-api.wildberries.ru", "/adv/v1/promotion/count", 6, False),
     ("GET", "advert-api.wildberries.ru", "/api/advert/v2/adverts", 6, False),
+    ("GET", "advert-api.wildberries.ru", "/api/advert/v3/adverts", 6, False),
     ("GET", "advert-api.wildberries.ru", "/adv/v3/fullstats", 6, False),
     ("GET", "advert-api.wildberries.ru", "/adv/v1/upd", 6, False),
     ("POST", "advert-api.wildberries.ru", "/api/advert/v1/bids/min", 6, False),

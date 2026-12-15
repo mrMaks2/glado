@@ -89,20 +89,20 @@ class WBBasicCapacityTests(SimpleTestCase):
     def test_capacities_are_derived_from_the_production_basic_limiter(self):
         capacities = basic_daily_capacities()
 
-        self.assertEqual(capacities["statistics:orders"], 720)
-        self.assertEqual(capacities["promotion:fullstats"], 2160)
-        self.assertEqual(capacities["prices"], 72000)
+        self.assertEqual(capacities["statistics:orders"], 12)
+        self.assertEqual(capacities["promotion:fullstats"], 24)
+        self.assertEqual(capacities["prices"], 96)
 
-    def test_distinct_seller_tokens_have_headroom_with_local_db_and_cache(self):
+    def test_unregistered_basic_tokens_cannot_sustain_the_old_workload(self):
         result = simulate_basic_capacity(
             BasicCapacityScenario(samples=500, seed=11)
         )
 
-        self.assertEqual(result["critical_probability"], 0)
-        self.assertLess(result["maximum_utilization"]["max"], 0.5)
-        self.assertFalse(result["bounded_retry_stress"]["critical"])
+        self.assertGreater(result["critical_probability"], 0)
+        self.assertGreater(result["maximum_utilization"]["max"], 1)
+        self.assertTrue(result["bounded_retry_stress"]["critical"])
 
-    def test_five_tokens_sharing_one_seller_are_safe_normally_but_not_in_retry_storm(self):
+    def test_tokens_sharing_one_seller_exhaust_reduced_limits(self):
         result = simulate_basic_capacity(
             BasicCapacityScenario(
                 tokens_sharing_seller_limit=5,
@@ -111,8 +111,8 @@ class WBBasicCapacityTests(SimpleTestCase):
             )
         )
 
-        self.assertEqual(result["critical_probability"], 0)
-        self.assertLess(result["maximum_utilization"]["max"], 0.8)
+        self.assertGreater(result["critical_probability"], 0)
+        self.assertGreater(result["maximum_utilization"]["max"], 1)
         self.assertTrue(result["bounded_retry_stress"]["critical"])
         self.assertEqual(
             result["bounded_retry_stress"]["bottleneck"],

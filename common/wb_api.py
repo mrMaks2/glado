@@ -64,6 +64,7 @@ WB_API_CACHE_TTLS = (
     ("GET", "https://feedbacks-api.wildberries.ru/api/v1/feedbacks", 1),
     ("GET", "https://advert-api.wildberries.ru/adv/v1/promotion/count", 5),
     ("GET", "https://advert-api.wildberries.ru/api/advert/v2/adverts", 1),
+    ("GET", "https://advert-api.wildberries.ru/api/advert/v3/adverts", 1),
     ("GET", "https://advert-api.wildberries.ru/adv/v3/fullstats", 60),
     ("GET", "https://advert-api.wildberries.ru/adv/v1/upd", 60),
     ("GET", "https://statistics-api.wildberries.ru/api/v1/supplier/orders", 60),
@@ -91,6 +92,7 @@ WB_API_RATE_LIMIT_RULES = (
     ("https://advert-api.wildberries.ru/adv/v1/upd", "promotion:expenses", 60.0),
     ("https://advert-api.wildberries.ru/adv/v1/promotion/count", "promotion:campaign-count", 5.0),
     ("https://advert-api.wildberries.ru/api/advert/v2/adverts", "promotion:campaigns", 1.0),
+    ("https://advert-api.wildberries.ru/api/advert/v3/adverts", "promotion:campaigns", 1.0),
     ("https://advert-api.wildberries.ru/", "promotion:write", 0.5),
     (
         "https://seller-analytics-api.wildberries.ru/api/v2/search-report/product/search-texts",
@@ -122,17 +124,19 @@ WB_BASIC_RATE_LIMIT_RULES = (
         "https://seller-analytics-api.wildberries.ru/api/v2/search-report/product/search-texts",
         3600.0,
     ),
-    ("https://seller-analytics-api.wildberries.ru/", 40.0),
-    ("https://advert-api.wildberries.ru/adv/v3/fullstats", 40.0),
-    ("https://advert-api.wildberries.ru/api/advert/v0/bids/recommendations", 24.0),
-    ("https://advert-api.wildberries.ru/api/advert/v1/bids/min", 6.0),
-    ("https://advert-api.wildberries.ru/adv/v1/promotion/count", 10.0),
-    ("https://advert-api.wildberries.ru/api/advert/v2/adverts", 2.0),
-    ("https://advert-api.wildberries.ru/", 1.0),
-    ("https://discounts-prices-api.wildberries.ru/", 1.2),
-    ("https://content-api.wildberries.ru/", 1.2),
-    ("https://statistics-api.wildberries.ru/", 120.0),
-    ("https://feedbacks-api.wildberries.ru/", 2.0),
+    ("https://seller-analytics-api.wildberries.ru/", 1800.0),
+    ("https://advert-api.wildberries.ru/adv/v3/fullstats", 3600.0),
+    ("https://advert-api.wildberries.ru/api/advert/v0/bids/recommendations", 3600.0),
+    ("https://advert-api.wildberries.ru/api/advert/v1/bids/min", 3600.0),
+    ("https://advert-api.wildberries.ru/adv/v1/promotion/count", 900.0),
+    ("https://advert-api.wildberries.ru/api/advert/v2/adverts", 3600.0),
+    ("https://advert-api.wildberries.ru/api/advert/v3/adverts", 3600.0),
+    ("https://advert-api.wildberries.ru/", 3600.0),
+    ("https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter", 900.0),
+    ("https://discounts-prices-api.wildberries.ru/", 900.0),
+    ("https://content-api.wildberries.ru/", 1800.0),
+    ("https://statistics-api.wildberries.ru/", 7200.0),
+    ("https://feedbacks-api.wildberries.ru/", 720.0),
 )
 
 _local_rate_limit_lock = threading.Lock()
@@ -160,7 +164,7 @@ def normalize_wb_token_value(token_value):
 
 
 def wb_authorization_headers(token_value, extra_headers=None):
-    """Build headers for token auth. Basic Token never uses X-Client-Secret."""
+    """Use only the server-held service secret; never trust a caller's secret."""
 
     headers = {
         str(key): value
@@ -168,6 +172,9 @@ def wb_authorization_headers(token_value, extra_headers=None):
         if str(key).lower() != "x-client-secret"
     }
     headers["Authorization"] = f"Bearer {normalize_wb_token_value(token_value)}"
+    secret = getattr(settings, "WB_SERVICE_SECRET", "")
+    if secret:
+        headers["X-Client-Secret"] = secret
     return headers
 
 
@@ -257,7 +264,9 @@ def get_accessible_wb_tokens(user):
             cabinet__workspace__memberships__is_active=True,
         )
     )
-    active_workspace_id = getattr(user, "_glado_active_workspace_id", None)
+    from workspaces.services import get_primary_workspace_membership
+    membership = get_primary_workspace_membership(user)
+    active_workspace_id = membership.workspace_id if membership else None
     if active_workspace_id:
         from workspaces.models import Membership
 
@@ -345,10 +354,10 @@ def validate_glado_wb_token(token_value, *, require_full_access=True):
     info = inspect_wb_token_permissions(token_value)
     if not info["payload"]:
         raise ValidationError("WB API токен должен быть корректным JWT.")
-    if not info["is_basic"]:
+    if not info["is_basic"] and info["token_type"] != "service":
         raise ValidationError(
-            "Для облачной версии GlaDO нужен Basic Token WB API. "
-            "Сервисный секрет для этого способа подключения не требуется."
+            "Для GlaDO нужен Базовый или Сервисный токен WB API. "
+            "Расширенные лимиты требуют регистрации сервиса и секрета на сервере GlaDO."
         )
     if info["expired"]:
         raise ValidationError("Срок действия WB API токена истёк. Создайте новый Basic Token.")
@@ -529,10 +538,12 @@ def wb_rate_limit_context(url, token_value):
     seller_id = get_wb_token_seller_id(raw_token)
     account_scope = seller_id or hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
     group, interval = _rate_limit_rule(url)
-    if token_type in {"basic", "test", "unknown"}:
+    if token_type in {"basic", "test", "unknown"} and not (
+        token_type == "basic" and getattr(settings, "WB_SERVICE_SECRET", "")
+    ):
         interval = basic_rate_limit_interval(url, interval)
     scope_digest = hashlib.sha256(
-        f"{account_scope}:{token_type}:{group}".encode("utf-8")
+        f"{account_scope}:{group}".encode("utf-8")
     ).hexdigest()
     return {
         "key": f"wb_api:rate:{scope_digest}",
@@ -702,6 +713,8 @@ def wb_request(
     max_retries=2,
 ):
     from common.wb_transport import wb_transport_url
+    from common.wb_campaigns import campaign_request_params, campaign_response
+    params = campaign_request_params(url, params)
     transport_url = wb_transport_url(url, token_value)
     cached = get_wb_cached_response(
         method,
@@ -790,6 +803,7 @@ def wb_request(
         return None
     try:
         result = response.json()
+        result = campaign_response(url, result)
     except ValueError as exc:
         raise WBAPIError("WB API вернул не JSON ответ", status_code=response.status_code) from exc
     set_wb_cached_response(

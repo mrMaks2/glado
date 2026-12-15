@@ -210,6 +210,14 @@ def dispatch(state, cabinet, method, path, query, body, headers):
                     "advert_list": [{"advertId": a["id"], "changeTime": state["today"]}]} for a in cabinet["adverts"]]}
     if path == "/api/advert/v2/adverts":
         return 200, {"adverts": [a for a in cabinet["adverts"] if not selected() or str(a["id"]) in selected()]}
+    if path == "/api/advert/v3/adverts":
+        ids = set(str(q('advertIds', '')).split(',')) - {''}
+        rows = [a for a in cabinet['adverts'] if not ids or str(a['id']) in ids]
+        return 200, {'next': '', 'adverts': [{'advertId': a['id'], 'status': a['status'],
+            'settings': {'name': a['settings']['name'], 'paymentType': a['settings']['payment_type'],
+                'placements': [key for key, value in a['settings']['placements'].items() if value]},
+            'nms': [{'nmId': nm['nm_id'], 'bids': [{'type': key, 'value': value} for key, value in nm['bids_kopecks'].items()]}
+                for nm in a['nm_settings']]} for a in rows]}
     if path == "/api/advert/v1/bids/min":
         if not any(a["id"] == body.get("advert_id") for a in cabinet["adverts"]):
             raise ValueError("Unknown campaign")

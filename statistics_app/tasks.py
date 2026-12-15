@@ -38,7 +38,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('statistics_app.tasks')
 
 url_all_campaigns = 'https://advert-api.wildberries.ru/adv/v1/promotion/count' # GET
-url_info_campaign_nmID = 'https://advert-api.wildberries.ru/api/advert/v2/adverts' # GET
+url_info_campaign_nmID = 'https://advert-api.wildberries.ru/api/advert/v3/adverts' # GET
 url_info_campaign_stats = 'https://advert-api.wildberries.ru/adv/v3/fullstats' # GET
 url_create_report = 'https://seller-analytics-api.wildberries.ru/api/v2/nm-report/downloads' # POST
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders' # GET
@@ -133,6 +133,8 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
     Улучшенная версия с повторными попытками для временных ошибок
     """
     token_value = (headers or {}).get('Authorization', '')
+    from common.wb_campaigns import campaign_request_params, campaign_response
+    params = campaign_request_params(url, params)
     from common.wb_transport import wb_transport_url
     transport_url = wb_transport_url(url, token_value)
     request_headers = wb_authorization_headers(token_value, headers)
@@ -234,6 +236,8 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
                     )
                     return None
             
+            if expect_json:
+                result = campaign_response(url, result)
             if cache_ttl > 0:
                 set_wb_cached_response(
                     method,
@@ -2175,7 +2179,7 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                             product_name=product_name,
                             
                             # Общие показатели
-                            total_views=0,
+                            total_views=None,
                             total_clicks=article_stats.get('openCardCount', 0),
                             total_basket=article_stats.get('total_basket', 0),
                             total_num_orders=article_stats.get('total_num_orders', 0),
@@ -2415,8 +2419,8 @@ def get_article_stats_for_date(campaign_stats, search_campaign_dict, rack_campai
         return None
     
     # Рассчитываем итоговые показатели
-    stats['total_views'] = stats['openCardCount']
-    stats['total_clicks'] = stats['clicks_total']
+    stats['total_views'] = None  # The funnel supplies openings, not impressions.
+    stats['total_clicks'] = stats['openCardCount']
     stats['total_basket'] = stats['addToCartCount']
     stats['total_num_orders'] = stats['ordersCount']
     stats['total_sum_orders'] = stats['ordersSumRub']
@@ -2638,5 +2642,8 @@ async def get_sales_funnel_alternative_async(user_articles, date_start, date_end
 
 @shared_task
 def deleter_statics():
-    cutoff_date = datetime.date.today() - datetime.timedelta(days=365)
+    from accounts.plans import PLAN_DEFINITIONS
+    # Retain the longest sold history, also after expiry or plan changes.
+    retention_days = max(plan['limits']['history_days'] for plan in PLAN_DEFINITIONS.values())
+    cutoff_date = timezone.localdate() - datetime.timedelta(days=retention_days)
     Statics.objects.filter(date__lt=cutoff_date).delete()

@@ -16,7 +16,7 @@ from .models import AutoBidderLog, AutoBidderRule
 
 
 BIDS_UPDATE_URL = "https://advert-api.wildberries.ru/api/advert/v1/bids"
-CAMPAIGNS_URL = "https://advert-api.wildberries.ru/api/advert/v2/adverts"
+CAMPAIGNS_URL = "https://advert-api.wildberries.ru/api/advert/v3/adverts"
 CAMPAIGN_COUNT_URL = "https://advert-api.wildberries.ru/adv/v1/promotion/count"
 CAMPAIGN_STATS_URL = "https://advert-api.wildberries.ru/adv/v3/fullstats"
 BIDS_MIN_URL = "https://advert-api.wildberries.ru/api/advert/v1/bids/min"
@@ -173,7 +173,7 @@ def update_autobidder_rule(rule, data):
 
     campaign_ids = normalize_ids(data.get("campaign_ids", rule.campaign_ids))
     article_ids = normalize_ids(data.get("article_ids", rule.article_ids))
-    campaign_limit = plan_limit(rule.user, "autobidder_campaigns", default=0)
+    campaign_limit = plan_limit(rule.user, "autobidder_campaigns", default=0, token=rule.token)
     if campaign_limit is not None and len(campaign_ids) > campaign_limit:
         raise ValueError(f"Тариф разрешает управлять максимум {campaign_limit} рекламными кампаниями")
     rule.campaign_ids = campaign_ids
@@ -608,7 +608,7 @@ def fetch_campaign_states(rule, *, fresh=False):
             article_id = str(item.get("nm_id") or "")
             bid_values = item.get("bids_kopecks") or {}
             if rule.placement == "combined":
-                bid_kopecks = bid_values.get("search") or bid_values.get("recommendations")
+                bid_kopecks = bid_values.get("combined") or bid_values.get("search") or bid_values.get("recommendations")
             else:
                 bid_kopecks = bid_values.get(rule.placement)
             if bid_kopecks is not None:

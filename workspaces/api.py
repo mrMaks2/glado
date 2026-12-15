@@ -193,7 +193,7 @@ def _workspace_payload(workspace, membership):
         .order_by("created_at", "id")
     )
     billing_user = workspace.organization.owner
-    team_roles_enabled = has_entitlement(billing_user, "team_roles")
+    team_roles_enabled = has_entitlement(billing_user, "team_roles", own_subscription=True)
     can_manage_team = membership.role in {"owner", "admin"} and team_roles_enabled
     members_limit = workspace_team_limit(workspace)
     stored_alerts = Notification.objects.filter(workspace=workspace).exclude(status="resolved")
@@ -394,7 +394,8 @@ def dashboard_api(request):
         _add_present(item, "revenue", row.total_sum_orders)
         _add_present(item, "orders", row.total_num_orders)
         _add_present(item, "ad_spend", row.adv_expenses)
-        _add_present(item, "views", row.total_views)
+        # Historical total_views contained synthetic zero/openings; no supported source.
+        item["views"] = None
         _add_present(item, "clicks", row.total_clicks)
         _add_present(item, "baskets", row.total_basket)
 
@@ -653,7 +654,7 @@ def workspace_api(request):
         if membership.role not in {"owner", "admin"}:
             return JsonResponse({"success": False, "error": "Недостаточно прав", "code": "forbidden"}, status=403)
         billing_user = workspace.organization.owner
-        if not has_entitlement(billing_user, "team_roles"):
+        if not has_entitlement(billing_user, "team_roles", own_subscription=True):
             return JsonResponse({"success": False, "error": "Командные роли доступны начиная с тарифа Базовый", "code": "plan_limit"}, status=403)
         data = parse_payload(request)
         email = str(data.get("email") or "").strip().lower()
@@ -787,7 +788,7 @@ def workspace_member_detail_api(request, membership_id):
     actor_membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)
     if actor_membership.role not in {"owner", "admin"}:
         return JsonResponse({"success": False, "error": "Недостаточно прав", "code": "forbidden"}, status=403)
-    if not has_entitlement(workspace.organization.owner, "team_roles"):
+    if not has_entitlement(workspace.organization.owner, "team_roles", own_subscription=True):
         return JsonResponse({"success": False, "error": "Командные роли доступны начиная с тарифа Базовый", "code": "plan_limit"}, status=403)
     target = Membership.objects.filter(pk=membership_id, workspace=workspace, is_active=True).select_related("user").first()
     if not target:
@@ -832,7 +833,7 @@ def workspace_invitation_detail_api(request, invitation_id):
     actor_membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)
     if actor_membership.role not in {"owner", "admin"}:
         return JsonResponse({"success": False, "error": "Недостаточно прав", "code": "forbidden"}, status=403)
-    if not has_entitlement(workspace.organization.owner, "team_roles"):
+    if not has_entitlement(workspace.organization.owner, "team_roles", own_subscription=True):
         return JsonResponse({"success": False, "error": "Командные роли доступны начиная с тарифа Базовый", "code": "plan_limit"}, status=403)
     invitation = WorkspaceInvitation.objects.filter(
         pk=invitation_id,

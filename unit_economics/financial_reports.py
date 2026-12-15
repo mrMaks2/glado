@@ -23,7 +23,7 @@ FIELDS = {
     "sale_payout": ("forPay", "ppvz_for_pay"),
     "retail_amount": ("retailAmount", "retail_amount"),
     "delivery": ("deliveryService", "delivery_rub"),
-    "storage": ("storageFee", "storage_fee"),
+    "storage": ("storageFee", "storage_fee", "paidStorage", "paid_storage"),
     "penalties": ("penalty", "penalty"),
     "acceptance": ("paidAcceptance", "paid_acceptance"),
     "deductions": ("deduction", "deduction"),
@@ -31,8 +31,8 @@ FIELDS = {
 }
 
 
-def field(row, current, legacy):
-    return row[current] if current in row else row.get(legacy)
+def field(row, *aliases):
+    return next((row[key] for key in aliases if key in row), None)
 
 
 def normalize_operation(row):
