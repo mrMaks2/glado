@@ -52,7 +52,8 @@ class BillingConcurrencyTests(TransactionTestCase):
         self.race(lambda: activate_subscription(payment), lambda: apply_refund(payment, 890))
         self.assertFalse(Subscription.objects.filter(user=self.user, is_active=True).exists())
 
-    @override_settings(EXTERNAL_MONTHLY_BUDGET_KOPECKS=300, PARSER_RUN_RESERVE_KOPECKS=300)
+    @override_settings(EXTERNAL_MONTHLY_BUDGET_KOPECKS=300, PARSER_RUN_RESERVE_KOPECKS=300,
+                       PUBLIC_DATA_ACCESS_VERIFIED=True)
     def test_concurrent_reservations_cannot_overspend(self):
         Subscription.objects.create(user=self.user, plan="trial", end_date=timezone.now()+timedelta(days=14))
         token = UserWBToken.objects.create(user=self.user, wb_api_token="demo-wb-token-concurrency")

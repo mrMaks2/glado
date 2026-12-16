@@ -9,7 +9,8 @@ from accounts.models import ExternalBudget, Subscription
 from accounts.usage import ResourceLimitExceeded, reserve_parser_run, finish_parser_run, recover_expired_reservations, usage_summary
 
 
-@override_settings(EXTERNAL_MONTHLY_BUDGET_KOPECKS=100000, PARSER_RUN_RESERVE_KOPECKS=300)
+@override_settings(EXTERNAL_MONTHLY_BUDGET_KOPECKS=100000, PARSER_RUN_RESERVE_KOPECKS=300,
+                   PUBLIC_DATA_ACCESS_VERIFIED=True)
 class ParserAllowanceTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="metered")

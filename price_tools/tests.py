@@ -130,7 +130,7 @@ class RepricerPriceSourceTests(SimpleTestCase):
             [{"article": "101", "price": 100}],
         ]
 
-        rows = fetch_dom_price_rows_with_retry(SimpleNamespace(), self.token)
+        rows = fetch_dom_price_rows_with_retry(SimpleNamespace(), self.token, max_attempts=2)
 
         self.assertEqual(rows[0]["article"], "101")
         self.assertEqual(dom_mock.call_count, 2)
