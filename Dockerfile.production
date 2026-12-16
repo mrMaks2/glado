@@ -21,7 +21,7 @@ USER 10001:10001
 ARG VCS_REF=unrecorded
 LABEL org.opencontainers.image.revision=$VCS_REF
 ENTRYPOINT ["/app/entrypoint.sh"]
-CMD ["gunicorn", "glado_project.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "2", "--timeout", "120"]
+CMD ["gunicorn", "glado_project.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "2", "--timeout", "120", "--no-control-socket"]
 
 FROM browser-dependencies AS browser
 COPY --chown=10001:10001 . .
