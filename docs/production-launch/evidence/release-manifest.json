@@ -1,0 +1,80 @@
+{
+  "created_at": "2026-12-16T13:04:32.600063+00:00",
+  "status": "COMMERCIAL_RELEASE_BLOCKED_EXTERNAL_GATES",
+  "branch": "release/production-launch-20261216",
+  "backend_source_revision": "9cbe4e663960ac0ace5ba209185c898a375a1678",
+  "frontend_source_revision": "92ad5e24daba3ac16c986455c08a847b330bfa21",
+  "documentation_commit": "subsequent evidence-only backend commit; application source stays at the recorded revision",
+  "preview": "http://127.0.0.1:4183",
+  "images": {
+    "runtime": {
+      "tag": "glado-release-production:20261216",
+      "id": "sha256:5fd5eba793beb2c2b7e6b3bbc22d6edc0d5f9e66bf3851623202b277da20e6b9",
+      "revision": "9cbe4e663960ac0ace5ba209185c898a375a1678",
+      "size_bytes": 168453620,
+      "layers": [
+        "sha256:54ae9782e24f4abba5eebc5cc388f983b590abb011b69f20e0e592240bb7a698",
+        "sha256:87580868fddd35ea220200fd8291dc6fad807c2e7d6c40fa57a40b8baf227210",
+        "sha256:091c101662453e73d920ee66262c81c9d836f405b278a5d8d310490f89bd9244",
+        "sha256:7d3798b9daa6a3964ae34738ee9b899d0c086fcb4f6538efd2a874187ae33423",
+        "sha256:eb7fad95cd7cbc3340c4745864fe8136de30b84828ae71e40661a0b0bbccf060",
+        "sha256:20a7614fcf365cd04973f7e8bfd7d59ec1d82df921eeed6655e9809c067b2ddd",
+        "sha256:4a3b3e1d74b71eaa1d8514e0826221cd480a0eabe75463c31c4fb8eee131264f",
+        "sha256:b260b10d6563f4130459aac27662bb67f740be0290a6b8d9b4cd85221ac2b692",
+        "sha256:84d38acf7dcc14bf2454abe2ac1a1ce87fa26fa0adfa6b7447ae2f8db3e3ff9d",
+        "sha256:36efe74f581482637020c9c6ebea1a535811fe1a98f1e5d03b1447052b61b51e",
+        "sha256:58833d1fb196b213cad319350704e8120b28cdc6666890e5117789856db9f4b6",
+        "sha256:767a33d5efa2c45549b6b3a1f6ca4c2458a942522875191c74ba5d6ff693e353"
+      ],
+      "immutable_local_tag": "glado-release-production:9cbe4e663960ac0ace5ba209185c898a375a1678"
+    },
+    "browser_excluded": {
+      "tag": "glado-release-browser:20261216",
+      "id": "sha256:e13e29073dccb3465f7f4c2a41d9670dc916d1b050909c8527cbf023cb10d3aa",
+      "revision": "9cbe4e663960ac0ace5ba209185c898a375a1678",
+      "size_bytes": 448867332,
+      "layers": [
+        "sha256:54ae9782e24f4abba5eebc5cc388f983b590abb011b69f20e0e592240bb7a698",
+        "sha256:87580868fddd35ea220200fd8291dc6fad807c2e7d6c40fa57a40b8baf227210",
+        "sha256:091c101662453e73d920ee66262c81c9d836f405b278a5d8d310490f89bd9244",
+        "sha256:7d3798b9daa6a3964ae34738ee9b899d0c086fcb4f6538efd2a874187ae33423",
+        "sha256:eb7fad95cd7cbc3340c4745864fe8136de30b84828ae71e40661a0b0bbccf060",
+        "sha256:20a7614fcf365cd04973f7e8bfd7d59ec1d82df921eeed6655e9809c067b2ddd",
+        "sha256:4a3b3e1d74b71eaa1d8514e0826221cd480a0eabe75463c31c4fb8eee131264f",
+        "sha256:b260b10d6563f4130459aac27662bb67f740be0290a6b8d9b4cd85221ac2b692",
+        "sha256:84d38acf7dcc14bf2454abe2ac1a1ce87fa26fa0adfa6b7447ae2f8db3e3ff9d",
+        "sha256:36efe74f581482637020c9c6ebea1a535811fe1a98f1e5d03b1447052b61b51e",
+        "sha256:92bb69a092d5e8099e5ea8221b925243c74adb8863b4be176e7670bc935612c6",
+        "sha256:58833d1fb196b213cad319350704e8120b28cdc6666890e5117789856db9f4b6",
+        "sha256:d47b5edca4793057cca0931782e5951710f2f2e9059be9d6fb7d8f4624adfe92"
+      ],
+      "immutable_local_tag": "glado-release-browser:9cbe4e663960ac0ace5ba209185c898a375a1678"
+    },
+    "frontend": {
+      "tag": "glado-release-frontend:20261216",
+      "id": "sha256:f7992cb32f808fc108aa2de7607c4638bfc35e77763cd2b3db97a037bf8bdf8a",
+      "revision": "92ad5e24daba3ac16c986455c08a847b330bfa21",
+      "size_bytes": 192111407,
+      "layers": [
+        "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064",
+        "sha256:7afe5194397259cd3aa9936415667f54c125e28a64fd17dd59d1ea4663fa5d97",
+        "sha256:fb4eeab0813d51496dc1bcfaf898de32864527993a44e2f1fba9b23d5a6cb00b",
+        "sha256:e5f074e6c5f71d390809b84370187f0ecccd557344e4b92769f1f2b9a7cf80a3",
+        "sha256:0adef21feb58d084d08edc797e7cebdb9f88b17657086e500035c25035241db4",
+        "sha256:182e0545671103b1b3f6655386efb7a83414b78a2c381b049590e703fcece80e",
+        "sha256:e9e58b736279395d00047bd82467e0323edc99e5e7bea9be8f1aa65172d07b2b",
+        "sha256:f935031e0cf127166c045639f5c426a235118d1c909db94bdf8513fb4ff2e8b2",
+        "sha256:3caa8e87c14f73c620ffd1b2efa34104733432c1aa0b562789c4519cc30483f6",
+        "sha256:ef1638227b6fe957db5e32f4cc51e2c739f92982e31d7faaa354f2b7c8a6aa9f",
+        "sha256:eff29f2e16081e659671eab6074a94774a204589c35a51d4c3713f1d0153fcc7"
+      ],
+      "immutable_local_tag": "glado-release-frontend:92ad5e24daba3ac16c986455c08a847b330bfa21"
+    }
+  },
+  "lock_sha256": {
+    "python": "ba7642e71531af385950ded25d8f6f014a66aeb902c787e7b9f8b1ce0d4387e4",
+    "npm": "d7d5babd9406686d20098ce1505eb2e0b7d5fa8abe3966c1ed95a46cdeeb311c"
+  },
+  "source_scope": "new empty production; no migration of previous data; no real WB writes, bank, purchases, publication or DNS",
+  "browser_service": "excluded from initial deployment by paid-source profile; source and budget disabled"
+}

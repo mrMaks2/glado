@@ -1,5 +1,11 @@
 # Решение о готовности: выпуск заблокирован
 
+Актуальный этап 16.12.2026: [production release gates](../production-launch/RELEASE_GATES.md),
+[свежие проверки](../production-launch/PRODUCTION_TEST_REPORT.md) и
+[действия владельца](../production-launch/OWNER_ACTIONS.md). Ниже — исторический
+срез коммерческого этапа: Docker/restore уже проверены, старый ключ исключён
+новым пустым контуром; неизвестные WB/банк/налоги остаются открытыми.
+
 Обновление 15.12.2026: предметный аудит продолжен по новому прямому заданию
 владельца в `improvement/tools-methodology-20261215`. Его результаты:
 [паспорта инструментов](../tool-methodology/TOOLS_LOGIC_AUDIT.md),

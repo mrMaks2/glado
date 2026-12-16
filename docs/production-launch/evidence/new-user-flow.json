@@ -1,0 +1,14 @@
+{
+  "scope": "synthetic SMTP-verified signup; real HTTP to WB simulator and separate Celery worker",
+  "login": true,
+  "cabinet_connected": true,
+  "sync_ready": true,
+  "nonempty_report": true,
+  "milestones": [
+    "cabinet_connected",
+    "email_verified",
+    "sync_ready"
+  ],
+  "statistics_rows": 60,
+  "real_WB_or_bank": false
+}

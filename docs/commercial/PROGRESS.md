@@ -1,5 +1,10 @@
 # Журнал коммерческого кандидата GlaDO
 
+Актуальный результат 16.12.2026 — [production-launch/PROGRESS](../production-launch/PROGRESS.md).
+[Новые проверки](../production-launch/PRODUCTION_TEST_REPORT.md) и
+[gates](../production-launch/RELEASE_GATES.md) заменяют выводы ниже о недоступном
+Docker/restore. Остальной текст — исторический журнал, не текущая приёмка.
+
 Срез 15.12.2026, Europe/Moscow. Этот журнал восстановлен после обнаруженной
 потери кириллицы при записи через PowerShell. Доказательства исходного этапа
 сохранены в TEST_REPORT и Git history.

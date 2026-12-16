@@ -1,0 +1,1007 @@
+{
+  "runtime": {
+    "scanner": "Trivy 0.77.0, OS packages, HIGH/CRITICAL only",
+    "report_file": "release-runtime-os-final-source.json",
+    "report_sha256": "8e41248430e30e2b74842f743e61b1207b85e4be7e38d25766e55ff0f77ed72a",
+    "scanned_image_id": "sha256:135d04f02727b291613bc4e88479ab9d719f7b1425c72e927590949f978e83e1",
+    "final_image_id": "sha256:5fd5eba793beb2c2b7e6b3bbc22d6edc0d5f9e66bf3851623202b277da20e6b9",
+    "identical_filesystem": true,
+    "identical_os_layers": true,
+    "critical": 0,
+    "high": 49,
+    "fixable_high_or_critical": 0,
+    "unique_cves": 13,
+    "findings": [
+      {
+        "package": "bsdutils",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "bsdutils",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "bsdutils",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "bsdutils",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "dpkg",
+        "cve": "CVE-2026-91094",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libacl1",
+        "cve": "CVE-2026-54369",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libblkid1",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libblkid1",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libblkid1",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libblkid1",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "liblastlog2-2",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "liblastlog2-2",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "liblastlog2-2",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "liblastlog2-2",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libmount1",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libmount1",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libmount1",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libmount1",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libncursesw6",
+        "cve": "CVE-2025-69720",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsmartcols1",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsmartcols1",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsmartcols1",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsmartcols1",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsqlite3-0",
+        "cve": "CVE-2026-119373",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsqlite3-0",
+        "cve": "CVE-2026-119374",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsqlite3-0",
+        "cve": "CVE-2026-119379",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsqlite3-0",
+        "cve": "CVE-2026-119586",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsystemd0",
+        "cve": "CVE-2026-16742",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libtinfo6",
+        "cve": "CVE-2025-69720",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libudev1",
+        "cve": "CVE-2026-16742",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libuuid1",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libuuid1",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libuuid1",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libuuid1",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "login",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "login",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "login",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "login",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "mount",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "mount",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "mount",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "mount",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "ncurses-base",
+        "cve": "CVE-2025-69720",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "ncurses-bin",
+        "cve": "CVE-2025-69720",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "perl-base",
+        "cve": "CVE-2026-9538",
+        "severity": "HIGH",
+        "status": "fix_deferred",
+        "fixed_version": ""
+      },
+      {
+        "package": "util-linux",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "util-linux",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "util-linux",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "util-linux",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      }
+    ]
+  },
+  "browser_excluded": {
+    "scanner": "Trivy 0.77.0, OS packages, HIGH/CRITICAL only",
+    "report_file": "release-browser-os-final-source.json",
+    "report_sha256": "4fe75578b80d83f12abf220b796e2b207b4b3f23265a177af1e8f0a4ce8eb1df",
+    "scanned_image_id": "sha256:14fc8e7c5d8eb135517319d7b5c71f52b7728356129e3d0a097a61ed1d9047b3",
+    "final_image_id": "sha256:e13e29073dccb3465f7f4c2a41d9670dc916d1b050909c8527cbf023cb10d3aa",
+    "identical_filesystem": true,
+    "identical_os_layers": true,
+    "critical": 1,
+    "high": 83,
+    "fixable_high_or_critical": 0,
+    "unique_cves": 39,
+    "findings": [
+      {
+        "package": "bsdutils",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "bsdutils",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "bsdutils",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "bsdutils",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "chromium",
+        "cve": "CVE-2026-147884",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "chromium",
+        "cve": "CVE-2026-147895",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "chromium",
+        "cve": "CVE-2026-148009",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "chromium-common",
+        "cve": "CVE-2026-147884",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "chromium-common",
+        "cve": "CVE-2026-147895",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "chromium-common",
+        "cve": "CVE-2026-148009",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "dpkg",
+        "cve": "CVE-2026-91094",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libacl1",
+        "cve": "CVE-2026-54369",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libblkid1",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libblkid1",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libblkid1",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libblkid1",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libcups2t64",
+        "cve": "CVE-2026-34980",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libcups2t64",
+        "cve": "CVE-2026-34990",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libcups2t64",
+        "cve": "CVE-2026-55453",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libexpat1",
+        "cve": "CVE-2026-113351",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libexpat1",
+        "cve": "CVE-2026-115506",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libexpat1",
+        "cve": "CVE-2026-117610",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libexpat1",
+        "cve": "CVE-2026-118370",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libexpat1",
+        "cve": "CVE-2026-137992",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "liblastlog2-2",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "liblastlog2-2",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "liblastlog2-2",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "liblastlog2-2",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libmount1",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libmount1",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libmount1",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libmount1",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libncursesw6",
+        "cve": "CVE-2025-69720",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libpam-systemd",
+        "cve": "CVE-2026-16742",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsmartcols1",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsmartcols1",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsmartcols1",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsmartcols1",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsndfile1",
+        "cve": "CVE-2026-37555",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsqlite3-0",
+        "cve": "CVE-2026-119373",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsqlite3-0",
+        "cve": "CVE-2026-119374",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsqlite3-0",
+        "cve": "CVE-2026-119379",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsqlite3-0",
+        "cve": "CVE-2026-119586",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsystemd-shared",
+        "cve": "CVE-2026-16742",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libsystemd0",
+        "cve": "CVE-2026-16742",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libtiff6",
+        "cve": "CVE-2026-52490",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libtinfo6",
+        "cve": "CVE-2025-69720",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libudev1",
+        "cve": "CVE-2026-16742",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libuuid1",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libuuid1",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libuuid1",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libuuid1",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libx11-6",
+        "cve": "CVE-2026-88806",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libx11-data",
+        "cve": "CVE-2026-88806",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libx11-xcb1",
+        "cve": "CVE-2026-88806",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libxi6",
+        "cve": "CVE-2026-109089",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libxi6",
+        "cve": "CVE-2026-109090",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libxml2",
+        "cve": "CVE-2026-6653",
+        "severity": "CRITICAL",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libxml2",
+        "cve": "CVE-2026-74860",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libxml2",
+        "cve": "CVE-2026-86138",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libxml2",
+        "cve": "CVE-2026-86140",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libxml2",
+        "cve": "CVE-2026-86142",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libxml2",
+        "cve": "CVE-2026-86143",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libxml2",
+        "cve": "CVE-2026-86144",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libxrender1",
+        "cve": "CVE-2026-88807",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "libxtst6",
+        "cve": "CVE-2026-94286",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "login",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "login",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "login",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "login",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "mount",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "mount",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "mount",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "mount",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "ncurses-base",
+        "cve": "CVE-2025-69720",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "ncurses-bin",
+        "cve": "CVE-2025-69720",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "perl-base",
+        "cve": "CVE-2026-9538",
+        "severity": "HIGH",
+        "status": "fix_deferred",
+        "fixed_version": ""
+      },
+      {
+        "package": "systemd",
+        "cve": "CVE-2026-16742",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "systemd-sysv",
+        "cve": "CVE-2026-16742",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "util-linux",
+        "cve": "CVE-2026-76642",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "util-linux",
+        "cve": "CVE-2026-78408",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "util-linux",
+        "cve": "CVE-2026-78409",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "util-linux",
+        "cve": "CVE-2026-78410",
+        "severity": "HIGH",
+        "status": "affected",
+        "fixed_version": ""
+      },
+      {
+        "package": "xdg-utils",
+        "cve": "CVE-2022-4055",
+        "severity": "HIGH",
+        "status": "fix_deferred",
+        "fixed_version": ""
+      }
+    ]
+  },
+  "frontend": {
+    "scanner": "Trivy 0.77.0, OS packages, HIGH/CRITICAL only",
+    "report_file": "release-frontend-os-final.json",
+    "report_sha256": "db5127dcdbba1f4daedc026a71ade4dfc4b56662d416d2be8bfdc917c15fc7cd",
+    "scanned_image_id": "sha256:c804b5d437f3f8028817464dc0deafc8a5dbd1fe148d775c3114bef6a13aa8d6",
+    "final_image_id": "sha256:f7992cb32f808fc108aa2de7607c4638bfc35e77763cd2b3db97a037bf8bdf8a",
+    "identical_filesystem": false,
+    "identical_os_layers": true,
+    "critical": 0,
+    "high": 0,
+    "fixable_high_or_critical": 0,
+    "unique_cves": 0,
+    "findings": []
+  },
+  "gitleaks_backend": {
+    "findings": 0,
+    "report_sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+  },
+  "gitleaks_frontend": {
+    "findings": 0,
+    "report_sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+  },
+  "gitleaks_artifact": {
+    "findings": 0,
+    "report_sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+  },
+  "npm": {
+    "all_dependencies": true,
+    "vulnerabilities": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0,
+      "total": 0
+    },
+    "report_sha256": "fb4322297bbb434ff547ff952d4ecb7e7bc216b479dc5fe91d7293e6dd497023"
+  },
+  "python": {
+    "known_vulnerabilities": 0,
+    "report_sha256": "161df285ec0657513c413f702606703200a31cced28f6be3634a6dbecb35f58d"
+  },
+  "disposition": "Runtime PostgreSQL only; no user SQLite archives, mount/nsenter/homed, dpkg/quilt or Perl tar execution paths; UID10001, read-only, cap_drop ALL. Browser excluded from first deployment; not an assertion that unfixed packages are safe. No ignore suppression.",
+  "historical_secret": "Old exposed development key remains separate; never used by the new empty contour. Historical findings are not presented as fixed."
+}

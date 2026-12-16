@@ -1,0 +1,119 @@
+{
+  "at": "2026-12-16T13:05:56.840953+00:00",
+  "versions": {
+    "docker_server": "29.4.3",
+    "docker_context": "desktop-linux",
+    "host_cpu": 8,
+    "docker_memory_bytes": 7228997632,
+    "node": "v22.20.0",
+    "local_python": "Python 3.12.9",
+    "playwright": "1.66.0",
+    "browser_manifest": {
+      "name": "chromium",
+      "revision": "1259",
+      "installByDefault": true,
+      "browserVersion": "160.0.8195.19",
+      "title": "Chrome for Testing"
+    },
+    "acceptance_python_django_celery": "3.11.18 5.2.20 5.6.3"
+  },
+  "logs": [
+    {
+      "name": "release-final-postgres-441.log",
+      "sha256": "91086ffbfc340c2a40319b8ae869edd193153790502134e57086a7e43bfda105",
+      "bytes": 44058
+    },
+    {
+      "name": "release-final-postgres-affected.log",
+      "sha256": "7a9097d1619b7bdd549a0fd4bccba2255e3a4f4ab01c22ac1f49465074031832",
+      "bytes": 22044
+    },
+    {
+      "name": "release-postgres-concurrency.log",
+      "sha256": "bba3741303043176c94a140daa18698830c1d2f399cd485f8ceccfbb1ea1aee8",
+      "bytes": 1218
+    },
+    {
+      "name": "release-wb-contract-http-final.log",
+      "sha256": "21551f73432bd784c1bd0dcb0785a16629a3824039b6c8ecd7661ead7388b795",
+      "bytes": 870
+    },
+    {
+      "name": "release-worker-drill.log",
+      "sha256": "c6c6f24598bab62c8a54c8ea547814f78b978707ba5b9b20ed945f91b1a2b70a",
+      "bytes": 400
+    },
+    {
+      "name": "release-reservation-probe.log",
+      "sha256": "f84637fa5c30bf29dd9a63bb8f455316aa57030678bcec0374f5fb48338fd8c0",
+      "bytes": 300
+    },
+    {
+      "name": "release-restore-drill.log",
+      "sha256": "22d5b9ad2457c0044f1168948963c0655cd76837134269eb8e929793cc3571dc",
+      "bytes": 2940
+    },
+    {
+      "name": "release-frontend-final-92.log",
+      "sha256": "b801d0c0573dea503fd140bea449bbac3c77114fc6a222fca539139c2b14f1b3",
+      "bytes": 10536
+    },
+    {
+      "name": "release-e2e-verified.log",
+      "sha256": "f73644e273977c965dcfad8cf3ea8588001236606f888996fabe7a83e6c06378",
+      "bytes": 4564
+    },
+    {
+      "name": "release-browser-acceptance-final.log",
+      "sha256": "3e9a01b1feccd7101323e42b320499efa5e6d51c3f8f8200f982998acf85aec2",
+      "bytes": 18346
+    },
+    {
+      "name": "release-new-user-milestones-final.log",
+      "sha256": "a84e1fdd6f10981c4f53080e42450465d701bbd9629e051c39dd59028d8bf02a",
+      "bytes": 610
+    },
+    {
+      "name": "release-production-config-final-source.log",
+      "sha256": "9093823743325c684cb3f894e7fb3761126adc599c03afb702ccee2e88c8937b",
+      "bytes": 144
+    },
+    {
+      "name": "release-deploy-check-final-source.log",
+      "sha256": "569740892270a412c02f5021e0703ecaafdc8a409e03320c9bdac90bb6558f0b",
+      "bytes": 100
+    },
+    {
+      "name": "release-migration-drift-final-source.log",
+      "sha256": "b2b37bbb238bc60f5fc324fb0a247db27a287df18cdec79272aa733487aa5fd7",
+      "bytes": 44
+    },
+    {
+      "name": "release-gitleaks-backend-final.log",
+      "sha256": "3e1a34233cc4707802221480db9f43a30f31f84c395ee115bd01e5176d6239ca",
+      "bytes": 1170
+    },
+    {
+      "name": "release-gitleaks-frontend-final.log",
+      "sha256": "c5f01fa7cd640c7c6b746e9f30ac312ec43251f2cb65aaa5e371d151fcec00da",
+      "bytes": 1154
+    },
+    {
+      "name": "release-gitleaks-artifact-final.log",
+      "sha256": "f9b501d8c2fd2357060a7449448e0a781b7e57614a6a83bbe3ad445ca7c3cc67",
+      "bytes": 916
+    }
+  ],
+  "private_log_directory": "C:\\my_projects\\Glado\\.audit-tools",
+  "commands": {
+    "backend_unit_environment": "DJANGO_SETTINGS_MODULE=glado_project.settings DJANGO_ENV_FILE=wb_simulator/empty.env WB_SIMULATOR_URL= WB_SIMULATOR_PUBLIC_URL= WB_DOM_PAGE_TIMEOUT=6 USE_LOCMEM_CACHE=True WB_SIMULATOR_SMTP_CAPTURE= EMAIL_BACKEND=django.core.mail.backends.locmem.EmailBackend CELERY_BROKER_URL=memory:// CELERY_RESULT_BACKEND=cache+memory://",
+    "backend_full": "docker exec [unit environment] glado-release-acceptance-20261216-web-1 python manage.py test --noinput",
+    "affected": "same environment; python manage.py test statistics_app wb_simulator accounts.test_journey --noinput",
+    "frontend": "node [npm-cli.js] run check",
+    "e2e": "WB_SIM_E2E=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:4184 WB_SIMULATOR_URL=http://127.0.0.1:8100 WB_SIM_REPORT_DIR=[private path]; node node_modules/@playwright/test/cli.js test --config playwright.wb-sim.config.js; simulator control key read in memory, never recorded",
+    "browser": "RELEASE_PREVIEW_URL=http://127.0.0.1:4183 RELEASE_EVIDENCE_DIR=[evidence/browser] RELEASE_SMTP_JOURNEY=1 RELEASE_PERFORMANCE_RUNS=3 node scripts/audit_release_browser.mjs",
+    "restoration": "python scripts/release_restore_drill.py; isolated synthetic DB and private backup/key files only",
+    "resource": "python scripts/release_resource_drill.py; 100 reads, concurrency5, four-product fixture"
+  },
+  "limits": "No secret values, raw browser traces, database dumps or backup/rotation keys are copied to evidence. HTTP load is a small synthetic read profile, not maximum customer capacity."
+}

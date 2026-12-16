@@ -1,0 +1,71 @@
+{
+  "catalog_version": "2026-12-15",
+  "as_of": "2026-12-16",
+  "status": "CONDITIONAL_MODEL_NOT_RELEASE_APPROVAL",
+  "unknowns": [
+    "Фактические счета",
+    "Цена доступа GlaDO к WB API",
+    "Региональная ставка и НДС ИП, совокупный доход по всем видам деятельности",
+    "Трафик и успешность на оплачиваемом прокси",
+    "Нагрузка production и поддержка реальных клиентов"
+  ],
+  "breakeven": {
+    "base/light": {
+      "cash": 15,
+      "solo_max_customers": 240
+    },
+    "base/normal": {
+      "cash": 16,
+      "solo_max_customers": 240
+    },
+    "base/p95_hypothesis": {
+      "cash": 18,
+      "solo_max_customers": 240
+    },
+    "base/maximum": {
+      "cash": 19,
+      "solo_max_customers": 240
+    },
+    "adverse/light": {
+      "cash": 20,
+      "solo_max_customers": 120
+    },
+    "adverse/normal": {
+      "cash": 21,
+      "solo_max_customers": 120
+    },
+    "adverse/p95_hypothesis": {
+      "cash": 24,
+      "solo_max_customers": 120
+    },
+    "adverse/maximum": {
+      "cash": 25,
+      "solo_max_customers": 120
+    },
+    "emergency/light": {
+      "cash": 26,
+      "solo_max_customers": 60
+    },
+    "emergency/normal": {
+      "cash": 29,
+      "solo_max_customers": 60
+    },
+    "emergency/p95_hypothesis": {
+      "cash": 32,
+      "solo_max_customers": 60
+    },
+    "emergency/maximum": {
+      "cash": 35,
+      "solo_max_customers": 60
+    }
+  },
+  "minimum_client_contribution": "704.01000",
+  "max_cash_gap_before_initial_funding": "37137.98793000000000000000001",
+  "first_month_positive_cashflow": 4,
+  "minimum_balance": "-37137.98793000000000000000001",
+  "annual_prepayment": "Not offered; 30-day recognized revenue only",
+  "p95": "Hypothesis, not a measured percentile",
+  "wb_api_fee": "Unknown, excluded explicitly; add confirmed invoice before launch",
+  "owner_compensation": "User instruction: no imputed wage or assumed personal contributions; income is the cash residual after business expenses",
+  "tax_model": "Confirmed IP USN income; 6% standard rate scenario, no employees, 2027 insurance. Verify regional rate, VAT and all IP activities. Monthly reserves are not a tax return."
+}

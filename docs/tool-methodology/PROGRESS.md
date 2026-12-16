@@ -1,5 +1,10 @@
 # Журнал предметного этапа GlaDO
 
+Продолжение 16.12.2026: [production launch](../production-launch/PROGRESS.md),
+[release gates](../production-launch/RELEASE_GATES.md),
+[свежие проверки](../production-launch/PRODUCTION_TEST_REPORT.md).
+Ниже — исторический журнал предметного этапа, его цифры не заменяют новые прогоны.
+
 Срез: 15.12.2026, Europe/Moscow. В обоих репозиториях
 `improvement/tools-methodology-20261215`, от чистых коммерческих кандидатов:
 backend `159edbc1b5f35e48c48c8dadc58ef44855d24cf9`,
