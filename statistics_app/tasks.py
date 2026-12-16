@@ -617,6 +617,9 @@ def mark_initial_sync_completed(token):
         initial_sync_completed_at=timezone.now(),
     )
     token.initial_sync_status = "completed"
+    # QuerySet.update bypasses model signals. Record only after persisted sync.
+    from accounts.journey import record_server_event
+    record_server_event(token.user, "sync_ready")
 
 
 def mark_cabinet_sync_completed(token):

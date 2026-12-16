@@ -10,6 +10,23 @@ from django.core.cache import cache
 
 
 class JourneyEventTests(TestCase):
+    def test_completed_sync_records_a_server_fact_even_with_queryset_update(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from accounts.models import Subscription, UserProfile
+        from api_tokens.models import UserWBToken
+        from statistics_app.tasks import mark_initial_sync_completed
+        user=get_user_model().objects.create_user(username='sync-journey')
+        UserProfile.objects.get_or_create(user=user)
+        get_or_create_personal_workspace(user)
+        Subscription.objects.create(user=user,plan='trial',is_active=True,end_date=timezone.now()+timedelta(days=14))
+        token=UserWBToken.objects.create(user=user,wb_api_token='synthetic-sync-fixture',initial_sync_status='running')
+        mark_initial_sync_completed(token)
+        token.refresh_from_db()
+        self.assertEqual(token.initial_sync_status,'completed')
+        mark_initial_sync_completed(token)
+        self.assertEqual(ProductJourneyEvent.objects.filter(user=user,event='sync_ready',source='server').count(),1)
+
     def setUp(self):
         cache.clear()
 
