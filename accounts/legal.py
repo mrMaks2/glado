@@ -84,6 +84,7 @@ def legal_launch_ready():
 
 def registration_available():
     from django.conf import settings
+    from common.wb_transport import simulator_url
 
     # Simulator is forbidden by the production configuration audit.
-    return bool(settings.DEBUG or getattr(settings, "WB_SIMULATOR_URL", "") or legal_launch_ready())
+    return bool(settings.DEBUG or simulator_url() or legal_launch_ready())

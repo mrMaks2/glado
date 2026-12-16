@@ -67,10 +67,18 @@ class LegalAcceptanceTests(TestCase):
                         "password2": "Long-Legal-Password-839!", **accepted_terms()}
 
     @override_settings(DEBUG=False)
+    @patch.dict("os.environ", {"WB_SIMULATOR_URL": ""})
     def test_real_signup_is_closed_before_infrastructure_is_defined(self):
         response = self.client.post("/api/frontend/auth/register/", self.payload, format="json")
         self.assertEqual(response.status_code, 503)
         self.assertFalse(get_user_model().objects.filter(email=self.payload["email"]).exists())
+
+    @override_settings(DEBUG=False)
+    @patch.dict("os.environ", {"WB_SIMULATOR_URL": "http://127.0.0.1:8099", "WB_SIMULATOR_ALLOWED_HOSTS": "127.0.0.1"})
+    def test_isolated_simulator_remains_available_with_production_style_debug_setting(self):
+        response = self.client.get("/api/frontend/legal/")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["registration_available"])
 
     def test_obsolete_or_missing_terms_and_business_attestation_do_not_create_accounts(self):
         for changes in ({"legal_digest": "old"}, {"legal_version": "old"}, {"business_use": False},
