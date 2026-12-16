@@ -58,6 +58,7 @@ services:
     depends_on: {web: {condition: service_healthy}}
   browser:
     <<: *app
+    profiles: [paid-source]
     image: ${BROWSER_IMAGE:?Set immutable browser image}
     command: [celery, -A, glado_project, worker, -l, info, -Q, browser, --concurrency=1, --max-tasks-per-child=5]
     mem_limit: 1536m
