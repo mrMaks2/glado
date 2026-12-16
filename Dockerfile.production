@@ -1,7 +1,5 @@
 FROM python:3.11-slim-trixie AS dependencies
 WORKDIR /app
-ARG VCS_REF=unrecorded
-LABEL org.opencontainers.image.revision=$VCS_REF
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends netcat-openbsd \
@@ -20,6 +18,8 @@ COPY --chown=10001:10001 . .
 RUN mkdir -p /app/staticfiles /app/media /beat && chown -R 10001:10001 /app/staticfiles /app/media /beat \
     && chmod +x entrypoint.sh
 USER 10001:10001
+ARG VCS_REF=unrecorded
+LABEL org.opencontainers.image.revision=$VCS_REF
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["gunicorn", "glado_project.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "2", "--timeout", "120"]
 
@@ -27,6 +27,8 @@ FROM browser-dependencies AS browser
 COPY --chown=10001:10001 . .
 RUN mkdir -p /app/media && chown -R 10001:10001 /app/media && chmod +x entrypoint.sh
 USER 10001:10001
+ARG VCS_REF=unrecorded
+LABEL org.opencontainers.image.revision=$VCS_REF
 ENV CHROME_PATH=/usr/bin/chromium CHROME_HEADLESS=True
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["celery", "-A", "glado_project", "worker", "-Q", "browser", "--concurrency=1", "--max-tasks-per-child=10"]

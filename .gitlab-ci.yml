@@ -12,8 +12,8 @@ release:production-images:
     DOCKER_TLS_CERTDIR: /certs
   script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
-    - docker build --pull -f Dockerfile.production --target runtime -t "$CI_REGISTRY_IMAGE/release:$CI_COMMIT_SHA" .
-    - docker build -f Dockerfile.production --target browser -t "$CI_REGISTRY_IMAGE/browser:$CI_COMMIT_SHA" .
+    - docker build --pull --build-arg VCS_REF="$CI_COMMIT_SHA" -f Dockerfile.production --target runtime -t "$CI_REGISTRY_IMAGE/release:$CI_COMMIT_SHA" .
+    - docker build --build-arg VCS_REF="$CI_COMMIT_SHA" -f Dockerfile.production --target browser -t "$CI_REGISTRY_IMAGE/browser:$CI_COMMIT_SHA" .
     - docker push "$CI_REGISTRY_IMAGE/release:$CI_COMMIT_SHA"
     - docker push "$CI_REGISTRY_IMAGE/browser:$CI_COMMIT_SHA"
     - docker image inspect "$CI_REGISTRY_IMAGE/release:$CI_COMMIT_SHA" "$CI_REGISTRY_IMAGE/browser:$CI_COMMIT_SHA" --format '{{json .RepoDigests}}' > release-images.txt
