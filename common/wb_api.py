@@ -398,7 +398,18 @@ def wb_token_access_profile(token_or_info):
             read_only = decoded["read_only"]
             token_type = decoded["token_type"]
 
-    if token_type in {"personal", "service", "test"}:
+    simulator_fixture = False
+    if token_type == "test" and not isinstance(token_or_info, dict):
+        from common.wb_transport import simulator_url
+        if simulator_url():
+            from wb_simulator.tokens import decode_simulator_token
+            try:
+                decode_simulator_token(token_or_info.wb_api_token, check_expiry=False)
+            except ValueError:
+                pass
+            else:
+                simulator_fixture = True
+    if token_type in {"personal", "service", "test"} and not simulator_fixture:
         auth_error = "Подключение не поддерживается: нужен Базовый токен WB API"
 
     capabilities = []

@@ -2,6 +2,7 @@ import base64
 import json
 from datetime import datetime, timedelta
 from unittest.mock import patch
+from types import SimpleNamespace
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
@@ -52,6 +53,33 @@ def make_wb_token(*, categories=None, read_only=False, acc=1):
 
 
 class WBTokenPermissionTests(TestCase):
+    @patch.dict("os.environ", {"WB_SIMULATOR_URL": "http://127.0.0.1:8099", "WB_SIMULATOR_ALLOWED_HOSTS": "127.0.0.1"})
+    def test_signed_fixture_keeps_demo_features_only_in_the_isolated_simulator(self):
+        from wb_simulator.tokens import issue_token
+        fixture = SimpleNamespace(wb_api_token=issue_token(9001), token_type="test",
+            token_permissions=list(WB_TOKEN_CATEGORY_BITS), token_read_only=False, last_auth_error="")
+        profile = wb_token_access_profile(fixture)
+        self.assertIn("ab_tests", profile["capabilities"])
+        self.assertTrue(profile["data_sync_allowed"])
+
+    @patch.dict("os.environ", {"WB_SIMULATOR_URL": "http://127.0.0.1:8099", "WB_SIMULATOR_ALLOWED_HOSTS": "127.0.0.1"})
+    def test_simulator_mode_does_not_enable_a_real_wb_test_token(self):
+        fixture = SimpleNamespace(wb_api_token=make_wb_token(acc=2), token_type="test",
+            token_permissions=list(WB_TOKEN_CATEGORY_BITS), token_read_only=False, last_auth_error="")
+        self.assertEqual(wb_token_access_profile(fixture)["capabilities"], [])
+        with self.assertRaises(ValidationError):
+            validate_glado_wb_token(fixture.wb_api_token)
+
+    @patch.dict("os.environ", {"WB_SIMULATOR_URL": ""})
+    def test_synthetic_fixture_cannot_enable_features_or_reach_real_wb(self):
+        from wb_simulator.tokens import issue_token
+        from common.wb_transport import wb_transport_url
+        fixture = SimpleNamespace(wb_api_token=issue_token(9001), token_type="test",
+            token_permissions=list(WB_TOKEN_CATEGORY_BITS), token_read_only=False, last_auth_error="")
+        self.assertEqual(wb_token_access_profile(fixture)["capabilities"], [])
+        with self.assertRaises(ValueError):
+            wb_transport_url("https://common-api.wildberries.ru/api/v1/seller-info", fixture.wb_api_token)
+
     def test_full_basic_token_is_accepted_without_service_secret(self):
         info = validate_glado_wb_token(make_wb_token())
 
