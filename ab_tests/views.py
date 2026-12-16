@@ -9,6 +9,7 @@ from workspaces.services import ensure_token_role
 from .models import ABTest
 from .services import (
     ABTestError,
+    ab_test_usage,
     cancel_test,
     complete_test,
     create_test,
@@ -61,7 +62,8 @@ def ab_tests_api(request):
             .filter(token__in=get_accessible_wb_tokens(request.user), archived_at__isnull=False)
             .prefetch_related("variants")[:100]
         ]
-        return JsonResponse(json_safe({"success": True, "tests": active, "archive": archive}))
+        return JsonResponse(json_safe({"success": True, "tests": active, "archive": archive,
+                                       "usage": ab_test_usage(request.user)}))
 
     try:
         data = parse_payload(request)

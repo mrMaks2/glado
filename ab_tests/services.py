@@ -14,14 +14,16 @@ import requests
 from common.wb_transport import simulator_url, wb_download_url, wb_transport_url
 from PIL import Image, UnidentifiedImageError
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Sum
+from django.db.models import Max, Q, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from accounts.entitlements import plan_limit
+from accounts.usage import token_billing_owner
 from common.wb_api import (
     get_user_wb_token,
     is_demo_token,
@@ -713,14 +715,30 @@ def validate_test_configuration(test):
     return test
 
 
+def open_tests_for_owner(owner):
+    """One subscription budget across all cabinets, workspaces and team actors."""
+    return ABTest.objects.filter(
+        Q(token__cabinet__workspace__organization__owner_id=owner.pk)
+        | Q(token__cabinet__isnull=True, token__user_id=owner.pk),
+        archived_at__isnull=True,
+    ).exclude(
+        status__in=(ABTest.STATUS_COMPLETED, ABTest.STATUS_CANCELLED, ABTest.STATUS_FAILED)
+    )
+
+
+def ab_test_usage(user):
+    from workspaces.services import get_primary_workspace_membership
+
+    membership = get_primary_workspace_membership(user)
+    owner = membership.workspace.organization.owner if membership else user
+    limit = plan_limit(owner, "ab_tests", default=0, own_subscription=True)
+    used = open_tests_for_owner(owner).count()
+    return {"scope": "subscription", "used": used, "limit": limit,
+            "remaining": None if limit is None else max(0, limit - used)}
+
+
 def create_test(user, data, *, variant_files=None):
     token = get_token_for_user(user, data.get("token_id"), "WB API Token")
-    tests_limit = plan_limit(user, "ab_tests", default=0, token=token)
-    active_count = ABTest.objects.filter(token=token, archived_at__isnull=True).exclude(
-        status__in=(ABTest.STATUS_COMPLETED, ABTest.STATUS_CANCELLED, ABTest.STATUS_FAILED)
-    ).count()
-    if tests_limit is not None and active_count >= tests_limit:
-        raise ABTestError(f"На текущем тарифе можно одновременно вести не более {tests_limit} A/B-тестов")
 
     name = str(data.get("name") or "").strip()
     nm_id = str(data.get("nm_id") or data.get("nmId") or "").strip()
@@ -761,6 +779,18 @@ def create_test(user, data, *, variant_files=None):
 
     try:
         with transaction.atomic():
+            # Serialize quota check + reservation across different WB tokens.
+            # Validation and WB HTTP calls happen after this transaction commits.
+            owner = token_billing_owner(token)
+            owner = get_user_model().objects.select_for_update().get(pk=owner.pk)
+            tests_limit = plan_limit(owner, "ab_tests", default=0, own_subscription=True)
+            active_count = open_tests_for_owner(owner).count()
+            if tests_limit is not None and active_count >= tests_limit:
+                raise ABTestError(
+                    f"Общий лимит подписки — {tests_limit} незавершённых A/B-тестов на все кабинеты и команду. "
+                    "Завершите или отмените один из тестов, чтобы создать новый.",
+                    details={"scope": "subscription", "limit": tests_limit, "used": active_count},
+                )
             test = ABTest.objects.create(
                 user=user,
                 token=token,
