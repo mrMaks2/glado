@@ -2,7 +2,7 @@ import ipaddress
 import logging
 import re
 import uuid
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, urlencode
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -106,6 +106,8 @@ class TrafficTrackingMiddleware:
         return response
 
     def _get_tracking_context(self, request):
+        if request.headers.get("X-Glado-Analytics-Consent") != "granted":
+            return None
         """Validate that the request was produced by the browser SPA."""
         if request.method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
             return None
@@ -148,7 +150,12 @@ class TrafficTrackingMiddleware:
         if parsed.hostname.lower() not in self._allowed_frontend_hosts(request):
             return None
 
-        return raw_url
+        campaign = {}
+        for key in ('utm_source','utm_medium','utm_campaign','utm_term','utm_content'):
+            value = parse_qs(parsed.query).get(key, [''])[0]
+            if re.fullmatch(r'[A-Za-z0-9._-]{1,80}', value):
+                campaign[key] = value
+        return parsed._replace(query=urlencode(campaign), fragment='').geturl()
 
     def _allowed_frontend_hosts(self, request):
         hosts = set()
@@ -184,9 +191,11 @@ class TrafficTrackingMiddleware:
 
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             return None
+        if parsed.username or parsed.password:
+            return None
         if parsed.hostname.lower() in self._allowed_frontend_hosts(request):
             return None
-        return raw_referrer
+        return parsed._replace(query='', fragment='').geturl()
 
     def _store_initial_tracking_data(self, request, context):
         request.session["visitor_id"] = context["visitor_id"]

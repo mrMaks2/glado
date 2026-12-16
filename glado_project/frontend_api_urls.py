@@ -17,12 +17,13 @@ from unit_economics import action_plan_api
 
 from . import frontend_api
 from accounts.cost_api import resource_cost_report
-from accounts.journey_api import journey_event
+from accounts.journey_api import journey_event, web_vital
 
 app_name = "frontend_api"
 
 urlpatterns = [
     path("journey/events/", journey_event, name="journey_event"),
+    path("journey/vitals/", web_vital, name="web_vital"),
     path("admin/resource-costs/", resource_cost_report, name="resource_costs"),
     path("tools/commercial-plans/", action_plan_api.action_plans_api, name="commercial_plans"),
     path("leftovers/procurement/", procurement_api.procurement_api, name="procurement"),

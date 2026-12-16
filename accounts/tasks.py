@@ -17,3 +17,15 @@ def resource_worker_probe():
     import os
     import socket
     return {"pid": os.getpid(), "host": socket.gethostname()}
+@shared_task
+def cleanup_optional_analytics():
+    """Apply the published retention to usage data, never to billing records."""
+    from datetime import timedelta
+    from django.utils import timezone
+    from accounts.models import ProductJourneyEvent, WebVitalSample, TrafficSource
+    cutoff=timezone.now()-timedelta(days=180)
+    return {
+        'journey':ProductJourneyEvent.objects.filter(day__lt=cutoff.date()).delete()[0],
+        'vitals':WebVitalSample.objects.filter(day__lt=cutoff.date()).delete()[0],
+        'traffic':TrafficSource.objects.filter(last_activity__lt=cutoff).delete()[0],
+    }

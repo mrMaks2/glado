@@ -1,10 +1,13 @@
 from urllib.parse import urlparse
+import os
+import base64
+from cryptography.fernet import Fernet
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 
-PLACEHOLDER_MARKERS = ("replace-with", "changeme", "example.com", "insecure", "secret-key")
+PLACEHOLDER_MARKERS = ("replace-with", "changeme", "example.com", "insecure", "secret-key", "simulator", "testing", "test-only")
 
 
 def looks_placeholder(value):
@@ -17,6 +20,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--require-sentry", action="store_true")
+        parser.add_argument("--commercial", action="store_true", help="Require verified external launch dependencies too")
 
     def handle(self, *args, **options):
         failures = []
@@ -29,6 +33,32 @@ class Command(BaseCommand):
         ]
         if not encryption_keys or any(looks_placeholder(key) for key in encryption_keys):
             failures.append("FIELD_ENCRYPTION_KEYS must contain valid key material")
+        try:
+            for key in encryption_keys:
+                Fernet(key)
+                if len(set(base64.urlsafe_b64decode(key))) < 8:
+                    raise ValueError("Known low-entropy fixture")
+        except (ValueError, TypeError):
+            failures.append("Encryption key format or entropy check failed")
+        if os.getenv('WB_SIMULATOR_URL'):
+            failures.append("WB simulator must be absent in production")
+        if getattr(settings, 'CELERY_TASK_ALWAYS_EAGER', False):
+            failures.append("Celery eager execution must be disabled")
+        if settings.DATABASES['default']['ENGINE'] != 'django.db.backends.postgresql':
+            failures.append("Production requires PostgreSQL")
+        if 'locmem' in settings.CACHES['default']['BACKEND']:
+            failures.append("Production requires shared Redis cache")
+        if options['commercial']:
+            for name in ('WB_CONTRACT_VERIFIED', 'TBANK_SANDBOX_VERIFIED', 'LEGAL_OPERATOR_VERIFIED', 'RESTORE_DRILL_VERIFIED', 'SMTP_DELIVERY_VERIFIED', 'BACKUP_OFFSITE_VERIFIED'):
+                if os.getenv(name) != 'true':
+                    failures.append(f"{name} evidence must be verified before commercial launch")
+            if not getattr(settings, 'PAYMENTS_ENABLED', False):
+                failures.append("PAYMENTS_ENABLED must be enabled for commercial launch")
+            for name in ('TBANK_TERMINAL_KEY', 'TBANK_PASSWORD', 'TBANK_RECEIPT_TAXATION', 'TBANK_RECEIPT_TAX'):
+                if looks_placeholder(getattr(settings, name, '')):
+                    failures.append(f"{name} must be configured")
+            if not getattr(settings, 'EMAIL_HOST', '') or 'smtp.' not in getattr(settings, 'EMAIL_BACKEND', ''):
+                failures.append("A verified SMTP backend is required")
         metrics_token = getattr(settings, "METRICS_TOKEN", "")
         if looks_placeholder(metrics_token) or len(metrics_token) < 24:
             failures.append("METRICS_TOKEN must be a non-placeholder value of at least 24 characters")

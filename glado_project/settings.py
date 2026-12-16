@@ -249,6 +249,10 @@ SUBSCRIPTION_EXPIRY_NOTICE_DAYS = max(
 from celery.schedules import crontab
 
 CELERY_BEAT_SCHEDULE = {
+    'cleanup-optional-analytics-daily': {
+        'task': 'accounts.tasks.cleanup_optional_analytics',
+        'schedule': crontab(hour=3,minute=15),
+    },
     'recover-resource-reservations': {
         'task': 'accounts.tasks.recover_resource_reservations',
         'schedule': 60.0,
@@ -472,7 +476,7 @@ JWT_ACCOUNT_COOKIE_PREFIX = os.getenv('JWT_ACCOUNT_COOKIE_PREFIX', f'{JWT_REFRES
 JWT_REFRESH_COOKIE_SECURE = env_bool('JWT_REFRESH_COOKIE_SECURE', not DEBUG)
 JWT_REFRESH_COOKIE_SAMESITE = os.getenv('JWT_REFRESH_COOKIE_SAMESITE', 'Strict')
 JWT_REFRESH_COOKIE_PATH = '/api/frontend/auth/'
-LEGAL_DOCUMENTS_VERSION = os.getenv('LEGAL_DOCUMENTS_VERSION', '2026-07-18')
+LEGAL_DOCUMENTS_VERSION = os.getenv('LEGAL_DOCUMENTS_VERSION', '2026-12-16')
 WB_SERVICE_SECRET = os.getenv('WB_SERVICE_SECRET', '')
 # A zero budget disables optional external browser work until the owner sets a cap.
 EXTERNAL_MONTHLY_BUDGET_KOPECKS = int(os.getenv('EXTERNAL_MONTHLY_BUDGET_KOPECKS', '0'))

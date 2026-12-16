@@ -1,4 +1,5 @@
 from django import forms
+import hashlib
 from django.contrib.auth import authenticate, get_user_model, password_validation
 from django.db import transaction
 from django.db.models import Q
@@ -97,7 +98,11 @@ class UserRegistrationForm(forms.ModelForm):
         return email
 
     def clean_username(self):
-        username = (self.cleaned_data.get('username') or self.cleaned_data.get('email') or '').strip().lower()
+        # ModelForm cleans username before email. Public signup supplies only
+        # email/password, so cleaned_data['email'] is not available here yet.
+        username = (self.cleaned_data.get('username') or normalize_email(self.data.get('email', ''))).strip().lower()
+        if len(username) > User._meta.get_field('username').max_length:
+            username = 'u-' + hashlib.sha256(username.encode('utf-8')).hexdigest()
         if User.objects.filter(username__iexact=username).exists():
             raise forms.ValidationError('Пользователь с таким логином уже существует')
         return username

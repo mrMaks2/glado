@@ -59,4 +59,9 @@ if [ -n "$django_migrations_table" ]; then
         --tuples-only \
         --command 'SELECT COUNT(*) FROM django_migrations;' >/dev/null
 fi
+if [ "${RESTORE_KEEP_DATABASE:-false}" = "true" ]; then
+    # Explicit disposable drill mode: caller must verify application data and
+    # drop this *_restore_check database afterwards. Never used by the loop.
+    trap - EXIT HUP INT TERM
+fi
 echo "Restore verification succeeded for $latest"

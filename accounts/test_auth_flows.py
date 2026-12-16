@@ -50,6 +50,16 @@ class EmailAuthFlowTests(TestCase):
         payload.update(changes)
         return payload
 
+    def test_public_email_only_signup_supports_multiple_distinct_accounts(self):
+        for index in range(2):
+            address=f'public-signup-{index}@example.test'
+            payload=self.registration_payload(email=address)
+            payload.pop('username')
+            response=self.client.post('/api/frontend/auth/register/',payload,format='json')
+            self.assertEqual(response.status_code,201,response.json())
+            self.assertEqual(User.objects.get(email=address).username,address)
+        self.assertFalse(User.objects.filter(username='').exists())
+
     def link_data(self, message):
         link = re.search(r"https://[^\s]+", message.body).group(0)
         query = parse_qs(urlparse(link).query)

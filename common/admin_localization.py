@@ -69,6 +69,8 @@ MODEL_LABELS = {
 
 
 FIELD_LABELS = {
+    "ad_spend_source": "Источник расходов на рекламу",
+    "source_fingerprint": "Отпечаток исходных данных",
     "id": "ID",
     "accepted_at": "Дата принятия",
     "accepted_by": "Принял приглашение",

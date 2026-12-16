@@ -882,13 +882,9 @@ def verify_email_api(request):
         if accepted_memberships
         else "Email подтверждён и сохранён."
     )
-    return JsonResponse(
-        {
-            "success": True,
-            "message": message,
-            "joined_workspaces": len(accepted_memberships),
-        }
-    )
+    from accounts.journey import record_server_event
+    record_server_event(user, "email_verified", request=request)
+    return JsonResponse({"success": True, "message": message, "joined_workspaces": len(accepted_memberships)})
 
 
 @api_view(["POST"])

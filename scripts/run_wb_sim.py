@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -71,6 +72,7 @@ def main():
     parser.add_argument("--frontend-port", type=int, default=4183)
     parser.add_argument("--sim-port", type=int, default=8099)
     parser.add_argument("--database-template", type=Path, help="Copy a previous isolated DB for faster repeat runs; source remains unchanged")
+    parser.add_argument("--run-id", help="Named isolated preview directory; never a production environment")
     args = parser.parse_args()
     frontend = args.frontend.resolve()
     if not Path(args.node).is_file() or not (frontend / "node_modules/vite/bin/vite.js").is_file():
@@ -81,7 +83,9 @@ def main():
                 check.bind(("127.0.0.1", port))
             except OSError:
                 parser.error(f"Port {port} is already in use. Choose another port.")
-    name = datetime.now().strftime("run-%Y%m%d-%H%M%S-%f") if args.test else "development"
+    if args.run_id and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,80}", args.run_id):
+        parser.error("run-id must be a short lowercase sandbox identifier")
+    name = args.run_id or (datetime.now().strftime("run-%Y%m%d-%H%M%S-%f") if args.test else "development")
     run_dir = ROOT / ".wb-sim" / name
     run_dir.mkdir(parents=True, exist_ok=True)
     if args.database_template:

@@ -23,7 +23,12 @@ for name, value in defaults.items():
     os.environ.setdefault(name, value)
 os.environ["S3_ENABLED"] = "False"
 os.environ["SENTRY_DSN"] = ""
-os.environ["EMAIL_BACKEND"] = "django.core.mail.backends.locmem.EmailBackend"
+if os.getenv("WB_SIMULATOR_SMTP_CAPTURE") == "1":
+    if os.getenv("EMAIL_HOST") != "smtp-capture" or os.getenv("EMAIL_PORT") != "1025":
+        raise RuntimeError("Simulator SMTP is restricted to the isolated capture server")
+    os.environ["EMAIL_BACKEND"] = "django.core.mail.backends.smtp.EmailBackend"
+else:
+    os.environ["EMAIL_BACKEND"] = "django.core.mail.backends.locmem.EmailBackend"
 if os.environ["USE_SQLITE_DATABASE"].lower() not in {"true", "1", "yes", "on"}:
     if (os.getenv("WB_SIMULATOR_ALLOW_POSTGRES") != "1"
             or os.getenv("DB_NAME") != "glado_sim" or os.getenv("DB_USER") != "glado_sim"):

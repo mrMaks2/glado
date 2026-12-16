@@ -1,9 +1,9 @@
 """Explicit transport seam: real WB by default, isolated simulator when enabled."""
 
 import os
+import json
+import base64
 from urllib.parse import urlsplit, urlunsplit
-
-from wb_simulator.tokens import decode_simulator_token
 
 WB_HOSTS = frozenset({
     "common-api.wildberries.ru", "content-api.wildberries.ru",
@@ -31,6 +31,9 @@ def wb_transport_url(url, token_value=""):
     base = simulator_url()
     parsed = urlsplit(url)
     if base:
+        # Simulator controllers and their signing fixtures are absent from the
+        # production image. Import only in an explicitly isolated environment.
+        from wb_simulator.tokens import decode_simulator_token
         if token_value:
             # Real credentials must never be sent to the test server.
             decode_simulator_token(token_value, check_expiry=False)
@@ -42,11 +45,13 @@ def wb_transport_url(url, token_value=""):
     # The JWT issuer is encoded; detect it as well as the signature marker.
     if token_value:
         try:
-            decode_simulator_token(token_value, check_expiry=False)
-        except ValueError:
+            encoded = str(token_value).split('.')[1]
+            payload = json.loads(base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)))
+        except (ValueError, IndexError, UnicodeError, TypeError):
             pass
         else:
-            raise ValueError("Simulator credentials cannot be used against real WB")
+            if isinstance(payload,dict) and payload.get('iss') == 'glado-wb-simulator':
+                raise ValueError("Simulator credentials cannot be used against real WB")
     return url
 
 

@@ -162,7 +162,7 @@ def dispatch(state, cabinet, method, path, query, body, headers):
             if media_type not in extensions or not content:
                 raise ValueError("Unsupported or empty media file")
             asset_path = f"/media/{article}-{hashlib.sha256(content).hexdigest()[:16]}{extensions[media_type]}"
-            origin = os.getenv("WB_SIMULATOR_PUBLIC_URL", f"http://{headers['Host']}").rstrip("/")
+            origin = (os.getenv("WB_SIMULATOR_PUBLIC_URL") or f"http://{headers['Host']}").rstrip("/")
             photo = {"big": origin + asset_path, "c516x688": origin + asset_path}
             number = int(headers.get("X-Photo-Number", 1))
             if not 1 <= number <= 30:

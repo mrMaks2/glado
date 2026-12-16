@@ -29,11 +29,22 @@ x-app: &app
     S3_ENABLED: "False"
     SECURE_SSL_REDIRECT: "False"
     ALLOWED_HOSTS: localhost,127.0.0.1,web
-    EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
+    WB_SIMULATOR_SMTP_CAPTURE: '1'
+    EMAIL_BACKEND: django.core.mail.backends.smtp.EmailBackend
+    EMAIL_HOST: smtp-capture
+    EMAIL_PORT: '1025'
+    EMAIL_USE_TLS: 'False'
+    FRONTEND_URL: http://127.0.0.1:4183
   networks: [sandbox]
   volumes: [sim-artifacts:/artifacts]
 
 services:
+  smtp-capture:
+    build:
+      context: .
+      dockerfile: wb_simulator/smtp.Dockerfile
+    command: [python, /app/smtp_capture.py]
+    networks: [sandbox]
   db:
     image: postgres:15-alpine
     environment:
@@ -64,7 +75,7 @@ services:
       WB_SIMULATOR_PUBLIC_URL: http://127.0.0.1:8099
     volumes: [sim-wb-state:/state]
     ports: ["127.0.0.1:8099:8099"]
-    networks: [sandbox]
+    networks: [sandbox, preview]
     healthcheck:
       test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8099/health/', timeout=2)"]
       interval: 3s
@@ -89,17 +100,24 @@ services:
     command: [celery, -A, glado_project, worker, --loglevel=info, --concurrency=2, -Q, "browser,api,stats,long,automation"]
     depends_on:
       web: {condition: service_healthy}
+  beat:
+    <<: *app
+    command: [python, scripts/run_single_beat.py]
+    volumes: [sim-beat:/beat]
+    depends_on:
+      web: {condition: service_healthy}
   frontend:
     build:
       context: ${GLADO_FRONTEND_PATH:-../glado-frontend}
     environment:
       BACKEND_ORIGIN: http://web:8000
     ports: ["127.0.0.1:4183:80"]
-    networks: [sandbox]
+    networks: [sandbox, preview]
     depends_on:
       web: {condition: service_healthy}
 
 networks:
+  preview: {}
   sandbox:
     internal: true
 
@@ -107,3 +125,4 @@ volumes:
   sim-postgres:
   sim-wb-state:
   sim-artifacts:
+  sim-beat:

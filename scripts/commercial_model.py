@@ -151,7 +151,7 @@ def main():
         'p95': 'Hypothesis, not a measured percentile',
         'wb_api_fee': 'Unknown, excluded explicitly; add confirmed invoice before launch'}
     summary['owner_compensation']='User instruction: no imputed wage or assumed personal contributions; income is the cash residual after business expenses'
-    summary['tax_model']='Confirmed IP USN income; 6% standard rate scenario, no employees, 2026 insurance. Verify regional rate, VAT and all IP activities. Monthly reserves are not a tax return.'
+    summary['tax_model']=f"Confirmed IP USN income; 6% standard rate scenario, no employees, {inputs['tax_year']} insurance. Verify regional rate, VAT and all IP activities. Monthly reserves are not a tax return."
     (args.output/'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     lines = ['# Расчёт экономики', '', 'Все суммы — допущения, не счета. Неизвестная плата WB API исключена и блокирует окончательный вывод.', '',
              '| Клиенты | Выручка | Денежный результат | Доступный доход владельца | Часы поддержки |', '| ---: | ---: | ---: | ---: | ---: |']
@@ -162,7 +162,7 @@ def main():
               f"Пиковый кассовый разрыв: {summary['max_cash_gap_before_initial_funding']} ₽.",
               f"Минимальный вклад клиента по сценариям: {summary['minimum_client_contribution']} ₽.",
               'По указанию владельца условная зарплата и личные вложения не вычитаются. Отрицательный остаток — дефицит бизнеса, а не отрицательная зарплата.',
-              'Учтён резерв обязательных взносов ИП за 2026 год и их уменьшение УСН без двойного вычитания. НДС/региональная ставка/прочие доходы ИП требуют уточнения; варианты НДС 0% и 5% даны отдельно.',
+              f"Учтён резерв обязательных взносов ИП за {inputs['tax_year']} год и их уменьшение УСН без двойного вычитания. НДС/региональная ставка/прочие доходы ИП требуют уточнения; варианты НДС 0% и 5% даны отдельно.",
               '1000 клиентов — расчёт стоимости, не подтверждение мощности или возможности обслуживания одним владельцем.']
     (args.output/'RESULTS.md').write_text('\n'.join(lines)+'\n', encoding='utf-8')
     try:

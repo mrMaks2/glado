@@ -174,6 +174,8 @@ def activate_subscription(payment):
         effective_at=now,
         details={"end_date": end_date.isoformat(), "amount": str(payment.amount)},
     )
+    from accounts.journey import record_server_event
+    record_server_event(payment.user, "renewal" if payment.action == "renew" else "payment_succeeded")
     return payment
 
 

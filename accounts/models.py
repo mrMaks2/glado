@@ -143,15 +143,31 @@ class ExternalBudget(models.Model):
 
 
 class ProductJourneyEvent(models.Model):
-    user = models.ForeignKey(AuthUser, on_delete=models.CASCADE)
-    workspace = models.ForeignKey('workspaces.Workspace', on_delete=models.CASCADE)
+    user = models.ForeignKey(AuthUser, on_delete=models.CASCADE, null=True, blank=True)
+    workspace = models.ForeignKey('workspaces.Workspace', on_delete=models.CASCADE, null=True, blank=True)
     event = models.CharField(max_length=40)
     day = models.DateField()
     first_seen_at = models.DateTimeField(auto_now_add=True)
     is_demo = models.BooleanField(default=False)
+    source = models.CharField(max_length=8, default="client")
+    visit_hash = models.CharField(max_length=64, blank=True, default="")
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=['user', 'workspace', 'event', 'day'], name='unique_daily_journey_event')]
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'workspace', 'event', 'day'], name='unique_daily_journey_event'),
+            models.UniqueConstraint(fields=['visit_hash', 'event', 'day'], condition=models.Q(user__isnull=True) & ~models.Q(visit_hash=""), name='unique_public_journey_event'),
+            models.UniqueConstraint(fields=['user', 'event', 'day'], condition=models.Q(user__isnull=False, workspace__isnull=True), name='unique_account_journey_event'),
+        ]
+
+
+class WebVitalSample(models.Model):
+    sample_id = models.CharField(max_length=96)
+    metric = models.CharField(max_length=3, choices=[('LCP','LCP'),('INP','INP'),('CLS','CLS')])
+    value = models.FloatField()
+    device = models.CharField(max_length=7, choices=[('mobile','mobile'),('desktop','desktop')])
+    day = models.DateField(db_index=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['sample_id','metric'], name='unique_web_vital_sample')]
 
 
 class TrafficSource(models.Model):

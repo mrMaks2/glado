@@ -1,4 +1,5 @@
 from io import StringIO
+from cryptography.fernet import Fernet
 
 from django.contrib import admin
 from django.core.management import call_command
@@ -41,11 +42,14 @@ class AdminLocalizationTests(SimpleTestCase):
 
 
 class ProductionConfigAuditTests(SimpleTestCase):
+    audit_key = Fernet.generate_key().decode()
     secure_settings = {
         "DEBUG": False,
         "SECRET_KEY": "x" * 64,
-        "FIELD_ENCRYPTION_KEYS": ["valid-fernet-key-material-value"],
-        "FIELD_ENCRYPTION_KEY": ["valid-fernet-key-material-value"],
+        "FIELD_ENCRYPTION_KEYS": [audit_key],
+        "FIELD_ENCRYPTION_KEY": [audit_key],
+        "DATABASES": {"default":{"ENGINE":"django.db.backends.postgresql","NAME":"audit_only"}},
+        "CACHES": {"default":{"BACKEND":"django_redis.cache.RedisCache","LOCATION":"redis://localhost:6379/1"}},
         "METRICS_TOKEN": "m" * 32,
         "SENTRY_DSN": "https://public@example.invalid/1",
         "ALLOWED_HOSTS": ["stg.glado.systems"],
