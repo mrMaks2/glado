@@ -28,7 +28,10 @@ values = {
     'FRONTEND_URL': 'https://www.glado.systems', 'CSRF_TRUSTED_ORIGINS': 'https://www.glado.systems',
     'PAYMENTS_ENABLED': 'False', 'PARSER_BILLING_CAP_VERIFIED': 'False', 'S3_ENABLED': 'False',
     'EMAIL_BACKEND': 'django.core.mail.backends.smtp.EmailBackend', 'EMAIL_HOST': '',
-    'SUPPORT_EMAIL': 'shpakovmaks@gmail.com', 'MONITORING_WB_METRICS_ENABLED': 'true',
+    'LEGAL_OPERATOR_VERIFIED': 'False', 'PD_OPERATOR_NOTICE_VERIFIED': 'False',
+    'DATA_LOCALIZATION_VERIFIED': 'False', 'DATA_RETENTION_VERIFIED': 'False',
+    'PUBLIC_DATA_ACCESS_VERIFIED': 'False', 'ERROR_REPORTING_VERIFIED': 'False',
+    'MONITORING_WB_METRICS_ENABLED': 'true',
 }
 db = {'POSTGRES_DB':'glado','POSTGRES_USER':'glado_admin','POSTGRES_PASSWORD':secrets.token_urlsafe(36),
       'APP_DB_USER':'glado_app','APP_DB_PASSWORD':password}

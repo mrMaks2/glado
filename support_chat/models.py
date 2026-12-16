@@ -29,6 +29,7 @@ class SupportConversation(models.Model):
         db_index=True,
     )
     last_message_at = models.DateTimeField(db_index=True)
+    legal_hold = models.BooleanField(default=False, verbose_name="Сохранить для спора или расследования")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

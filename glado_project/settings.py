@@ -249,6 +249,10 @@ SUBSCRIPTION_EXPIRY_NOTICE_DAYS = max(
 from celery.schedules import crontab
 
 CELERY_BEAT_SCHEDULE = {
+    'cleanup-closed-support-daily': {
+        'task': 'accounts.tasks.cleanup_closed_support',
+        'schedule': crontab(hour=3, minute=20),
+    },
     'cleanup-optional-analytics-daily': {
         'task': 'accounts.tasks.cleanup_optional_analytics',
         'schedule': crontab(hour=3,minute=15),
@@ -476,26 +480,34 @@ JWT_ACCOUNT_COOKIE_PREFIX = os.getenv('JWT_ACCOUNT_COOKIE_PREFIX', f'{JWT_REFRES
 JWT_REFRESH_COOKIE_SECURE = env_bool('JWT_REFRESH_COOKIE_SECURE', not DEBUG)
 JWT_REFRESH_COOKIE_SAMESITE = os.getenv('JWT_REFRESH_COOKIE_SAMESITE', 'Strict')
 JWT_REFRESH_COOKIE_PATH = '/api/frontend/auth/'
-LEGAL_DOCUMENTS_VERSION = os.getenv('LEGAL_DOCUMENTS_VERSION', '2026-12-16')
-WB_SERVICE_SECRET = os.getenv('WB_SERVICE_SECRET', '')
+LEGAL_DOCUMENTS_VERSION = '2026-12-16.2'
+# Evidence belongs to the actual deployment, never to the source-code checklist.
+LEGAL_OPERATOR_VERIFIED = env_bool('LEGAL_OPERATOR_VERIFIED')
+PD_OPERATOR_NOTICE_VERIFIED = env_bool('PD_OPERATOR_NOTICE_VERIFIED')
+DATA_LOCALIZATION_VERIFIED = env_bool('DATA_LOCALIZATION_VERIFIED')
+DATA_RETENTION_VERIFIED = env_bool('DATA_RETENTION_VERIFIED')
+PUBLIC_DATA_ACCESS_VERIFIED = env_bool('PUBLIC_DATA_ACCESS_VERIFIED')
 # A zero budget disables optional external browser work until the owner sets a cap.
 EXTERNAL_MONTHLY_BUDGET_KOPECKS = int(os.getenv('EXTERNAL_MONTHLY_BUDGET_KOPECKS', '0'))
 PARSER_RUN_RESERVE_KOPECKS = int(os.getenv('PARSER_RUN_RESERVE_KOPECKS', '2000'))
 PARSER_BILLING_CAP_VERIFIED = os.getenv('PARSER_BILLING_CAP_VERIFIED', 'False').lower() == 'true'
 
 SENTRY_DSN = os.getenv('SENTRY_DSN', '')
-if SENTRY_DSN:
+ERROR_REPORTING_VERIFIED = env_bool('ERROR_REPORTING_VERIFIED')
+if SENTRY_DSN and ERROR_REPORTING_VERIFIED:
     import sentry_sdk
     from sentry_sdk.integrations.celery import CeleryIntegration
     from sentry_sdk.integrations.django import DjangoIntegration
+    from common.error_reporting import scrub_error_event
 
     sentry_sdk.init(
         dsn=SENTRY_DSN,
         integrations=[DjangoIntegration(), CeleryIntegration()],
         environment=os.getenv('SENTRY_ENVIRONMENT', 'development'),
         release=os.getenv('APP_RELEASE', ''),
-        traces_sample_rate=float(os.getenv('SENTRY_TRACES_SAMPLE_RATE', '0.05')),
+        traces_sample_rate=0,
         send_default_pii=False,
+        before_send=scrub_error_event,
     )
 
 LOGGING = {

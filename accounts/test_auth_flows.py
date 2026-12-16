@@ -13,6 +13,7 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import Subscription, UserProfile
+from accounts.legal import public_manifest
 from workspaces.models import Membership, Organization, WorkspaceInvitation
 from workspaces.services import get_or_create_personal_workspace
 
@@ -21,6 +22,7 @@ User = get_user_model()
 STRONG_PASSWORD = "Strong-pass-739!"
 NEW_PASSWORD = "Another-pass-852!"
 AUTH_TEST_SETTINGS = {
+    "DEBUG": True,
     "EMAIL_BACKEND": "django.core.mail.backends.locmem.EmailBackend",
     "DEFAULT_FROM_EMAIL": "GlaDO <noreply@example.test>",
     "FRONTEND_URL": "https://frontend.example.test",
@@ -46,6 +48,9 @@ class EmailAuthFlowTests(TestCase):
             "password": STRONG_PASSWORD,
             "password2": STRONG_PASSWORD,
             "user_agreement": True,
+            "business_use": True,
+            "legal_version": public_manifest()["version"],
+            "legal_digest": public_manifest()["digest"],
         }
         payload.update(changes)
         return payload

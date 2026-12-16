@@ -838,7 +838,7 @@ class WBDOMDiagnosticTaskTests(TestCase):
 
 
 class WBDOMDiagnosticAPITests(TestCase):
-    run_url = "/api/frontend/tools/parser-diagnostics/run/"
+    run_url = "/api/frontend/tools/public-data-check/run/"
 
     def setUp(self):
         self.client = APIClient()
@@ -918,7 +918,7 @@ class WBDOMDiagnosticAPITests(TestCase):
     def test_task_report_cannot_be_read_by_another_superuser(self, _cache_get_mock, async_result_mock):
         self.client.force_authenticate(self.superuser)
 
-        response = self.client.get("/api/frontend/tools/parser-diagnostics/tasks/unknown/")
+        response = self.client.get("/api/frontend/tools/public-data-check/tasks/unknown/")
 
         self.assertEqual(response.status_code, 404)
         async_result_mock.assert_not_called()
@@ -933,7 +933,7 @@ class WBDOMDiagnosticAPITests(TestCase):
             result={"success": True, "dom_opened": True, "attempts": [{"page_state": "product_cards_found"}]},
         )
 
-        response = self.client.get("/api/frontend/tools/parser-diagnostics/tasks/task-123/")
+        response = self.client.get("/api/frontend/tools/public-data-check/tasks/task-123/")
 
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["report"]["dom_opened"])

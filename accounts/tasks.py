@@ -17,6 +17,21 @@ def resource_worker_probe():
     import os
     import socket
     return {"pid": os.getpid(), "host": socket.gethostname()}
+
+
+@shared_task
+def cleanup_closed_support():
+    """Remove resolved old support content; never touch accounts or payments."""
+    from django.utils import timezone
+    from support_chat.models import SupportConversation
+    now = timezone.now()
+    try:
+        cutoff = now.replace(year=now.year - 3)
+    except ValueError:
+        cutoff = now.replace(year=now.year - 3, day=28)
+    return SupportConversation.objects.filter(status="resolved", legal_hold=False, last_message_at__lt=cutoff,
+                                               updated_at__lt=cutoff).delete()[0]
+
 @shared_task
 def cleanup_optional_analytics():
     """Apply the published retention to usage data, never to billing records."""

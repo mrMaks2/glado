@@ -34,9 +34,6 @@ class UserWBTokenManager(models.Manager):
 class UserWBToken(models.Model):
     TOKEN_TYPE_CHOICES = [
         ("basic", "Basic Token"),
-        ("test", "Test Token"),
-        ("personal", "Personal Token"),
-        ("service", "Service Token"),
         ("unknown", "Не определён"),
     ]
     INITIAL_SYNC_STATUS_CHOICES = [

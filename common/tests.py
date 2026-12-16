@@ -52,6 +52,7 @@ class ProductionConfigAuditTests(SimpleTestCase):
         "CACHES": {"default":{"BACKEND":"django_redis.cache.RedisCache","LOCATION":"redis://localhost:6379/1"}},
         "METRICS_TOKEN": "m" * 32,
         "SENTRY_DSN": "https://public@example.invalid/1",
+        "ERROR_REPORTING_VERIFIED": True,
         "ALLOWED_HOSTS": ["stg.glado.systems"],
         "SECURE_SSL_REDIRECT": True,
         "SESSION_COOKIE_SECURE": True,

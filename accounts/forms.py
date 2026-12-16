@@ -51,6 +51,16 @@ class UserLoginForm(forms.Form):
         return super().clean(*args, **kwargs)
 
 class UserRegistrationForm(forms.ModelForm):
+    legal_version = forms.CharField(widget=forms.HiddenInput)
+    legal_digest = forms.CharField(widget=forms.HiddenInput)
+    business_use = forms.BooleanField(required=True, label='Предпринимательская цель и полномочия')
+
+    def clean(self):
+        data = super().clean()
+        from .legal import validate_acceptance
+        validate_acceptance(data)
+        return data
+
     email = forms.EmailField(label='Электронная почта',
                              required=True,
                              widget=forms.EmailInput(attrs={

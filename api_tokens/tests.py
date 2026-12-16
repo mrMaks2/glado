@@ -61,7 +61,7 @@ class WBTokenPermissionTests(TestCase):
         self.assertEqual(info["missing_categories"], [])
 
     def test_personal_token_is_rejected_for_cloud_service(self):
-        with self.assertRaisesMessage(ValidationError, "Базовый или Сервисный"):
+        with self.assertRaisesMessage(ValidationError, "Базовый токен"):
             validate_glado_wb_token(make_wb_token(acc=3))
 
     def test_basic_token_headers_never_include_service_secret(self):
@@ -88,18 +88,23 @@ class WBTokenPermissionTests(TestCase):
 
         self.assertEqual(basic["token_type"], "basic")
         self.assertEqual(basic["interval"], 1800)
-        self.assertLess(personal["interval"], basic["interval"])
+        self.assertEqual(personal["interval"], basic["interval"])
 
     @override_settings(WB_SERVICE_SECRET="server-held-test-secret")
-    def test_registered_service_secret_cannot_be_overridden_by_callers(self):
+    def test_legacy_service_setting_never_enables_partner_credentials_or_limits(self):
         headers = wb_authorization_headers(make_wb_token(), {"x-client-secret": "untrusted"})
-        self.assertEqual(headers['X-Client-Secret'], 'server-held-test-secret')
+        self.assertNotIn('X-Client-Secret', headers)
         self.assertNotIn('x-client-secret', headers)
         context = wb_rate_limit_context('https://content-api.wildberries.ru/content/v2/get/cards/list', make_wb_token())
-        self.assertEqual(context['interval'], 0.6)
+        self.assertEqual(context['interval'], 1800)
 
-    def test_service_token_is_supported(self):
-        self.assertEqual(validate_glado_wb_token(make_wb_token(acc=4))['token_type'], 'service')
+    def test_service_token_is_rejected_at_signup_and_at_request_time(self):
+        for token_type in (2, 3, 4):
+            with self.subTest(token_type=token_type):
+                with self.assertRaises(ValidationError):
+                    validate_glado_wb_token(make_wb_token(acc=token_type))
+                with self.assertRaises(ValidationError):
+                    wb_authorization_headers(make_wb_token(acc=token_type))
 
     def test_read_only_token_is_rejected(self):
         with self.assertRaisesMessage(ValidationError, "Read Only"):

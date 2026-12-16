@@ -21,6 +21,7 @@ class UserProfile(models.Model):
     agreement_accepted_at = models.DateTimeField(null=True, blank=True, verbose_name='Документы приняты')
     agreement_ip = models.GenericIPAddressField(null=True, blank=True, verbose_name='IP принятия документов')
     agreement_user_agent = models.TextField(blank=True, default='', verbose_name='User-Agent принятия документов')
+    agreement_snapshot = models.JSONField(default=dict, blank=True, editable=False, verbose_name='Принятые условия')
 
     class Meta:
         verbose_name = "Профиль пользователя"

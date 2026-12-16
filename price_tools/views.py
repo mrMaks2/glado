@@ -46,7 +46,7 @@ def wb_dom_diagnostic_run_api(request):
         cache.set(f"wb-dom-diagnostic-owner:{task.id}", request.user.id, timeout=3600)
     except OperationalError:
         return JsonResponse(
-            {"success": False, "error": "Очередь DOM-парсера временно недоступна", "code": "queue_unavailable"},
+            {"success": False, "error": "Очередь проверки витрины временно недоступна", "code": "queue_unavailable"},
             status=503,
         )
     except (ValidationError, ValueError) as exc:
@@ -67,7 +67,7 @@ def wb_dom_diagnostic_task_api(request, task_id):
             {
                 "success": False,
                 "task_status": "failure",
-                "error": str(task.result or "DOM-парсер завершился с ошибкой")[:2000],
+                "error": str(task.result or "Проверка витрины завершилась с ошибкой")[:2000],
                 "code": "parser_diagnostic_failed",
             },
             status=502,
@@ -131,7 +131,7 @@ def repricer_run_api(request):
         )
         cache.set(f"repricer-task-owner:{task.id}", request.user.id, timeout=3600)
     except OperationalError:
-        return JsonResponse({"success": False, "error": "Очередь DOM-парсера временно недоступна", "code": "queue_unavailable"}, status=503)
+        return JsonResponse({"success": False, "error": "Очередь проверки витрины временно недоступна", "code": "queue_unavailable"}, status=503)
     except (ValidationError, ValueError) as exc:
         return JsonResponse({"success": False, "error": str(exc)}, status=400)
     return JsonResponse({"success": True, "task_id": task.id, "status": "pending", "source_priority": ["wb_dom", "wb_prices_api"]}, status=202)
@@ -146,7 +146,7 @@ def repricer_task_api(request, task_id):
     if task.state == "SUCCESS":
         return JsonResponse(json_safe({"task_status": "success", **(task.result or {})}))
     if task.state == "FAILURE":
-        return JsonResponse({"success": False, "task_status": "failure", "error": "DOM-парсер завершился с ошибкой", "code": "parser_failed"}, status=502)
+        return JsonResponse({"success": False, "task_status": "failure", "error": "Проверка витрины завершилась с ошибкой", "code": "parser_failed"}, status=502)
     return JsonResponse({"success": True, "task_status": "pending", "progress": "Открываем страницы WB и читаем DOM"})
 
 

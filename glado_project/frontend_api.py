@@ -28,6 +28,8 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.forms import UserLoginForm, UserRegistrationForm
+from accounts.legal import (acceptance_snapshot, legal_launch_ready, public_manifest,
+                            registration_available, validate_acceptance)
 from accounts.entitlements import get_entitlement_context, has_entitlement, plan_limit
 from accounts.identity import user_avatar_initial, user_display_name
 from accounts.models import Subscription, UserProfile
@@ -567,6 +569,8 @@ def serialize_payment(payment):
             "reconciliation_reason": payment.reconciliation_reason,
             "created_at": payment.created_at,
             "updated_at": payment.updated_at,
+            "contract_version": payment.contract_snapshot.get("version"),
+            "contract_digest": payment.contract_snapshot.get("digest"),
         }
     )
 
@@ -737,9 +741,20 @@ def bootstrap(request):
                 "tokens": serialize_tokens(request.user),
                 "options": get_base_options(request.user),
                 "plans": public_plan_catalog(),
+                "legal": public_manifest(),
+                "registration_available": registration_available(),
             }
         )
     )
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def legal_documents_api(request):
+    response = JsonResponse({"success": True, "legal": public_manifest(),
+                             "registration_available": registration_available()})
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 @api_view(["POST"])
@@ -784,6 +799,8 @@ def login_api(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def register_api(request):
+    if not registration_available():
+        return json_error("Регистрация временно закрыта: подготовка обработки данных ещё не завершена.", status=503)
     data = parse_payload(request)
     form = UserRegistrationForm(data)
     if not form.is_valid():
@@ -795,6 +812,15 @@ def register_api(request):
     try:
         with transaction.atomic():
             new_user = form.save()
+            profile = new_user.profile
+            profile.agreement_version = public_manifest()["version"]
+            profile.agreement_accepted_at = timezone.now()
+            profile.agreement_ip = request.META.get("REMOTE_ADDR") or None
+            profile.agreement_user_agent = (request.META.get("HTTP_USER_AGENT") or "")[:1000]
+            profile.agreement_snapshot = acceptance_snapshot(request)
+            profile.agreement_snapshot["acceptance"]["actor_id"] = new_user.pk
+            profile.save(update_fields=["agreement_version", "agreement_accepted_at", "agreement_ip",
+                                        "agreement_user_agent", "agreement_snapshot"])
             try:
                 send_email_verification(new_user)
             except Exception as exc:
@@ -810,20 +836,6 @@ def register_api(request):
         mark_visitor_converted(request, new_user)
     except DatabaseError as exc:
         logger.info("Traffic conversion mark failed on registration: %s", exc)
-
-    profile = new_user.profile
-    profile.agreement_version = settings.LEGAL_DOCUMENTS_VERSION
-    profile.agreement_accepted_at = timezone.now()
-    profile.agreement_ip = request.META.get("REMOTE_ADDR") or None
-    profile.agreement_user_agent = (request.META.get("HTTP_USER_AGENT") or "")[:1000]
-    profile.save(
-        update_fields=[
-            "agreement_version",
-            "agreement_accepted_at",
-            "agreement_ip",
-            "agreement_user_agent",
-        ]
-    )
 
     return JsonResponse(
         {
@@ -2229,7 +2241,10 @@ def payments_profile_api(request):
                 "success": True,
                 "subscription": serialize_subscription(billing_user),
                 "catalog_version": CATALOG_VERSION,
-                "checkout_enabled": bool(settings.PAYMENTS_ENABLED and settings.TBANK_RECEIPT_TAXATION and settings.TBANK_RECEIPT_TAX),
+                "checkout_enabled": bool(legal_launch_ready() and settings.PAYMENTS_ENABLED
+                                         and settings.TBANK_RECEIPT_TAXATION and settings.TBANK_RECEIPT_TAX
+                                         and settings.TBANK_TERMINAL_KEY and settings.TBANK_PASSWORD),
+                "legal": public_manifest(),
                 "usage": usage_summary(billing_user),
                 "effective_limits": get_entitlement_context(billing_user, own_subscription=True).limits,
                 "payments": [serialize_payment(payment) for payment in payments],
@@ -2255,12 +2270,16 @@ def payments_profile_api(request):
 @api_view(["POST"])
 @permission_classes([HasBillingAccess])
 def create_payment_api(request):
-    if not (settings.PAYMENTS_ENABLED and settings.TBANK_TERMINAL_KEY and settings.TBANK_PASSWORD
+    if not (legal_launch_ready() and settings.PAYMENTS_ENABLED and settings.TBANK_TERMINAL_KEY and settings.TBANK_PASSWORD
             and settings.TBANK_RECEIPT_TAXATION and settings.TBANK_RECEIPT_TAX):
         return JsonResponse({"success": False, "code": "payment_configuration_required",
             "error": "Оплата временно недоступна. Настройка платёжного подключения ещё не завершена."}, status=503)
     billing_user = workspace_billing_user(request.user)
     data = parse_payload(request)
+    try:
+        validate_acceptance(data)
+    except ValidationError as exc:
+        return json_error(exc.messages[0], status=409)
     plan_type = data.get("plan_type")
     if plan_type not in PaymentModel.SUBSCRIPTION_PLANS:
         return json_error("Неверный тип подписки")
@@ -2280,6 +2299,9 @@ def create_payment_api(request):
         previous_plan=quote["previous_plan"],
         period_start=quote["effective_at"],
         period_end=quote["period_end"],
+        contract_snapshot=acceptance_snapshot(request, plan={"key": plan_type, **plan,
+            "quoted_amount": str(quote["amount"]), "action": quote["action"],
+            "period_start": quote["effective_at"].isoformat(), "period_end": quote["period_end"].isoformat()}),
         status="NEW",
     )
 

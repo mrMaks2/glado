@@ -49,9 +49,14 @@ class Command(BaseCommand):
         if 'locmem' in settings.CACHES['default']['BACKEND']:
             failures.append("Production requires shared Redis cache")
         if options['commercial']:
-            for name in ('WB_CONTRACT_VERIFIED', 'TBANK_SANDBOX_VERIFIED', 'LEGAL_OPERATOR_VERIFIED', 'RESTORE_DRILL_VERIFIED', 'SMTP_DELIVERY_VERIFIED', 'BACKUP_OFFSITE_VERIFIED'):
+            for name in ('TBANK_SANDBOX_VERIFIED', 'LEGAL_OPERATOR_VERIFIED', 'PD_OPERATOR_NOTICE_VERIFIED',
+                         'DATA_LOCALIZATION_VERIFIED', 'DATA_RETENTION_VERIFIED', 'RESTORE_DRILL_VERIFIED',
+                         'SMTP_DELIVERY_VERIFIED', 'BACKUP_OFFSITE_VERIFIED'):
                 if os.getenv(name) != 'true':
                     failures.append(f"{name} evidence must be verified before commercial launch")
+            from accounts.legal import legal_launch_ready
+            if not legal_launch_ready():
+                failures.append("Actual Russian hosting, email and backup processors must be published in the legal bundle")
             if not getattr(settings, 'PAYMENTS_ENABLED', False):
                 failures.append("PAYMENTS_ENABLED must be enabled for commercial launch")
             for name in ('TBANK_TERMINAL_KEY', 'TBANK_PASSWORD', 'TBANK_RECEIPT_TAXATION', 'TBANK_RECEIPT_TAX'):
@@ -64,6 +69,8 @@ class Command(BaseCommand):
             failures.append("METRICS_TOKEN must be a non-placeholder value of at least 24 characters")
         if options["require_sentry"] and not getattr(settings, "SENTRY_DSN", ""):
             failures.append("SENTRY_DSN is required")
+        if options["require_sentry"] and not getattr(settings, "ERROR_REPORTING_VERIFIED", False):
+            failures.append("Error reporting recipient must be verified before sending diagnostics")
         if "*" in settings.ALLOWED_HOSTS:
             failures.append("ALLOWED_HOSTS must not contain a wildcard")
         for name in ("SECURE_SSL_REDIRECT", "SESSION_COOKIE_SECURE", "CSRF_COOKIE_SECURE"):

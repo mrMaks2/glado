@@ -194,42 +194,16 @@ def dispatch_support_telegram_delivery(delivery_id):
 
 
 def _telegram_payload(delivery):
-    message = delivery.message
-    conversation = message.conversation
-    requester = conversation.requester
-    requester_name = (
-        requester.get_full_name()
-        or requester.username
-        or requester.email
-        or f"Пользователь {requester.pk}"
-    )
-    workspace = conversation.workspace
-    workspace_label = (
-        f"{workspace.organization.name} / {workspace.name}"
-        if workspace
-        else "не выбран"
-    )
+    # This external channel receives a constant notification only: no customer,
+    # subject, body, workspace, conversation ID or recipient-specific URL.
     frontend_url = settings.FRONTEND_URL.rstrip("/")
-    conversation_url = f"{frontend_url}/support?conversation={conversation.id}"
-    text = "\n".join(
-        [
-            "🔔 Новое сообщение в поддержке GlaDO",
-            "",
-            f"Обращение: #{conversation.id} — {conversation.subject}",
-            f"Пользователь: {requester_name}",
-            f"Email: {requester.email or 'не указан'}",
-            f"Рабочий стол: {workspace_label}",
-            "",
-            message.body[:2200],
-        ]
-    )
     return {
         "chat_id": settings.TELEGRAM_SUPPORT_CHAT_ID,
-        "text": text,
+        "text": "Новое сообщение в поддержке GlaDO. Откройте защищённый кабинет.",
         "disable_web_page_preview": True,
         "reply_markup": {
             "inline_keyboard": [
-                [{"text": "Открыть обращение", "url": conversation_url}]
+                [{"text": "Открыть поддержку", "url": f"{frontend_url}/support"}]
             ]
         },
     }
@@ -267,11 +241,12 @@ def _deliver(delivery_id):
                 response.raise_for_status()
             except requests.RequestException as exc:
                 delivery.status = "error"
-                delivery.last_error = str(exc)[:2000]
+                # Requests exceptions may contain the bot credential in the URL.
+                delivery.last_error = f"Ошибка отправки уведомления: {type(exc).__name__}"
                 logger.warning(
                     "Support Telegram delivery %s failed: %s",
                     delivery.id,
-                    exc,
+                    type(exc).__name__,
                 )
             else:
                 delivery.status = "sent"

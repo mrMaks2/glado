@@ -22,6 +22,7 @@ from accounts.journey_api import journey_event, web_vital
 app_name = "frontend_api"
 
 urlpatterns = [
+    path("legal/", frontend_api.legal_documents_api, name="legal_documents"),
     path("journey/events/", journey_event, name="journey_event"),
     path("journey/vitals/", web_vital, name="web_vital"),
     path("admin/resource-costs/", resource_cost_report, name="resource_costs"),
@@ -107,9 +108,9 @@ urlpatterns = [
     path("tools/repricer/run/", price_views.repricer_run_api, name="repricer_run"),
     path("tools/repricer/rollback/<int:run_id>/", price_views.repricer_rollback_api, name="repricer_rollback"),
     path("tools/repricer/tasks/<str:task_id>/", price_views.repricer_task_api, name="repricer_task"),
-    path("tools/parser-diagnostics/run/", price_views.wb_dom_diagnostic_run_api, name="wb_dom_diagnostic_run"),
+    path("tools/public-data-check/run/", price_views.wb_dom_diagnostic_run_api, name="wb_dom_diagnostic_run"),
     path(
-        "tools/parser-diagnostics/tasks/<str:task_id>/",
+        "tools/public-data-check/tasks/<str:task_id>/",
         price_views.wb_dom_diagnostic_task_api,
         name="wb_dom_diagnostic_task",
     ),

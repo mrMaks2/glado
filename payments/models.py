@@ -41,7 +41,7 @@ class Payment(models.Model):
         ('upgrade', 'Повышение тарифа'),
     ]
     
-    user = models.ForeignKey(AuthUser, on_delete=models.CASCADE, related_name='payments')
+    user = models.ForeignKey(AuthUser, on_delete=models.PROTECT, related_name='payments')
     amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='Сумма')
     subscription_plan = models.CharField(max_length=20, choices=UserProfile.SUB_PLANS, verbose_name='Тариф')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='NEW', verbose_name='Статус')
@@ -52,6 +52,7 @@ class Payment(models.Model):
     previous_plan = models.CharField(max_length=20, blank=True, default='', verbose_name='Предыдущий тариф')
     period_start = models.DateTimeField(null=True, blank=True, verbose_name='Начало оплаченного периода')
     period_end = models.DateTimeField(null=True, blank=True, verbose_name='Конец оплаченного периода')
+    contract_snapshot = models.JSONField(default=dict, blank=True, editable=False, verbose_name='Условия заказа')
     refunded_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0, verbose_name='Сумма возврата')
     refunded_at = models.DateTimeField(null=True, blank=True, verbose_name='Дата возврата')
     entitlement_applied_at = models.DateTimeField(null=True, blank=True, editable=False)

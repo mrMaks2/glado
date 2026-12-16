@@ -164,7 +164,11 @@ def normalize_wb_token_value(token_value):
 
 
 def wb_authorization_headers(token_value, extra_headers=None):
-    """Use only the server-held service secret; never trust a caller's secret."""
+    """Independent Basic integration: never send service credentials."""
+
+    info = inspect_wb_token_permissions(token_value)
+    if info["token_type"] in {"service", "personal", "test"}:
+        raise ValidationError("GlaDO поддерживает только Базовый токен WB API.")
 
     headers = {
         str(key): value
@@ -172,9 +176,6 @@ def wb_authorization_headers(token_value, extra_headers=None):
         if str(key).lower() != "x-client-secret"
     }
     headers["Authorization"] = f"Bearer {normalize_wb_token_value(token_value)}"
-    secret = getattr(settings, "WB_SERVICE_SECRET", "")
-    if secret:
-        headers["X-Client-Secret"] = secret
     return headers
 
 
@@ -354,10 +355,10 @@ def validate_glado_wb_token(token_value, *, require_full_access=True):
     info = inspect_wb_token_permissions(token_value)
     if not info["payload"]:
         raise ValidationError("WB API токен должен быть корректным JWT.")
-    if not info["is_basic"] and info["token_type"] != "service":
+    if not info["is_basic"]:
         raise ValidationError(
-            "Для GlaDO нужен Базовый или Сервисный токен WB API. "
-            "Расширенные лимиты требуют регистрации сервиса и секрета на сервере GlaDO."
+            "Для независимого подключения GlaDO нужен Базовый токен WB API. "
+            "Сервисные, персональные и тестовые токены не принимаются."
         )
     if info["expired"]:
         raise ValidationError("Срок действия WB API токена истёк. Создайте новый Basic Token.")
@@ -382,10 +383,12 @@ def wb_token_access_profile(token_or_info):
         categories = set(token_or_info.get("categories") or [])
         read_only = bool(token_or_info.get("read_only"))
         auth_error = str(token_or_info.get("last_auth_error") or "").strip()
+        token_type = token_or_info.get("token_type", "unknown")
     else:
         categories = set(getattr(token_or_info, "token_permissions", None) or [])
         read_only = bool(getattr(token_or_info, "token_read_only", False))
         auth_error = str(getattr(token_or_info, "last_auth_error", "") or "").strip()
+        token_type = getattr(token_or_info, "token_type", "unknown")
         if is_demo_token(token_or_info):
             categories = set(GLADO_REQUIRED_TOKEN_CATEGORIES)
             read_only = False
@@ -393,6 +396,10 @@ def wb_token_access_profile(token_or_info):
             decoded = inspect_wb_token_permissions(token_or_info.wb_api_token)
             categories = set(decoded["categories"])
             read_only = decoded["read_only"]
+            token_type = decoded["token_type"]
+
+    if token_type in {"personal", "service", "test"}:
+        auth_error = "Подключение не поддерживается: нужен Базовый токен WB API"
 
     capabilities = []
     missing_by_feature = {}
@@ -538,10 +545,8 @@ def wb_rate_limit_context(url, token_value):
     seller_id = get_wb_token_seller_id(raw_token)
     account_scope = seller_id or hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
     group, interval = _rate_limit_rule(url)
-    if token_type in {"basic", "test", "unknown"} and not (
-        token_type == "basic" and getattr(settings, "WB_SERVICE_SECRET", "")
-    ):
-        interval = basic_rate_limit_interval(url, interval)
+    # No credential or token claim can enable an elevated partnership tier.
+    interval = basic_rate_limit_interval(url, interval)
     scope_digest = hashlib.sha256(
         f"{account_scope}:{group}".encode("utf-8")
     ).hexdigest()
