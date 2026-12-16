@@ -1,6 +1,7 @@
 """HTTP contract tests; no mocks of requests or application transports."""
 
 import ast
+from datetime import date, timedelta
 import json
 import os
 import tempfile
@@ -69,6 +70,9 @@ class SimulatorHTTPTests(unittest.TestCase):
                 params = {"id": 10001}
             elif path == "/api/v2/nm-report/downloads":
                 body = {"id": "test-report", "params": {}}
+            elif path == "/api/analytics/v3/sales-funnel/products/history":
+                today = self.server.store.value["today"]
+                body = {"nmIds": [101], "selectedPeriod": {"start": today, "end": today}}
             elif path == "/api/v1/feedbacks/answer":
                 body = {"id": "feedback-101", "text": "Спасибо!"}
             if "files" not in extra and method in {"POST", "PATCH"}:
@@ -85,6 +89,17 @@ class SimulatorHTTPTests(unittest.TestCase):
             self.assertEqual(state["cabinets"]["9002"]["products"][0]["price"], 1000)
             self.assertEqual(len(state["journal"]), len(CONTRACTS))
             self.assertNotIn(issue_token(), json.dumps(state["journal"]))
+
+    def test_history_rejects_unavailable_dates_and_oversized_batches_over_http(self):
+        today = date.fromisoformat(self.server.store.value["today"])
+        recent = {"start": (today - timedelta(days=6)).isoformat(), "end": today.isoformat()}
+        old = {"start": (today - timedelta(days=30)).isoformat(), "end": today.isoformat()}
+        for ids, period, expected in (([101], recent, 200), ([101], old, 400),
+                                      (list(range(101, 122)), recent, 400)):
+            response = self.request('POST', 'seller-analytics-api.wildberries.ru',
+                '/api/analytics/v3/sales-funnel/products/history',
+                json={"nmIds": ids, "selectedPeriod": period})
+            self.assertEqual(response.status_code, expected, response.text)
 
     def test_auth_scopes_expiry_and_read_only(self):
         host, path = "discounts-prices-api.wildberries.ru", "/api/v2/upload/task"

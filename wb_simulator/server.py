@@ -4,6 +4,7 @@ import argparse
 import base64
 import copy
 import csv
+from datetime import date, timedelta
 import html
 import hashlib
 import io
@@ -293,6 +294,13 @@ def dispatch(state, cabinet, method, path, query, body, headers):
     if path == "/api/analytics/v3/sales-funnel/products/history":
         period = body.get("selectedPeriod", {})
         ids = set(body.get("nmIds") or body.get("nmIDs") or [])
+        try:
+            today = date.fromisoformat(state["today"])
+            start, end = date.fromisoformat(period["start"]), date.fromisoformat(period["end"])
+            if not 1 <= len(ids) <= 20 or not today - timedelta(days=6) <= start <= end <= today:
+                raise ValueError("History bounds")
+        except (KeyError, TypeError, ValueError):
+            return 400, {"detail": "History requires 1..20 nmIds and a period within the last week"}
         return 200, [{"product": {"nmId": p["nmID"], "vendorCode": p["vendorCode"], "title": p["title"]},
                       "history": [{"date": d, "openCount": 100, "cartCount": 20, "orderCount": 4,
                                    "orderSum": 3600, "buyoutCount": 4, "buyoutSum": 3422}

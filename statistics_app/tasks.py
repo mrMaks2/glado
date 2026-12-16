@@ -2388,6 +2388,15 @@ async def get_sales_funnel_alternative_async(user_articles, date_start, date_end
     all_report_data = []
     
     try:
+        # WB history without Jam only exposes the last week, even when our
+        # local retention or the requested report covers a longer period.
+        today = timezone.localdate()
+        start = max(datetime.date.fromisoformat(date_start), today - datetime.timedelta(days=6))
+        end = min(datetime.date.fromisoformat(date_end), today)
+        if start > end:
+            logger.info("WB funnel history is outside the available last week")
+            return all_report_data
+        date_start, date_end = start.isoformat(), end.isoformat()
         if not user_articles:
             logger.warning("Нет артикулов для альтернативного метода")
             return all_report_data
