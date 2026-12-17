@@ -106,6 +106,37 @@ class EmailAuthFlowTests(TestCase):
         self.assertIn("/brand/glado-symbol.png", html_body)
         self.assertIn("#ff8fda", html_body)
 
+    def test_signup_always_starts_one_free_trial_and_verification_keeps_its_deadline(self):
+        started = timezone.now()
+        response = self.client.post(
+            "/api/frontend/auth/register/",
+            self.registration_payload(plan="advanced", subscription_plan="advanced"),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["subscription_plan"], "Пробный")
+        self.assertEqual(response.json()["trial_days"], 14)
+        user = User.objects.get(username="new-user")
+        subscription = Subscription.objects.get(user=user)
+        self.assertEqual(subscription.plan, "trial")
+        self.assertTrue(subscription.is_active)
+        self.assertGreaterEqual(subscription.end_date, started + timedelta(days=14))
+        self.assertLessEqual(subscription.end_date, timezone.now() + timedelta(days=14))
+        self.assertEqual(user.profile.subscription_end, subscription.end_date)
+        self.assertEqual(user.profile.subscription_plan, "trial")
+        self.assertFalse(user.is_active)
+        verification = self.link_data(mail.outbox[0])
+        for _ in range(2):
+            verified = self.client.post("/api/frontend/auth/email/verify/", verification, format="json")
+            self.assertEqual(verified.status_code, 200)
+        user.refresh_from_db()
+        self.assertTrue(user.is_active)
+        current = Subscription.objects.get(user=user)
+        self.assertEqual(current.pk, subscription.pk)
+        self.assertEqual(current.end_date, subscription.end_date)
+        self.assertEqual(current.plan, "trial")
+        self.assertTrue(current.is_active)
+
     def test_email_verification_activates_user_and_allows_login(self):
         user, _response = self.register_user()
         verification = self.link_data(mail.outbox[0])
