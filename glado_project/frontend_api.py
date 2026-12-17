@@ -66,7 +66,7 @@ from api_tokens.services import (
     schedule_token_missing_sync,
     token_sync_gap,
 )
-from catalog.services import normalized_article_ids, sync_token_catalog
+from catalog.services import normalized_article_ids, source_article_count, sync_token_catalog
 from catalog.wb_catalog import get_all_wb_articles, split_wb_catalog_result
 from leftovers.forms import StocksOrdersForm
 from leftovers.models import UserResidual
@@ -488,6 +488,7 @@ def serialize_token(token, *, user=None):
             "has_jem": token.has_jem,
             "seller_id": token.seller_id,
             "articles_count": len(articles),
+            "catalog_count": source_article_count(token),
             "history": coverage(token),
             "created_at": token.created_at,
             "updated_at": token.updated_at,
@@ -533,12 +534,15 @@ def can_manage_workspace_tokens(user):
     return user_has_workspace_capability(user, "manage_tokens")
 
 
+TOKEN_BILLING_RELATIONS = ("user__subscription", "cabinet__workspace__organization__owner__subscription")
+
+
 def serialize_tokens(user):
     if not user.is_authenticated:
         return {"active": [], "deleted": [], "active_count": 0, "max_tokens": 0, "can_manage": False}
 
-    active = get_accessible_wb_tokens(user).select_related("cabinet").order_by("-created_at")
-    deleted = UserWBToken.objects.get_deleted_tokens(user=user).select_related("cabinet").order_by("-deleted_at")
+    active = get_accessible_wb_tokens(user).select_related(*TOKEN_BILLING_RELATIONS).order_by("-created_at")
+    deleted = UserWBToken.objects.get_deleted_tokens(user=user).select_related(*TOKEN_BILLING_RELATIONS).order_by("-deleted_at")
     active_workspace_id = getattr(user, "_glado_active_workspace_id", None)
     if active_workspace_id:
         deleted = deleted.filter(Q(cabinet__workspace_id=active_workspace_id) | Q(cabinet__isnull=True))
@@ -598,7 +602,7 @@ def get_base_options(user):
                     for article in normalized_article_ids(token)
                 ],
             }
-            for token in get_accessible_wb_tokens(user).order_by("token_name")
+            for token in get_accessible_wb_tokens(user).select_related(*TOKEN_BILLING_RELATIONS).order_by("token_name")
             for access in [token_access_for_user(user, token)]
         ]
 
@@ -630,68 +634,41 @@ def check_redis_connection():
         return False
 
 
-def build_article_suggestions(user):
+def build_article_suggestions(user, *, token_id=None):
     article_map = {}
-
-    accessible_tokens = get_accessible_wb_tokens(user)
-    stats_rows = Statics.objects.filter(token__in=accessible_tokens, token__deleted_at__isnull=True).order_by("-date").values(
-        "article_number_WB",
-        "article_number_seller",
-        "product_name",
-        "img_url",
-        "token_name",
-        "token_id",
-    )
-    for row in stats_rows:
-        article = str(row.get("article_number_WB") or "").strip()
-        if not article:
+    tokens = get_accessible_wb_tokens(user).select_related(*TOKEN_BILLING_RELATIONS)
+    token_ids = []
+    for token in tokens.order_by("pk"):
+        if token_id and str(token.id) != str(token_id):
             continue
-
-        item = article_map.setdefault(
-            article,
-            {
+        token_ids.append(token.pk)
+        for article in normalized_article_ids(token):
+            item = article_map.setdefault(article, {
                 "article": article,
                 "product_name": "",
                 "supplier_article": "",
                 "img_url": "",
                 "token_names": [],
                 "token_ids": [],
-            },
-        )
-        item["product_name"] = item["product_name"] or row.get("product_name") or ""
-        item["supplier_article"] = item["supplier_article"] or row.get("article_number_seller") or ""
-        item["img_url"] = item["img_url"] or row.get("img_url") or ""
-        token_name = row.get("token_name")
-        if token_name and token_name not in item["token_names"]:
-            item["token_names"].append(token_name)
-        token_id = row.get("token_id")
-        if token_id and str(token_id) not in item["token_ids"]:
-            item["token_ids"].append(str(token_id))
-
-    tokens = accessible_tokens.only("id", "token_name", "articul_numbers")
-    for token in tokens:
-        for raw_article in normalized_article_ids(token):
-            article = str(raw_article or "").strip()
-            if not article:
-                continue
-
-            item = article_map.setdefault(
-                article,
-                {
-                    "article": article,
-                    "product_name": "",
-                    "supplier_article": "",
-                    "img_url": "",
-                    "token_names": [],
-                    "token_ids": [],
-                },
-            )
-
+            })
             if token.token_name and token.token_name not in item["token_names"]:
                 item["token_names"].append(token.token_name)
-            token_id = str(token.id)
-            if token_id not in item["token_ids"]:
-                item["token_ids"].append(token_id)
+            item["token_ids"].append(str(token.id))
+
+    # Old statistics can enrich a current product, but cannot add it back to
+    # a cabinet where it is no longer available or exceeds the token limit.
+    if article_map:
+        rows = Statics.objects.filter(token_id__in=token_ids).exclude(
+            Q(img_url="") | Q(img_url__isnull=True), product_name="", article_number_seller=""
+        ).order_by("-date").values(
+            "article_number_WB", "article_number_seller", "product_name", "img_url", "token_id"
+        )
+        for row in rows.iterator():
+            item = article_map.get(str(row["article_number_WB"]).strip())
+            if item and str(row["token_id"]) in item["token_ids"]:
+                item["product_name"] = item["product_name"] or row["product_name"] or ""
+                item["supplier_article"] = item["supplier_article"] or row["article_number_seller"] or ""
+                item["img_url"] = item["img_url"] or row["img_url"] or ""
 
     return list(article_map.values())
 
@@ -1571,7 +1548,7 @@ def tokens_api(request):
         return json_error(f"Произошла непредвиденная ошибка: {exc}", status=500)
 
     active_count = len(normalized_article_ids(token))
-    catalog_count = len(set(map(str, token.articul_numbers or [])))
+    catalog_count = source_article_count(token)
     if active_count < catalog_count:
         connection_warnings = [*connection_warnings, (
             f"По тарифу доступны первые {active_count} из {catalog_count} полученных товаров. "
@@ -1695,7 +1672,7 @@ def token_detail_api(request, token_id):
         token.save(update_fields=["initial_sync_status", "initial_sync_completed_at", "initial_sync_error", "updated_at"])
         sync_task = None
     active_count = len(normalized_article_ids(token))
-    catalog_count = len(set(map(str, token.articul_numbers or [])))
+    catalog_count = source_article_count(token)
     if active_count < catalog_count:
         connection_warnings = [*connection_warnings, (
             f"По тарифу доступны первые {active_count} из {catalog_count} полученных товаров. "
@@ -1785,17 +1762,14 @@ def articles_api(request):
     user = request.user
     query = (request.GET.get("q") or "").strip().lower()
     token_id = (request.GET.get("token_id") or request.GET.get("cabinet") or "").strip()
+    # This is a response-size bound. Product allowances apply per token.
+    max_results = 10000
     try:
-        limit = min(max(int(request.GET.get("limit", 5000)), 1), 10000)
+        limit = min(max(int(request.GET.get("limit", max_results)), 1), max_results)
     except (TypeError, ValueError):
-        limit = 5000
-    products_limit = plan_limit(user, "products", default=0)
-    if products_limit is not None:
-        limit = min(limit, max(int(products_limit), 0))
+        limit = max_results
 
-    articles = build_article_suggestions(user)
-    if token_id:
-        articles = [item for item in articles if token_id in item.get("token_ids", [])]
+    articles = build_article_suggestions(user, token_id=token_id)
     if query:
         articles = [
             item

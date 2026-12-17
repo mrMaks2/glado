@@ -37,15 +37,35 @@ def record_stock_snapshots(token, rows, *, captured_at=None):
     return len(snapshots)
 
 
+def _distinct_ids(values):
+    return list(dict.fromkeys(str(value).strip() for value in values if str(value).strip()))
+
+
+def source_article_count(token):
+    return len(_distinct_ids(token.articul_numbers or []))
+
+
 def normalized_article_ids(token):
+    # Apply the owner's allowance before combining cabinets, including the
+    # period before the first sync or between a downgrade and the next sync.
+    owner = getattr(token, "user", None)
+    limit = plan_limit(owner, "products", default=None, token=token) if owner else None
     try:
         cabinet = token.cabinet
-        values = cabinet.cabinet_products.filter(is_active=True).order_by("pk").values_list("product__external_id", flat=True)
-        return list(values)
     except (AttributeError, ObjectDoesNotExist):
-        return list(
-            dict.fromkeys(str(value).strip() for value in token.articul_numbers or [] if str(value).strip())
-        )
+        return _distinct_ids(token.articul_numbers or [])[:limit]
+
+    active = cabinet.cabinet_products.filter(is_active=True).order_by("pk").values_list(
+        "product__external_id", flat=True
+    )
+    selected = list(active[:limit])
+    # After an upgrade, fill newly available slots from the saved WB response.
+    # Only a recorded plan truncation can extend the active list.
+    if (limit and len(selected) < limit and len(token.articul_numbers or []) > len(selected)
+            and cabinet.sync_states.filter(entity_type="products", metadata__truncated_by_plan=True,
+                                           metadata__plan_limit=len(selected)).exists()):
+        return _distinct_ids([*selected, *token.articul_numbers])[:limit]
+    return selected
 
 
 @transaction.atomic
@@ -74,13 +94,7 @@ def sync_token_catalog(token, articles=None, *, product_details=None):
             "last_synced_at": token.articles_synced_at,
         },
     )
-    requested_article_ids = list(
-        dict.fromkeys(
-            str(value).strip()
-            for value in (articles if articles is not None else token.articul_numbers or [])
-            if str(value).strip()
-        )
-    )
+    requested_article_ids = _distinct_ids(articles if articles is not None else token.articul_numbers or [])
     products_limit = plan_limit(token.user, "products", default=0, token=token)
     # Keep previously accessible goods across WB reordering. Only a genuinely
     # removed item, a plan change or a new connection should change the slice.

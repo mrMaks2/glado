@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -15,6 +16,7 @@ from rest_framework.permissions import IsAuthenticated
 from accounts.entitlements import has_entitlement
 from accounts.identity import user_avatar_initial, user_display_name
 from catalog.models import CabinetProduct, MarketplaceCabinet, ProductSnapshot
+from catalog.services import normalized_article_ids
 from common.frontend_api import (
     HasAlertManagementAccess,
     HasDashboardAccess,
@@ -339,7 +341,10 @@ def dashboard_api(request):
     cabinet_id = str(request.GET.get("cabinet_id") or "").strip()
     article_id = str(request.GET.get("article_id") or "").strip()
 
-    cabinets = list(_cabinet_queryset(request.user).order_by("name"))
+    cabinets = list(_cabinet_queryset(request.user).select_related(
+        "token__user__subscription", "workspace__organization__owner__subscription"
+    ).order_by("name"))
+    available = {item.pk: set(normalized_article_ids(item.token)) for item in cabinets}
     token_ids = [cabinet.token_id for cabinet in cabinets]
     if cabinet_id:
         token_ids = [
@@ -441,32 +446,37 @@ def dashboard_api(request):
                 }
             )
 
-    cabinet_products = CabinetProduct.objects.filter(cabinet__in=cabinets, is_active=True).select_related("product", "cabinet")
-    latest_snapshot_ids = []
-    for cabinet_product in cabinet_products:
-        snapshot = cabinet_product.snapshots.order_by("-captured_at").first()
-        if snapshot:
-            latest_snapshot_ids.append(snapshot.id)
-            if (snapshot.stock is not None and snapshot.stock <= 10
-                    and snapshot.data_quality == "actual"
-                    and timezone.now() - timedelta(hours=48) <= snapshot.captured_at <= timezone.now()):
-                attention.append(
-                    {
-                        "id": f"stock-{cabinet_product.cabinet_id}-{cabinet_product.product.external_id}",
-                        "severity": "critical" if snapshot.stock <= 3 else "warning",
-                        "kind": "stock",
-                        "title": f"Остаток SKU {cabinet_product.product.external_id}: {snapshot.stock} шт.",
-                        "reason": "Остаток не выше контрольного порога 10 шт. Проверьте спрос и срок поставки: порог сам по себе не доказывает дефицит.",
-                        "observed_at": snapshot.captured_at,
-                        "source": "actual_product_snapshot",
-                        "threshold_units": 10,
-                        "confidence": "high",
-                        "article_id": cabinet_product.product.external_id,
-                        "token_id": cabinet_product.cabinet.token_id,
-                        "actions": [{"label": "Рассчитать поставку", "url": _product_action_url(
-                            "/leftovers", cabinet_product.product.external_id, cabinet_product.cabinet.token_id)}],
-                    }
-                )
+    # Resolve the latest observation in one query even with five full catalogs.
+    latest = ProductSnapshot.objects.filter(cabinet_product=OuterRef("cabinet_product_id")).order_by(
+        "-captured_at", "-pk"
+    )
+    observed_at = timezone.now()
+    low_stock = ProductSnapshot.objects.filter(
+        pk=Subquery(latest.values("pk")[:1]), cabinet_product__cabinet__in=cabinets,
+        cabinet_product__is_active=True, stock__lte=10, data_quality="actual",
+        captured_at__range=(observed_at - timedelta(hours=48), observed_at),
+    ).select_related("cabinet_product__product", "cabinet_product__cabinet")
+    for snapshot in low_stock:
+        cabinet_product = snapshot.cabinet_product
+        if cabinet_product.product.external_id not in available[cabinet_product.cabinet_id]:
+            continue
+        attention.append(
+            {
+                "id": f"stock-{cabinet_product.cabinet_id}-{cabinet_product.product.external_id}",
+                "severity": "critical" if snapshot.stock <= 3 else "warning",
+                "kind": "stock",
+                "title": f"Остаток SKU {cabinet_product.product.external_id}: {snapshot.stock} шт.",
+                "reason": "Остаток не выше контрольного порога 10 шт. Проверьте спрос и срок поставки: порог сам по себе не доказывает дефицит.",
+                "observed_at": snapshot.captured_at,
+                "source": "actual_product_snapshot",
+                "threshold_units": 10,
+                "confidence": "high",
+                "article_id": cabinet_product.product.external_id,
+                "token_id": cabinet_product.cabinet.token_id,
+                "actions": [{"label": "Рассчитать поставку", "url": _product_action_url(
+                    "/leftovers", cabinet_product.product.external_id, cabinet_product.cabinet.token_id)}],
+            }
+        )
 
     stored_notifications = Notification.objects.filter(workspace=workspace, status="new")
     for prefix in MANAGED_OPERATIONAL_ALERT_PREFIXES:
@@ -503,7 +513,7 @@ def dashboard_api(request):
                 "name": item.name,
                 "status": item.status,
                 "last_synced_at": item.last_synced_at,
-                "products_count": item.cabinet_products.filter(is_active=True).count(),
+                "products_count": len(available[item.pk]),
             }
             for item in cabinets
         ],

@@ -5,7 +5,7 @@ from django.utils import timezone
 from django.db import IntegrityError, transaction
 
 from accounts.entitlements import plan_limit
-from catalog.services import normalized_article_ids
+from catalog.services import normalized_article_ids, source_article_count
 from common.wb_api import WBAPIError, is_demo_token, wb_request
 
 from .models import FeedbackReplyLog
@@ -31,25 +31,15 @@ def normalize_article_pools(value):
 
 
 def article_pool_capacity(rule):
-    token_articles = list(
-        dict.fromkeys(
-            str(article).strip()
-            for article in normalized_article_ids(rule.token)
-            if str(article).strip()
-        )
-    )
-    token_article_count = len(token_articles)
+    working_count = len(normalized_article_ids(rule.token))
+    token_article_count = max(working_count, source_article_count(rule.token))
     sku_limit = plan_limit(rule.user, "auto_reply_skus", default=0, token=rule.token)
-    article_pool_limit = (
-        token_article_count
-        if sku_limit is None
-        else min(token_article_count, max(int(sku_limit), 0))
-    )
+    article_pool_limit = working_count if sku_limit is None else min(working_count, max(int(sku_limit), 0))
     return {
         "token_article_count": token_article_count,
         "sku_limit": sku_limit,
         "article_pool_limit": article_pool_limit,
-        "article_pool_limited_by_plan": sku_limit is not None and int(sku_limit) < token_article_count,
+        "article_pool_limited_by_plan": article_pool_limit < token_article_count,
     }
 
 

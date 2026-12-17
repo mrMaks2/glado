@@ -56,6 +56,9 @@ class Response:
     async def json(self, **kw):
         return self.data
 
+    async def read(self):
+        return self.data
+
 
 class HistoryResume(TestCase):
     def setUp(self):
@@ -82,6 +85,77 @@ class HistoryResume(TestCase):
         return UserWBToken.objects.create(user=self.user, token_name=f"shop-{size}-{seq}",
             wb_api_token=synthetic(seller, seq), token_permissions=["Аналитика"],
             articul_numbers=list(range(1, size+1)), initial_sync_status="running", initial_sync_started_at=self.now)
+
+    def test_seller_wide_data_does_not_add_products_outside_the_token_catalog(self):
+        from asgiref.sync import async_to_sync
+
+        token = self.token(2)
+        day = timezone.localdate().isoformat()
+        sales = {(day, nm): {"count": 1, "sum": 50} for nm in ("1", "2", "3")}
+        save = async_to_sync(tasks.save_user_stats_to_db_async)
+        for allowed in ([1, "2"], ["4"]):
+            self.assertTrue(save([], [], [], [], {}, {3: ["other", "", "Outside"]}, token.token_name,
+                                 self.user.pk, token.pk, day, day, sales, {}, allowed_articles=allowed))
+        self.assertCountEqual(Statics.objects.filter(token=token).values_list("article_number_WB", flat=True),
+                              ["1", "2"])
+
+    @patch("aiohttp.ClientSession.get")
+    def test_jem_report_covers_only_the_tokens_allowance(self, get):
+        from io import BytesIO
+        from zipfile import ZipFile
+        from accounts.models import Subscription
+
+        self.user.is_staff = False
+        self.user.save(update_fields=["is_staff"])
+        Subscription.objects.create(user=self.user, plan="beginner", end_date=self.now + timedelta(days=10))
+        token = self.token(501)
+        token.has_jem = True
+        token.save(update_fields=["has_jem"])
+        self.post.side_effect = lambda *a, **kw: Response({"error": False})
+        start_history(token, token.articul_numbers, 30, None, None)
+        job = HistorySync.objects.get(token=token)
+        self.assertEqual((job.phase, job.requested, len(job.articles)), ("poll", 501, 500))
+        payload = self.post.call_args.kwargs["json"]
+        self.assertEqual(payload["reportType"], "DETAIL_HISTORY_REPORT")
+        self.assertEqual(payload["params"]["nmIDs"], list(range(1, 501)))
+        self.assertEqual(payload["params"]["startDate"], (timezone.localdate() - timedelta(days=30)).isoformat())
+
+        archive = BytesIO()
+        with ZipFile(archive, "w") as report:
+            report.writestr("history.csv", "nmID,dt,openCardCount,addToCartCount,ordersCount,ordersSumRub\n"
+                            f"500,{job.end},18,3,1,199.99\n")
+        get.side_effect = [Response({"data": [{"id": str(job.report_id), "status": "SUCCESS"}]}),
+                           Response(archive.getvalue())]
+        self.now += timedelta(hours=1)
+        advance(token.pk)
+        job.refresh_from_db()
+        self.assertEqual(job.phase, "download")
+        self.now += timedelta(hours=1)
+        advance(token.pk)
+        job.refresh_from_db()
+        self.assertEqual((job.phase, job.checked, job.returned), ("done", 500, 1))
+        self.assertEqual(Statics.objects.get(token=token, article_number_WB="500").total_clicks, 18)
+        self.assertEqual(self.post.call_count, 1)
+        self.assertEqual(get.call_count, 2)
+
+    @patch("statistics_app.history_sync.advance")
+    def test_changing_jem_replaces_pending_request_with_same_token(self, _advance):
+        from .history_sync import coverage
+
+        token = self.token(21)
+        for jem in (False, True, False):
+            token.has_jem = jem
+            token.save(update_fields=["has_jem"])
+            token.refresh_from_db()
+            self.assertIsNone(coverage(token))
+            start_history(token, token.articul_numbers, 30 if jem else 7, None, None)
+            token.refresh_from_db()
+            job = token.history_sync
+            self.assertEqual(bool(job.report_id), jem)
+            self.assertEqual(job.phase, "create" if jem else "history")
+            self.assertEqual(job.articles, token.articul_numbers)
+            self.assertEqual(job.start, timezone.localdate() - timedelta(days=30 if jem else 6))
+            self.assertEqual(coverage(token)["eligible"], 21)
 
     def test_virtual_clock_real_limiter_and_durable_cursor(self):
         for size in (1, 20, 21, 100, 500, 1500):

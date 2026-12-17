@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from accounts.entitlements import plan_limit
 from api_tokens.models import UserWBToken
-from catalog.services import normalized_article_ids
+from catalog.services import normalized_article_ids, source_article_count
 from common.wb_api import inspect_wb_token_permissions
 from common.wb_transport import simulator_url
 from .daily_statistics import numeric
@@ -29,9 +29,13 @@ def credential(token):
     return hashlib.sha256(token.wb_api_token.encode()).hexdigest()
 
 
+def matches_connection(job, token):
+    return job.credential == credential(token) and bool(job.report_id) == token.has_jem
+
+
 def coverage(token):
     job = getattr(token, "history_sync", None)
-    if not job or job.credential != credential(token):
+    if not job or not matches_connection(job, token):
         return None
     return {"phase": job.phase, "requested": job.requested, "eligible": len(job.articles),
             "checked": job.checked, "returned": job.returned, "observed_days": job.observed_days,
@@ -57,10 +61,10 @@ def start_history(token, articles, interval, date_from, date_to):
     first = start.date() if token.has_jem else week
     with transaction.atomic():
         existing = HistorySync.objects.select_for_update().filter(token=token).first()
-        if not (existing and existing.due and existing.credential == credential(token)):
+        if not (existing and existing.due and matches_connection(existing, token) and existing.articles == ids):
             HistorySync.objects.update_or_create(token=token, defaults={
                 "credential": credential(token), "articles": ids, "start": first, "end": end.date(),
-                "requested": max(len(set(map(str, token.articul_numbers or []))), len(articles)),
+                "requested": max(source_article_count(token), len(articles)),
                 "checked": 0, "returned": 0, "observed_days": 0, "incomplete": 0, "attempts": 0,
                 "phase": "create" if token.has_jem else "history",
                 "started": now, "due": now, "report_id": uuid.uuid4() if token.has_jem else None})
@@ -111,7 +115,7 @@ async def request(job, token, batch):
 def permitted(token, job, batch):
     info = inspect_wb_token_permissions(token.wb_api_token)
     return (token.is_active and not token.deleted_at and token.user.is_active
-            and credential(token) == job.credential and bool(job.report_id) == token.has_jem
+            and matches_connection(job, token)
             and (info["is_basic"] or simulator_url()) and not info["expired"]
             and "Аналитика" in info["categories"]
             and set(batch).issubset(eligible(token, normalized_article_ids(token))))

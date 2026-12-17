@@ -1208,7 +1208,8 @@ async def process_user_advertising_data_async(
                 success = await save_user_stats_to_db_async(
                     campaign_stats, search_campaign, rack_campaign, report_data,
                     avg_spp_by_date_article, product_cart_list, token_name, user.id, token_id,
-                    date_start_str, date_end_str, buyouts_by_date_article, advert_expenses
+                    date_start_str, date_end_str, buyouts_by_date_article, advert_expenses,
+                    allowed_articles=user_articles,
                 )
 
                 _raise_for_wb_sync_failures()
@@ -1941,7 +1942,8 @@ def calculate_avg_spp(orders_data):
 
 async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_campaign, report_data, 
                                      avg_spp_by_date_article, product_cart_list, token_name, user_id, token_id,
-                                    date_start_str, date_end_str, buyouts_by_date_article, advert_expenses):
+                                    date_start_str, date_end_str, buyouts_by_date_article, advert_expenses, *,
+                                    allowed_articles):
     """
     Асинхронно сохраняет статистику пользователя в базу данных
     """
@@ -2041,6 +2043,12 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
             if not all_articles:
                 logger.warning("Нет артикулов для обработки")
                 return []
+            # Seller-wide sales and campaign responses may also include SKUs
+            # outside this token's working catalog. Keep the original totals
+            # for attribution, but only persist rows for eligible SKUs.
+            all_articles.intersection_update(map(str, allowed_articles))
+            if not all_articles:
+                return None
             
             # Подготавливаем данные для каждой комбинации дата-артикул
             for date_obj in date_range:
@@ -2147,7 +2155,10 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
         
         # Асинхронно выполняем подготовку и сохранение
         objects_to_create = await sync_to_async(prepare_data_sync)()
-        
+        if objects_to_create is None:
+            # Valid response, no data for the current working catalog.
+            return True
+
         if objects_to_create:
             saved_count = await save_to_db(objects_to_create)
             success = saved_count > 0

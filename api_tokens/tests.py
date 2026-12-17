@@ -237,6 +237,97 @@ class InitialTokenDataTests(TestCase):
         self.assertEqual(token.initial_sync_task_id, "task-123")
         apply_async_mock.assert_called_once_with(args=[token.id, 30])
 
+        token.has_jem = False
+        token.save(update_fields=["has_jem"])
+        apply_async_mock.reset_mock()
+        schedule_token_initial_sync(token)
+        apply_async_mock.assert_called_once_with(args=[token.id, 7])
+
+
+class PerTokenProductLimitTests(TestCase):
+    def account(self, plan):
+        user = User.objects.create_user(username=f"catalog-{plan}")
+        UserProfile.objects.get_or_create(user=user, defaults={"subscription_plan": plan})
+        Subscription.objects.create(user=user, plan=plan, end_date=timezone.now() + timedelta(days=5))
+        self.client = APIClient()
+        self.client.force_authenticate(user)
+        return user
+
+    def suggestions(self, **params):
+        response = self.client.get("/api/frontend/articles/", params)
+        self.assertEqual(response.status_code, 200)
+        return response.json()["articles"]
+
+    def test_limit_is_independent_for_every_token_before_first_sync(self):
+        from statistics_app.history_sync import eligible
+
+        for plan, cabinets, limit in (("trial", 1, 100), ("beginner", 2, 500), ("advanced", 5, 1500)):
+            with self.subTest(plan=plan):
+                user = self.account(plan)
+                expected = set()
+                for index in range(cabinets):
+                    start = 100000 * (index + 1)
+                    articles = list(range(start, start + limit + 1))
+                    token = UserWBToken.objects.create(
+                        user=user, token_name=f"Shop {index}", wb_api_token=f"synthetic-{plan}-{index}",
+                        articul_numbers=[start, *articles], has_jem=bool(index % 2),
+                    )
+                    expected.update(map(str, articles[:-1]))
+                    self.assertEqual(eligible(token, token.articul_numbers), articles[:-1])
+                options = get_base_options(user)["tokens"]
+                self.assertEqual([len(t["articul_numbers"]) for t in options], [limit] * cabinets)
+                self.assertEqual({row["article"] for row in self.suggestions()}, expected)
+                self.assertEqual(len(self.suggestions(token_id=token.id)), limit)
+                self.assertEqual(self.suggestions(q=articles[-1]), [])
+                self.assertEqual(len(self.suggestions(limit=3)), 3)
+
+    def test_synced_products_respect_downgrade_and_do_not_lose_saved_source(self):
+        from catalog.services import sync_token_catalog
+
+        user = self.account("beginner")
+        token = UserWBToken.objects.create(user=user, token_name="A", wb_api_token="synthetic-A",
+                                           articul_numbers=list(range(1, 102)))
+        sync_token_catalog(token)
+        self.assertEqual(len(self.suggestions()), 101)
+        subscription = user.subscription
+        subscription.plan = "trial"
+        subscription.save(update_fields=["plan"])
+        self.assertEqual(len(self.suggestions()), 100)
+        self.assertEqual(self.suggestions(q="101"), [])
+        token.refresh_from_db()
+        self.assertEqual(len(token.articul_numbers), 101)
+        sync_token_catalog(token)
+        self.assertEqual(len(self.suggestions()), 100)
+        subscription.plan = "beginner"
+        subscription.save(update_fields=["plan"])
+        self.assertEqual(len(self.suggestions()), 101)
+        self.assertEqual(self.client.get("/api/frontend/dashboard/").json()["cabinets"][0]["products_count"], 101)
+
+    def test_shared_article_has_only_eligible_cabinets_and_their_own_metadata(self):
+        from catalog.services import sync_token_catalog
+        from statistics_app.models import Statics
+
+        user = self.account("beginner")
+        first, second = [
+            UserWBToken.objects.create(user=user, token_name=name, wb_api_token=f"synthetic-{name}",
+                                       articul_numbers=articles, has_jem=jem)
+            for name, articles, jem in (("A", [11, 12], False), ("B", [11, 13], True))
+        ]
+        for token in (first, second):
+            sync_token_catalog(token)
+            for article in ("11", "13"):
+                Statics.objects.create(user=user, token=token, token_name=token.token_name, date=timezone.localdate(),
+                                       article_number_WB=article, product_name=f"Item {token.token_name}-{article}")
+        self.assertEqual(len(self.suggestions()), 3)
+        self.assertCountEqual(self.suggestions(q="11")[0]["token_ids"], [str(first.id), str(second.id)])
+        self.assertEqual(self.suggestions(token_id=first.id, q="13"), [])
+        self.assertEqual(self.suggestions(token_id="invalid"), [])
+        for token in (first, second):
+            row, = self.suggestions(cabinet=token.id, q="11")
+            self.assertEqual(row["token_ids"], [str(token.id)])
+            self.assertEqual(row["token_names"], [token.token_name])
+            self.assertEqual(row["product_name"], f"Item {token.token_name}-11")
+
 
 class MissingTokenSyncTests(TestCase):
     @patch("api_tokens.services.process_single_user_token.apply_async")
@@ -412,6 +503,8 @@ class TokenSellerIDPersistenceTests(TestCase):
         self.assertEqual(token.cabinet.cabinet_products.filter(is_active=True).count(), 100)
         self.assertEqual(response.json()["articles_count"], 100)
         self.assertEqual(response.json()["catalog_count"], 250)
+        self.assertEqual(response.json()["tokens"]["active"][0]["catalog_count"], 250)
+        self.assertEqual(response.json()["tokens"]["active"][0]["articles_count"], 100)
         self.assertIn("100 из 250", response.json()["message"])
 
     @patch("glado_project.frontend_api.schedule_token_initial_sync", return_value=None)
