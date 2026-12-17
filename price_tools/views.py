@@ -1,3 +1,4 @@
+from accounts.usage import public_data_authorized
 from django.http import JsonResponse
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -37,11 +38,14 @@ def wb_dom_diagnostic_run_api(request):
             token = get_user_wb_token(request.user, token_id)
             task_kwargs["token_id"] = token.id
         else:
+            if not public_data_authorized():
+                return JsonResponse({"success": False, "code": "source_disabled",
+                    "error": "Витрина отключена. Для проверки цен через API выберите кабинет."}, status=409)
             task_kwargs["seller_id"] = seller_id
         task = run_wb_dom_diagnostic.apply_async(
             args=[request.user.id],
             kwargs=task_kwargs,
-            queue="browser",
+            queue="automation", expires=300,
         )
         cache.set(f"wb-dom-diagnostic-owner:{task.id}", request.user.id, timeout=3600)
     except OperationalError:
@@ -77,7 +81,7 @@ def wb_dom_diagnostic_task_api(request, task_id):
             "success": True,
             "task_status": "pending",
             "celery_state": task.state.lower(),
-            "progress": "Запускаем Chromium и проверяем DOM Wildberries",
+            "progress": "Проверяем доступность источника и цены",
         }
     )
 
@@ -99,7 +103,7 @@ def repricer_rules_api(request):
                 serialize_repricer_rule(rule)
                 for rule in RepricerRule.objects.select_related("token").filter(token__in=get_accessible_wb_tokens(request.user)).order_by("token__token_name", "name")
             ]
-        return JsonResponse(json_safe({"success": True, "rules": rules, "logs": latest_repricer_logs(request.user)}))
+        return JsonResponse(json_safe({"success": True, "storefront_enabled": public_data_authorized(), "rules": rules, "logs": latest_repricer_logs(request.user)}))
 
     data = parse_payload(request)
     try:
@@ -127,14 +131,14 @@ def repricer_run_api(request):
                 "confirmed": data.get("confirmed") is True,
                 "request_id": getattr(request, "request_id", ""),
             },
-            queue="browser",
+            queue="automation", expires=300,
         )
         cache.set(f"repricer-task-owner:{task.id}", request.user.id, timeout=3600)
     except OperationalError:
         return JsonResponse({"success": False, "error": "Очередь проверки витрины временно недоступна", "code": "queue_unavailable"}, status=503)
     except (ValidationError, ValueError) as exc:
         return JsonResponse({"success": False, "error": str(exc)}, status=400)
-    return JsonResponse({"success": True, "task_id": task.id, "status": "pending", "source_priority": ["wb_dom", "wb_prices_api"]}, status=202)
+    return JsonResponse({"success": True, "task_id": task.id, "status": "pending", "source_priority": (["wb_dom"] if public_data_authorized() else []) + ["wb_prices_api"]}, status=202)
 
 
 @api_view(["GET"])
@@ -147,7 +151,7 @@ def repricer_task_api(request, task_id):
         return JsonResponse(json_safe({"task_status": "success", **(task.result or {})}))
     if task.state == "FAILURE":
         return JsonResponse({"success": False, "task_status": "failure", "error": "Проверка витрины завершилась с ошибкой", "code": "parser_failed"}, status=502)
-    return JsonResponse({"success": True, "task_status": "pending", "progress": "Открываем страницы WB и читаем DOM"})
+    return JsonResponse({"success": True, "task_status": "pending", "progress": "Проверяем цены продавца и доступность источников WB"})
 
 
 @api_view(["POST"])
@@ -172,7 +176,7 @@ def repricer_rollback_api(request, run_id):
         task = execute_repricer_rollback.apply_async(
             args=[run_id, request.user.id],
             kwargs={"request_id": getattr(request, "request_id", "")},
-            queue="browser",
+            queue="automation", expires=300,
         )
         cache.set(f"repricer-task-owner:{task.id}", request.user.id, timeout=3600)
     except OperationalError:

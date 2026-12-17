@@ -2,14 +2,14 @@ import logging
 import os
 import re
 import shutil
-import subprocess
 import tempfile
-import threading
 import time
 from contextlib import suppress
-from functools import lru_cache
 from pathlib import Path
 from contextlib import contextmanager
+from contextvars import ContextVar
+
+_active_check = ContextVar("active_public_check", default=None)
 
 try:
     from DrissionPage import ChromiumOptions, ChromiumPage
@@ -18,23 +18,12 @@ except ImportError:
     ChromiumPage = None
 
 try:
-    from fake_useragent import UserAgent
-except ImportError:
-    UserAgent = None
-
-try:
     import psutil
 except ImportError:
     psutil = None
 
 
 logger = logging.getLogger("wb_dom_parser")
-
-DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/126.0.0.0 Safari/537.36"
-)
 
 DEFAULT_SESSION_SIZE = 15
 DEFAULT_MAX_TRANSITIONS_PER_MINUTE = 10
@@ -48,6 +37,7 @@ BLOCK_PAGE_MARKERS = (
     "доступ ограничен",
     "слишком много запросов",
     "captcha-support@wb.ru",
+    "вы не робот",
     "too many requests",
 )
 EMPTY_PAGE_MARKERS = (
@@ -128,10 +118,6 @@ class WBDOMPageStateError(WBDOMParserError):
         super().__init__(self.state)
 
 
-_USER_AGENT_LOCK = threading.Lock()
-_LAST_SESSION_USER_AGENT = ""
-
-
 def find_browser_path():
     configured = os.getenv("CHROME_PATH") or os.getenv("CHROMIUM_PATH")
     if configured:
@@ -142,110 +128,30 @@ def find_browser_path():
     return ""
 
 
-def browser_profile_path():
-    configured = os.getenv("CHROME_USER_DATA_DIR") or os.getenv("WB_BROWSER_PROFILE_DIR")
-    if configured:
-        return configured
-    if os.name == "nt":
-        return os.path.join(os.path.dirname(__file__), f"wb_browser_profile_{os.getpid()}")
-    return f"/tmp/glado-wb-browser-profile-{os.getpid()}"
-
-
-@lru_cache(maxsize=4)
-def browser_major_version(browser_path=""):
-    path = browser_path or find_browser_path()
-    if not path:
-        return 0
-    try:
-        completed = subprocess.run(
-            [path, "--version"],
-            capture_output=True,
-            check=False,
-            text=True,
-            timeout=3,
-        )
-        match = re.search(r"\b(\d{2,3})\.\d+", f"{completed.stdout} {completed.stderr}")
-        return int(match.group(1)) if match else 0
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return 0
-
-
-def _compatible_user_agent(value, browser_major=0):
-    user_agent = " ".join(str(value or "").split())
-    if not user_agent:
-        user_agent = DEFAULT_USER_AGENT
-    if browser_major:
-        version = f"{int(browser_major)}.0.0.0"
-        user_agent = re.sub(r"Chrome/\d+(?:\.\d+){1,3}", f"Chrome/{version}", user_agent)
-        user_agent = re.sub(r"Edg/\d+(?:\.\d+){1,3}", f"Edg/{version}", user_agent)
-    return user_agent
-
-
-def get_user_agent(browser_major=None):
-    major = browser_major_version() if browser_major is None else int(browser_major or 0)
-    if UserAgent is None:
-        return _compatible_user_agent(DEFAULT_USER_AGENT, major)
-    try:
-        ua = UserAgent(
-            browsers=["Chrome", "Edge"],
-            os=["Windows"],
-            platforms=["desktop"],
-        )
-        return _compatible_user_agent(ua.random, major)
-    except Exception as exc:
-        logger.info("fake_useragent fallback: %s", exc)
-        return _compatible_user_agent(DEFAULT_USER_AGENT, major)
-
-
-def get_session_user_agent(browser_major=None):
-    global _LAST_SESSION_USER_AGENT
-
-    major = browser_major_version() if browser_major is None else int(browser_major or 0)
-    with _USER_AGENT_LOCK:
-        candidate = ""
-        for _ in range(8):
-            candidate = get_user_agent(major)
-            if candidate != _LAST_SESSION_USER_AGENT:
-                break
-        if candidate == _LAST_SESSION_USER_AGENT:
-            edge_pattern = r"\s+Edg/\d+(?:\.\d+){1,3}"
-            if re.search(edge_pattern, candidate):
-                candidate = re.sub(edge_pattern, "", candidate)
-            else:
-                version = f"{major or 126}.0.0.0"
-                candidate = f"{candidate} Edg/{version}"
-        _LAST_SESSION_USER_AGENT = candidate
-        return candidate
-
-
 def get_chromium_options():
     if ChromiumOptions is None:
         raise WBDOMParserError("DrissionPage is not installed")
 
-    options = ChromiumOptions()
+    options = ChromiumOptions(read_file=False)
     browser_path = find_browser_path()
     if browser_path:
         options.set_browser_path(browser_path)
 
-    configured_profile = os.getenv("CHROME_USER_DATA_DIR") or os.getenv("WB_BROWSER_PROFILE_DIR")
-    if configured_profile:
-        os.makedirs(configured_profile, exist_ok=True)
-        options.set_argument(f"--user-data-dir={configured_profile}")
-
+    options.headless(True)
+    from common.wb_transport import simulator_url
+    if simulator_url():
+        options.set_argument("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE wb-simulator")
     for argument in (
-        "--headless=new",
-        "--no-sandbox",
         "--disable-dev-shm-usage",
         "--disable-gpu",
-        "--disable-blink-features=AutomationControlled",
         "--disable-extensions",
         "--disable-software-rasterizer",
-        "--disable-setuid-sandbox",
         "--window-size=1920,1080",
         "--disable-background-timer-throttling",
         "--disable-backgrounding-occluded-windows",
         "--disable-renderer-backgrounding",
         "--disable-sync",
+        "--disable-background-networking",
         "--no-first-run",
         "--disable-default-apps",
         "--disable-component-update",
@@ -262,18 +168,6 @@ def get_chromium_options():
         options.set_argument("--remote-debugging-port=0")
 
     return options
-
-
-def setup_browser_properties(page):
-    scripts = (
-        "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});",
-        "Object.defineProperty(navigator, 'languages', {get: () => ['ru-RU', 'ru', 'en-US', 'en']});",
-        "Object.defineProperty(navigator, 'platform', {get: () => 'Win32'});",
-        "window.chrome = window.chrome || {runtime: {}};",
-    )
-    for script in scripts:
-        with suppress(Exception):
-            page.run_js(script)
 
 
 def money_to_int(value):
@@ -380,8 +274,6 @@ def make_browser():
     if ChromiumPage is None:
         raise WBDOMParserError("DrissionPage is not installed")
     options = get_chromium_options()
-    user_agent = get_session_user_agent(browser_major_version(find_browser_path()))
-    options.set_argument(f"--user-agent={user_agent}")
     processes_before = _child_process_snapshot()
     try:
         page = ChromiumPage(addr_or_opts=options)
@@ -402,14 +294,8 @@ def make_browser():
             pid: created_at for pid, created_at in processes_after.items() if processes_before.get(pid) != created_at
         }
     with suppress(Exception):
-        page._glado_delete_browser_data = not bool(
-            os.getenv("CHROME_USER_DATA_DIR") or os.getenv("WB_BROWSER_PROFILE_DIR")
-        )
-        page._glado_user_agent = user_agent
+        page._glado_delete_browser_data = True
         page._glado_browser_profile_path = str(page.browser.user_data_path or "")
-    with suppress(Exception):
-        page.set.user_agent(user_agent)
-    setup_browser_properties(page)
     return page
 
 
@@ -517,7 +403,7 @@ def dom_snapshot(page):
 
 def classify_dom_snapshot(snapshot):
     cards = snapshot.get("cards") or []
-    body_text = str(snapshot.get("bodyText") or "").lower()
+    body_text = " ".join(str(snapshot.get("bodyText") or "").lower().split())
     if any(marker in body_text for marker in BLOCK_PAGE_MARKERS):
         return "blocked"
     if cards:
@@ -642,8 +528,15 @@ def parse_seller_page(page, seller_id, article_ids=None, max_scrolls=12):
     from common.wb_transport import wb_transport_url
     target_ids = {str(item).strip() for item in (article_ids or []) if str(item).strip()}
     page_timeout = max(1.0, min(_float_env("WB_DOM_PAGE_TIMEOUT", DEFAULT_PAGE_TIMEOUT), 6.0))
+    check = _active_check.get()
+    if not check or check["source"] != "storefront" or check["started"]:
+        raise WBDOMParserError("Нет разрешения на загрузку витрины")
+    if not str(seller_id).isascii() or not str(seller_id).isdigit():
+        raise WBDOMParserError("Неверный ID продавца")
+    target = wb_transport_url(f"https://www.wildberries.ru/seller/{seller_id}")
+    check["started"] = True
     page.get(
-        wb_transport_url(f"https://www.wildberries.ru/seller/{seller_id}"),
+        target,
         retry=0,
         timeout=page_timeout,
     )
@@ -667,25 +560,31 @@ def parse_seller_page(page, seller_id, article_ids=None, max_scrolls=12):
 
 
 @contextmanager
-def parser_allowance(token, *, actor=None):
-    """Meter product work; raw diagnostic calls remain an operator-only tool."""
-    if token is None and actor is None:
-        yield {}
-        return
-    from django.conf import settings
-    from common.wb_transport import simulator_url
-    if not getattr(settings, "PARSER_BILLING_CAP_VERIFIED", False) and not simulator_url():
-        raise WBDOMParserError("Публичные проверки приостановлены до проверки оплачиваемого трафика и предела провайдера")
+def parser_allowance(token, *, actor=None, source="storefront"):
+    """Reserve before startup. A Celery redelivery reuses the same attempt keys."""
     import uuid
+    from celery import current_task
     from accounts.usage import ResourceLimitExceeded, reserve_parser_run, reserve_operator_parser_run, finish_parser_run
+    if token is None and actor is None:
+        raise WBDOMParserError("Укажите кабинет или оператора проверки")
+    request = current_task.request if current_task else None
+    if request and request.id:
+        request.public_attempt = getattr(request, "public_attempt", 0) + 1
+        key = f"{request.id}:{source}:{request.public_attempt}"
+    else:
+        key = uuid.uuid4().hex
     try:
-        reservation, fresh = reserve_operator_parser_run(actor, uuid.uuid4().hex) if actor else reserve_parser_run(token, uuid.uuid4().hex)
+        if actor is not None:
+            reservation, fresh = reserve_operator_parser_run(actor, key, source=source)
+        else:
+            reservation, fresh = reserve_parser_run(token, key, source=source)
     except ResourceLimitExceeded as exc:
         raise WBDOMParserError(str(exc)) from exc
     if not fresh:
         raise WBDOMParserError("Проверка уже зарегистрирована")
     started = time.monotonic()
-    measurement = {"outcome": "error"}
+    measurement = {"outcome": "error", "started": False, "source": source}
+    context = _active_check.set(measurement)
     try:
         yield measurement
         if measurement["outcome"] == "error":
@@ -695,7 +594,10 @@ def parser_allowance(token, *, actor=None):
         measurement["outcome"] = "blocked" if state == "wb_block_page" else ("timeout" if "timeout" in str(exc).lower() else "unrecognized_or_error")
         raise
     finally:
-        finish_parser_run(reservation.pk, outcome=measurement["outcome"], elapsed_ms=(time.monotonic()-started)*1000)
+        _active_check.reset(context)
+        release = not measurement["started"]
+        finish_parser_run(reservation.pk, outcome="not_started" if release else measurement["outcome"],
+                          release=release, elapsed_ms=(time.monotonic()-started)*1000)
 
 
 def parse_wb_dom_prices(*, seller_id=None, article_ids=None, max_scrolls=12, billing_token=None):
@@ -743,7 +645,7 @@ def parse_wb_dom_prices_batch(
     max_transitions_per_minute=None,
     billing_tokens=None,
 ):
-    """Parse cabinets sequentially while reusing Chromium and deferring blocked pages."""
+    """Parse cabinets sequentially while reusing Chromium and stopping at access restrictions."""
 
     normalized_ids = [str(item or "").strip() for item in seller_ids]
     normalized_ids = [item for item in normalized_ids if item]
@@ -803,18 +705,17 @@ def parse_wb_dom_prices_batch(
             except WBDOMPageStateError as exc:
                 entry.update(
                     {
-                        "status": "deferred",
+                        "status": "blocked" if exc.state == "wb_block_page" else "deferred",
                         "state": exc.state,
                         "error": str(exc),
                         "rows": {},
                         "rows_count": 0,
                     }
                 )
-                deferred.append(seller_id)
                 if exc.state == "wb_block_page":
-                    close_browser(page)
-                    page = None
-                    session_uses = 0
+                    # Denial applies to the source. Stop this batch, never requeue.
+                    break
+                deferred.append(seller_id)
             except Exception as exc:
                 entry.update(
                     {

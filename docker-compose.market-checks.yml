@@ -1,0 +1,18 @@
+# Override for run_commercial_stack_checks.py --overlay docker-compose.market-checks.yml
+# No browser worker. Only the simulator frontend is published on loopback.
+services:
+  web:
+    build: {target: runtime}
+    ports: !reset []
+    environment:
+      FRONTEND_URL: http://127.0.0.1:43918
+  worker:
+    build: {target: runtime}
+    command: [celery, -A, glado_project, worker, --loglevel=info, --concurrency=2, -Q, "api,stats,automation,long"]
+  beat:
+    build: {target: runtime}
+  wb-simulator:
+    ports: !reset []
+    networks: !override [sandbox]
+  frontend:
+    ports: !override ["127.0.0.1:43918:80"]

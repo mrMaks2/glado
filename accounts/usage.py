@@ -19,9 +19,24 @@ class ResourceLimitExceeded(Exception):
     code = "resource_limit"
 
 
-def public_data_authorized():
+# Deliberately empty in this release. Adding a live source requires a reviewed
+# contract, constrained egress and its own rate/retention policy in code.
+REVIEWED_SOURCES = frozenset()
+
+
+def public_data_authorized(source="storefront"):
     from common.wb_transport import simulator_url
-    return bool(settings.DEBUG or simulator_url() or settings.PUBLIC_DATA_ACCESS_VERIFIED)
+    from urllib.parse import urlsplit
+    if source not in {"storefront", "search"}:
+        return False
+    if not (settings.PARSER_BILLING_CAP_VERIFIED and settings.EXTERNAL_MONTHLY_BUDGET_KOPECKS > 0
+            and settings.PARSER_RUN_RESERVE_KOPECKS > 0):
+        return False
+    base = simulator_url()
+    if base:
+        return (getattr(settings, "WB_ISOLATED_PUBLIC_FIXTURES", False)
+                and urlsplit(base).hostname in {"localhost", "127.0.0.1", "::1", "wb-simulator"})
+    return settings.PUBLIC_DATA_ACCESS_VERIFIED and source in REVIEWED_SOURCES
 
 
 def token_billing_owner(token):
@@ -42,8 +57,8 @@ def allowance_period(subscription, at):
 
 
 @transaction.atomic
-def reserve_operator_parser_run(actor, operation_key, *, at=None):
-    if not public_data_authorized():
+def reserve_operator_parser_run(actor, operation_key, *, at=None, source="storefront"):
+    if not public_data_authorized(source):
         raise ResourceLimitExceeded("Подключение публичных данных ещё не проверено. Данные API остаются доступны.")
     at = at or timezone.now()
     actor = get_user_model().objects.select_for_update().get(pk=actor.pk)
@@ -69,8 +84,8 @@ def reserve_operator_parser_run(actor, operation_key, *, at=None):
 
 
 @transaction.atomic
-def reserve_parser_run(token, operation_key, *, at=None):
-    if not public_data_authorized():
+def reserve_parser_run(token, operation_key, *, at=None, source="storefront"):
+    if not public_data_authorized(source):
         raise ResourceLimitExceeded("Подключение публичных данных ещё не проверено. Данные API остаются доступны.")
     at = at or timezone.now()
     owner = token_billing_owner(token)
@@ -142,5 +157,7 @@ def usage_summary(owner, *, at=None):
             "reserved": reserved, "limit": limit, "remaining": max(0, limit-used-reserved),
             "period_start": start, "renews_at": end,
             "warning": used + reserved >= limit * 0.8,
-            "enabled": bool(public_data_authorized() and getattr(settings, "EXTERNAL_MONTHLY_BUDGET_KOPECKS", 0) and getattr(settings, "PARSER_BILLING_CAP_VERIFIED", False)),
-            "policy": "Общая квота: одна загрузка страницы кабинета с ценами либо один HTTP-запрос публичного поиска, включая повторы и ошибки. Автоматических доплат нет."}
+            "enabled": public_data_authorized() or public_data_authorized("search"),
+            "storefront_enabled": public_data_authorized(),
+            "search_enabled": public_data_authorized("search"),
+            "policy": "Общая квота: одна загрузка витрины WB либо один HTTP-запрос публичного поиска, включая повторы и ошибки. Автоматических доплат нет."}

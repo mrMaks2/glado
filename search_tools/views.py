@@ -1,3 +1,4 @@
+from accounts.usage import public_data_authorized
 from collections import Counter, defaultdict
 from datetime import timedelta
 from statistics import median
@@ -325,7 +326,7 @@ def seo_tracker_rules_api(request):
             serialize_seo_rule(rule)
             for rule in SeoTrackingRule.objects.select_related("token").filter(token__in=get_accessible_wb_tokens(request.user)).order_by("article_id", "name")
         ]
-        return JsonResponse(json_safe({"success": True, "rules": rules, "snapshots": latest_seo_snapshots(request.user)}))
+        return JsonResponse(json_safe({"success": True, "search_enabled": public_data_authorized("search"), "rules": rules, "snapshots": latest_seo_snapshots(request.user)}))
 
     data = parse_payload(request)
     if request.method == "DELETE":
@@ -358,7 +359,10 @@ def seo_tracker_run_api(request):
             token__in=get_accessible_wb_tokens(request.user),
         )
         ensure_token_role(request.user, rule.token, "search_seo")
-        task = execute_seo_tracker.apply_async(args=[rule.id, request.user.id], queue="automation")
+        if not public_data_authorized("search"):
+            return JsonResponse({"success": False, "code": "source_disabled",
+                                 "error": "Проверка позиции отключена. Откройте отчёт WB по запросам."}, status=409)
+        task = execute_seo_tracker.apply_async(args=[rule.id, request.user.id], queue="automation", expires=300)
         cache.set(f"seo-tracker-task-owner:{task.id}", request.user.id, timeout=3600)
     except OperationalError:
         return JsonResponse(

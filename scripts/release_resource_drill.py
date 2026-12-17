@@ -7,8 +7,19 @@ import subprocess
 import time
 from pathlib import Path
 import requests
-parser=argparse.ArgumentParser(); parser.add_argument('--output',type=Path,required=True);args=parser.parse_args()
-base='http://127.0.0.1:4183'
+parser=argparse.ArgumentParser(); parser.add_argument('--output',type=Path,required=True)
+parser.add_argument('--project',required=True)
+args=parser.parse_args()
+import re
+if not re.fullmatch('glado-release-[a-z0-9-]+',args.project):
+    parser.error("Use an isolated release project")
+web=json.loads(subprocess.check_output(['docker','inspect',args.project+'-web-1']))[0]
+if 'DJANGO_SETTINGS_MODULE=wb_simulator.settings' not in web['Config']['Env']:
+    parser.error("Simulator only")
+target=subprocess.check_output(['docker','port',args.project+'-frontend-1','80/tcp'],text=True).strip()
+if not re.fullmatch(r'127\.0\.0\.1:[0-9]+',target):
+    parser.error("Loopback preview required")
+base='http://'+target
 login=requests.post(base+'/api/frontend/auth/login/',json={'username':'wb-sim','password':'Glado-Simulator-123!'},timeout=15)
 login.raise_for_status(); token=login.json()['auth']['access']
 def read(_):
@@ -21,10 +32,10 @@ times=sorted(row['ms'] for row in samples)
 resources=[]
 for _ in range(6):
     raw=subprocess.check_output(['docker','stats','--no-stream','--format','{{json .}}'],text=True)
-    resources.extend(json.loads(line) for line in raw.splitlines() if 'glado-release-' in line)
+    resources.extend(json.loads(line) for line in raw.splitlines() if args.project+'-' in line)
 peak={}
 for name in ('web','worker'):
-    value=subprocess.check_output(['docker','exec','glado-release-acceptance-20261216-'+name+'-1','cat','/sys/fs/cgroup/memory.peak'],text=True)
+    value=subprocess.check_output(['docker','exec',args.project+'-'+name+'-1','cat','/sys/fs/cgroup/memory.peak'],text=True)
     peak[name]=int(value)
 result={'scope':'synthetic four-product fixture, read bootstrap only; no real WB/proxy calls',
         'requests':len(samples),'concurrency':5,'duration_s':time.monotonic()-start,

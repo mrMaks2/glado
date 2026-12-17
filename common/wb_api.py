@@ -120,6 +120,8 @@ WB_API_RATE_LIMIT_RULES = (
 # the methods used by GlaDO and can be overridden through Django settings when
 # WB changes a contract without requiring an application release.
 WB_BASIC_RATE_LIMIT_RULES = (
+    ("https://statistics-api.wildberries.ru/api/v1/supplier/orders", 10800.0),
+    ("https://seller-analytics-api.wildberries.ru/api/v2/nm-report/downloads", 3600.0),
     (
         "https://seller-analytics-api.wildberries.ru/api/v2/search-report/product/search-texts",
         3600.0,
@@ -138,11 +140,6 @@ WB_BASIC_RATE_LIMIT_RULES = (
     ("https://statistics-api.wildberries.ru/", 7200.0),
     ("https://feedbacks-api.wildberries.ru/", 720.0),
 )
-
-_local_rate_limit_lock = threading.Lock()
-_local_rate_limit_next = {}
-_local_rate_limit_blocked = {}
-
 
 class WBAPIError(Exception):
     def __init__(self, message, status_code=None, payload=None):
@@ -534,12 +531,13 @@ def basic_rate_limit_interval(url, regular_interval):
     """Return the endpoint-specific safe interval for a Basic/Test token."""
 
     normalized = _normalized_url(url)
+    floor = next((seconds for prefix, seconds in WB_BASIC_RATE_LIMIT_RULES if normalized.startswith(prefix)), 0.05)
     configured = getattr(settings, "WB_BASIC_RATE_LIMIT_INTERVALS", {}) or {}
     if isinstance(configured, dict):
         for prefix, interval in sorted(configured.items(), key=lambda item: len(str(item[0])), reverse=True):
             if normalized.startswith(str(prefix)):
                 try:
-                    return max(0.05, float(interval))
+                    return max(floor, float(interval))
                 except (TypeError, ValueError):
                     logger.warning("Invalid WB basic rate interval for %s: %r", prefix, interval)
 
@@ -575,20 +573,6 @@ def _shared_float(key):
         return float(value or 0)
     except (TypeError, ValueError):
         return 0.0
-
-
-def _reserve_local_rate_limit_slot(context):
-    now = time.time()
-    key = context["key"]
-    with _local_rate_limit_lock:
-        wait = max(
-            0.0,
-            float(_local_rate_limit_next.get(key, 0)) - now,
-            float(_local_rate_limit_blocked.get(key, 0)) - now,
-        )
-        if wait <= 0:
-            _local_rate_limit_next[key] = now + context["interval"]
-        return wait
 
 
 def reserve_wb_api_slot(url, token_value, *, lock_timeout=2.0):
@@ -627,10 +611,9 @@ def reserve_wb_api_slot(url, token_value, *, lock_timeout=2.0):
                     cache.delete(lock_key)
         time.sleep(0.025)
 
-    # Keep the API available if Redis is temporarily unavailable. Production
-    # normally uses the shared cache; this fallback still protects one worker.
-    logger.warning("WB API shared rate limiter unavailable for group %s; using local limiter", context["group"])
-    return _reserve_local_rate_limit_slot(context)
+    # A busy lock does not give a different worker a new seller allowance.
+    logger.warning("WB API shared rate limiter busy for %s", context["group"])
+    return max(1.0, context["interval"])
 
 
 def acquire_wb_api_slot(url, token_value, *, max_wait=WB_RATE_LIMIT_MAX_SLEEP):
@@ -710,9 +693,6 @@ def observe_wb_api_response(url, token_value, response_headers, status_code):
         blocked_until,
         timeout=max(5, math.ceil(wait) + 5),
     )
-    with _local_rate_limit_lock:
-        _local_rate_limit_blocked[context["key"]] = blocked_until
-    return wait
 
 
 def wb_request(

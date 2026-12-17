@@ -16,7 +16,7 @@ defaults = {
     "CELERY_TASK_ALWAYS_EAGER": "True", "CELERY_TASK_STORE_EAGER_RESULT": "True",
     "WB_SIMULATOR_URL": "http://127.0.0.1:8099",
     "CHROME_PATH": "C:/Program Files/Google/Chrome/Application/chrome.exe" if os.name == "nt" else "/usr/bin/chromium",
-    "CHROME_HEADLESS": "True", "WB_DOM_PAGE_TIMEOUT": "2", "WB_REPRICER_DOM_ATTEMPTS": "1",
+    "CHROME_HEADLESS": "True", "WB_DOM_PAGE_TIMEOUT": "6", "WB_REPRICER_DOM_ATTEMPTS": "1",
     "ALLOWED_HOSTS": "localhost,127.0.0.1,web,testserver", "LOG_LEVEL": "ERROR",
 }
 for name, value in defaults.items():
@@ -41,3 +41,8 @@ MEDIA_ROOT = str(Path(os.environ["SQLITE_DATABASE_NAME"]).parent / "media")
 if DATABASES["default"]["ENGINE"].endswith("sqlite3"):  # noqa: F405
     # These disposable databases favour short test runs over power-loss durability.
     DATABASES["default"]["OPTIONS"] = {"init_command": "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;", "transaction_mode": "IMMEDIATE", "timeout": 30}  # noqa: F405
+
+# These limits only meter the loopback fixtures, never a provider.
+WB_ISOLATED_PUBLIC_FIXTURES = True
+PARSER_BILLING_CAP_VERIFIED = True
+EXTERNAL_MONTHLY_BUDGET_KOPECKS = 500000

@@ -1,3 +1,4 @@
+from unittest.mock import patch as patch_environment
 """Run against PostgreSQL. SQLite deliberately skips row-lock evidence."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -52,8 +53,9 @@ class BillingConcurrencyTests(TransactionTestCase):
         self.race(lambda: activate_subscription(payment), lambda: apply_refund(payment, 890))
         self.assertFalse(Subscription.objects.filter(user=self.user, is_active=True).exists())
 
+    @patch_environment.dict("os.environ", WB_SIMULATOR_URL="http://127.0.0.1:8099")
     @override_settings(EXTERNAL_MONTHLY_BUDGET_KOPECKS=300, PARSER_RUN_RESERVE_KOPECKS=300,
-                       PUBLIC_DATA_ACCESS_VERIFIED=True)
+                       PARSER_BILLING_CAP_VERIFIED=True, WB_ISOLATED_PUBLIC_FIXTURES=True)
     def test_concurrent_reservations_cannot_overspend(self):
         Subscription.objects.create(user=self.user, plan="trial", end_date=timezone.now()+timedelta(days=14))
         token = UserWBToken.objects.create(user=self.user, wb_api_token="demo-wb-token-concurrency")

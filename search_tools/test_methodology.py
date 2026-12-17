@@ -21,7 +21,8 @@ class PublicSearchMethodologyTests(SimpleTestCase):
     def test_every_retry_enters_the_shared_allowance(self):
         entries=[]
         @contextmanager
-        def allowance(token):
+        def allowance(token, *, source):
+            self.assertEqual(source, "search")
             entries.append(token); yield {}
         server_error=Mock(status_code=500,headers={})
         success=Mock(status_code=200,json=lambda:{'data':{'products':[]}})

@@ -1554,18 +1554,26 @@ def tokens_api(request):
         logger.exception("Unexpected token registration error")
         return json_error(f"Произошла непредвиденная ошибка: {exc}", status=500)
 
+    active_count = len(normalized_article_ids(token))
+    catalog_count = len(set(map(str, token.articul_numbers or [])))
+    if active_count < catalog_count:
+        connection_warnings = [*connection_warnings, (
+            f"По тарифу доступны первые {active_count} из {catalog_count} полученных товаров. "
+            "Перед расчётом проверьте состав рабочего каталога."
+        )]
     warning = token_response_warning(token_access, connection_warnings)
     return JsonResponse(
         {
             "success": True,
             "token": serialize_token(token, user=user),
             "tokens": serialize_tokens(user),
-            "articles_count": len(token.articul_numbers or []),
+            "articles_count": active_count,
+            "catalog_count": catalog_count,
             "initial_sync_scheduled": sync_task is not None,
             "warning": warning,
             "message": (
                 (
-                    f"Токен добавлен с ограниченными правами. {warning} "
+                    f"Токен добавлен. {warning} "
                     if warning
                     else f"Токен добавлен. Загружено товаров: {len(token.articul_numbers or [])}. "
                 )
@@ -1669,18 +1677,26 @@ def token_detail_api(request, token_id):
         token.initial_sync_error = auth_error
         token.save(update_fields=["initial_sync_status", "initial_sync_completed_at", "initial_sync_error", "updated_at"])
         sync_task = None
+    active_count = len(normalized_article_ids(token))
+    catalog_count = len(set(map(str, token.articul_numbers or [])))
+    if active_count < catalog_count:
+        connection_warnings = [*connection_warnings, (
+            f"По тарифу доступны первые {active_count} из {catalog_count} полученных товаров. "
+            "Перед расчётом проверьте состав рабочего каталога."
+        )]
     warning = token_response_warning(token_access, connection_warnings)
     return JsonResponse(
         {
             "success": True,
             "token": serialize_token(token, user=user),
             "tokens": serialize_tokens(user),
-            "articles_count": len(token.articul_numbers or []),
+            "articles_count": active_count,
+            "catalog_count": catalog_count,
             "initial_sync_scheduled": sync_task is not None,
             "warning": warning,
             "message": (
                 (
-                    f"Токен обновлён с ограниченными правами. {warning} "
+                    f"Токен обновлён. {warning} "
                     if warning
                     else f"Токен обновлён. Перечитано товаров: {len(token.articul_numbers or [])}. "
                 )
@@ -1851,7 +1867,8 @@ def statistics_api(request):
         else:
             data_range_2 = Statics.objects.none()
 
-        if data_range_2.exists():
+        context["comparison_empty"] = not data_range_2.exists()
+        if not context["comparison_empty"]:
             context["stats_data_2"] = prepare_statistics_data(data_range_2, date_start_2, date_end_2)
             context["comparison_interval"] = f"{date_start_2.strftime('%d.%m.%Y')} - {date_end_2.strftime('%d.%m.%Y')}"
 
@@ -1964,6 +1981,8 @@ def leftovers_report_api(request):
     data = parse_payload(request)
     form = StocksOrdersForm(data, user=request.user)
     if not form.is_valid():
+        if form.has_error("__all__", "warehouse_report_unavailable"):
+            return json_error(str(form.non_field_errors()[0]), status=409, code="warehouse_report_unavailable")
         return json_error("Проверьте параметры отчета", errors=form_errors(form))
 
     report_type = form.cleaned_data.get("report_type")

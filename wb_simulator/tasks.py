@@ -15,3 +15,11 @@ def release_crash_probe(key):
             connection.set(key+':pid',os.getpid(),ex=120)
             time.sleep(20)
         return {'attempt':attempt,'pid':os.getpid()}
+
+
+@shared_task(soft_time_limit=5, time_limit=10)
+def parallel_probe():
+    if settings.SETTINGS_MODULE != 'wb_simulator.settings':
+        raise ValueError('Isolated release probe only')
+    time.sleep(0.35)
+    return {'pid': os.getpid()}

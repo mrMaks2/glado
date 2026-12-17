@@ -1,12 +1,9 @@
 import logging
 import os
 import uuid
-from collections import Counter
 from datetime import timedelta
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 
-import requests
-from common.wb_transport import simulator_url, wb_transport_url
 from django.core.exceptions import ValidationError
 from django.core.cache import cache
 from django.db import transaction
@@ -15,7 +12,6 @@ from django.utils import timezone
 
 from common.wb_api import WBAPIError, get_accessible_wb_tokens, is_demo_token, number, resolve_wb_seller_id, wb_request
 from common.wb_dom_parser import (
-    DEFAULT_USER_AGENT,
     WBDOMParserError,
     parse_wb_dom_prices,
     parse_wb_dom_prices_batch,
@@ -34,7 +30,6 @@ from .models import RepricerArticleRule, RepricerLog, RepricerRule, RepricerUplo
 logger = logging.getLogger("price_tools")
 
 GOODS_PRICES_URL = "https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter"
-PUBLIC_CARD_DETAIL_URL = "https://card.wb.ru/cards/v4/detail"
 UPLOAD_PRICES_URL = "https://discounts-prices-api.wildberries.ru/api/v2/upload/task"
 UPLOAD_HISTORY_URL = "https://discounts-prices-api.wildberries.ru/api/v2/history/tasks"
 UPLOAD_GOODS_URL = "https://discounts-prices-api.wildberries.ru/api/v2/history/goods/task"
@@ -161,36 +156,8 @@ def resolve_cabinet_dom_seller_id(token):
     if saved_seller_id.isdigit():
         return saved_seller_id
 
-    article_ids = [str(article).strip() for article in normalized_article_ids(token)[:10] if str(article).strip()]
-    if not article_ids:
-        return ""
-    try:
-        response = requests.get(
-            wb_transport_url(PUBLIC_CARD_DETAIL_URL),
-            params={
-                "appType": 1,
-                "curr": "rub",
-                "dest": -1257786,
-                "spp": 30,
-                "lang": "ru",
-                "nm": ";".join(article_ids),
-            },
-            headers={"User-Agent": DEFAULT_USER_AGENT},
-            timeout=15,
-            **({"allow_redirects": False} if simulator_url() else {}),
-        )
-        response.raise_for_status()
-        products = response.json().get("products") or []
-    except (requests.RequestException, ValueError, AttributeError) as exc:
-        logger.warning("Could not resolve public WB seller for token %s: %s", token.id, exc)
-        return ""
-
-    seller_ids = [
-        str(product.get("supplierId") or "").strip()
-        for product in products
-        if str(product.get("supplierId") or "").strip().isdigit()
-    ]
-    return Counter(seller_ids).most_common(1)[0][0] if seller_ids else ""
+    # Never infer the seller from an undocumented public endpoint.
+    return ""
 
 
 def serialize_dom_price_rows(user, token, parsed_rows):
@@ -213,6 +180,9 @@ def serialize_dom_price_rows(user, token, parsed_rows):
 
 
 def fetch_dom_price_rows(user, token):
+    from accounts.usage import public_data_authorized
+    if not public_data_authorized():
+        raise WBDOMParserError("Цена на витрине WB недоступна")
     seller_id = resolve_cabinet_dom_seller_id(token)
     if not seller_id:
         raise WBDOMParserError("cabinet_seller_not_found")
@@ -525,32 +495,7 @@ def hourly_reprice_active_tokens(token_ids=None):
         tokens = tokens[:max_tokens]
 
     tokens = list(tokens)
-    token_sellers = {}
-    seller_ids = []
-    for token in tokens:
-        if is_demo_token(token):
-            continue
-        seller_id = resolve_cabinet_dom_seller_id(token)
-        token_sellers[token.id] = seller_id
-        if seller_id and seller_id not in seller_ids:
-            seller_ids.append(seller_id)
-
-    batch_by_seller = {}
-    if seller_ids:
-        try:
-            billing_tokens = {token_sellers[token.id]: token for token in tokens if token_sellers.get(token.id)}
-            batch = retry_transient_dom_batch(
-                parse_wb_dom_prices_batch(seller_ids, billing_tokens=billing_tokens),
-                billing_tokens=billing_tokens,
-            )
-            batch_by_seller = {item["seller_id"]: item for item in batch.get("results", [])}
-        except Exception as exc:
-            logger.exception("WB DOM cabinet batch failed; using Prices API fallback")
-            batch_by_seller = {
-                seller_id: {"status": "error", "error": str(exc), "rows": {}}
-                for seller_id in seller_ids
-            }
-
+    # The hourly schedule authorizes Prices API refresh only.
     results = []
     deferred_token_ids = []
     for token in tokens:
@@ -559,24 +504,11 @@ def hourly_reprice_active_tokens(token_ids=None):
             continue
 
         try:
-            seller_id = token_sellers.get(token.id, "")
-            batch_entry = batch_by_seller.get(seller_id, {})
-            raw_dom_rows = batch_entry.get("rows") or {}
-            dom_rows = serialize_dom_price_rows(token.user, token, raw_dom_rows)
-            dom_error = None
-            if not seller_id:
-                dom_error = WBDOMParserError("cabinet_seller_not_found")
-            elif batch_entry.get("status") in {"deferred", "error"}:
-                dom_error = WBDOMParserError(batch_entry.get("error") or batch_entry.get("state") or "wb_dom_failed")
-            if batch_entry.get("status") == "deferred":
-                deferred_token_ids.append(token.id)
-
             rows, source, api_error = fetch_price_rows(
                 token.user,
                 token,
                 max_articles=max_articles,
-                dom_rows_override=dom_rows,
-                dom_error_override=dom_error,
+                dom_rows_override=[],
             )
             cache_repricer_rows(token, rows, source=source)
             result = {"token_id": token.id, "rows": len(rows), "source": source}

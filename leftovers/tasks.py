@@ -1,5 +1,7 @@
 import datetime
 from celery import shared_task
+from common.wb_transport import simulator_url
+from .forms import STOCKS_UNAVAILABLE
 import logging
 from statistics_app.tasks import make_async_request
 from api_tokens.models import UserWBToken
@@ -241,6 +243,8 @@ async def _load_warehouse_remains_data(headers, cab_num, date_from_str, nm_ids=N
     Loads the current WB warehouses inventory report and adapts it to the
     historical row shape consumed by the existing leftovers tables.
     """
+    if not simulator_url():
+        raise ValueError(STOCKS_UNAVAILABLE)
     nm_ids = _to_int_list(nm_ids, limit=1000)
     report_rows = []
 
@@ -298,6 +302,8 @@ async def _load_warehouse_remains_data(headers, cab_num, date_from_str, nm_ids=N
 
 
 async def _load_supplier_stocks_data(headers, cab_num, date_from_str, nm_ids=None):
+    if not simulator_url():
+        raise ValueError(STOCKS_UNAVAILABLE)
     nm_ids = set(_to_int_list(nm_ids))
     all_stocks_data = []
     last_change_date = date_from_str

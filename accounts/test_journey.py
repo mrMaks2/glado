@@ -43,6 +43,8 @@ class JourneyEventTests(TestCase):
         self.assertEqual(row.source, 'client')
         self.assertEqual(len(row.visit_hash), 64)
         self.assertNotIn('d231f6f7', row.visit_hash)
+        for name in ("example_open","example_step","example_decision","guide_play","welcome_play","scenario_selected"):
+            self.assertEqual(client.post(url, {"event":name}, format="json").status_code,200)
         for event in ('email_verified','cabinet_connected','sync_ready','verified_action','payment_succeeded','renewal'):
             self.assertEqual(client.post(url, {'event':event}, format='json').status_code,400)
         self.assertEqual(client.post(url, {'event':'landing_view','token':'never-store-this'}, format='json').status_code,400)

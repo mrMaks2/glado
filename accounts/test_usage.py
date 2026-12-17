@@ -1,3 +1,4 @@
+from unittest.mock import patch as patch_environment
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
@@ -9,8 +10,9 @@ from accounts.models import ExternalBudget, Subscription
 from accounts.usage import ResourceLimitExceeded, reserve_parser_run, finish_parser_run, recover_expired_reservations, usage_summary
 
 
+@patch_environment.dict("os.environ", WB_SIMULATOR_URL="http://127.0.0.1:8099")
 @override_settings(EXTERNAL_MONTHLY_BUDGET_KOPECKS=100000, PARSER_RUN_RESERVE_KOPECKS=300,
-                   PUBLIC_DATA_ACCESS_VERIFIED=True)
+                   PARSER_BILLING_CAP_VERIFIED=True, WB_ISOLATED_PUBLIC_FIXTURES=True)
 class ParserAllowanceTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="metered")
@@ -68,3 +70,20 @@ class ParserAllowanceTests(TestCase):
         self.token.save()
         with self.assertRaises(ResourceLimitExceeded):
             reserve_parser_run(self.token, "disabled")
+
+    def test_startup_error_releases_and_redelivery_cannot_charge(self):
+        from common.wb_dom_parser import parser_allowance, WBDOMParserError
+        from unittest.mock import patch
+        with self.assertRaises(RuntimeError), parser_allowance(self.token):
+            raise RuntimeError("no browser")
+        self.assertEqual(usage_summary(self.user)["remaining"], 2)
+        for delivery in range(2):
+            from types import SimpleNamespace
+            with patch("celery.current_task", SimpleNamespace(request=SimpleNamespace(id="same-job"))):
+                if delivery:
+                    with self.assertRaises(WBDOMParserError), parser_allowance(self.token):
+                        self.fail("duplicate")
+                else:
+                    with parser_allowance(self.token) as measurement:
+                        measurement["started"] = True
+        self.assertEqual(usage_summary(self.user)["used"], 1)

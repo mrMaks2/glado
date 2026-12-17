@@ -391,6 +391,30 @@ class TokenSellerIDPersistenceTests(TestCase):
         self.client.force_authenticate(self.user)
 
     @patch("glado_project.frontend_api.schedule_token_initial_sync", return_value=None)
+    @patch("glado_project.frontend_api.resolve_wb_seller_id_from_token_value", return_value="trial")
+    @patch("glado_project.frontend_api.get_all_wb_articles", return_value=list(range(10001, 10251)))
+    @patch("glado_project.frontend_api.check_redis_connection", return_value=True)
+    def test_partial_catalog_discloses_active_count_and_keeps_source(self, *_):
+        self.user.is_superuser = self.user.is_staff = False
+        self.user.save()
+        from accounts.models import Subscription, UserProfile
+        from django.utils import timezone
+        from datetime import timedelta
+        UserProfile.objects.get_or_create(user=self.user, defaults={"subscription_plan": "trial"})
+        Subscription.objects.create(user=self.user, plan="trial", is_active=True,
+                                    end_date=timezone.now()+timedelta(days=14))
+        response = self.client.post("/api/frontend/tokens/", {
+            "api_token_wb": make_wb_token(), "token_name": "Проба", "has_jem": False,
+        }, format="json")
+        self.assertEqual(response.status_code, 201)
+        token = UserWBToken.objects.get(user=self.user)
+        self.assertEqual(len(token.articul_numbers), 250)
+        self.assertEqual(token.cabinet.cabinet_products.filter(is_active=True).count(), 100)
+        self.assertEqual(response.json()["articles_count"], 100)
+        self.assertEqual(response.json()["catalog_count"], 250)
+        self.assertIn("100 из 250", response.json()["message"])
+
+    @patch("glado_project.frontend_api.schedule_token_initial_sync", return_value=None)
     @patch("glado_project.frontend_api.resolve_wb_seller_id_from_token_value", return_value="seller-uuid-from-wb")
     @patch("glado_project.frontend_api.get_all_wb_articles", return_value=[12345678])
     @patch("glado_project.frontend_api.check_redis_connection", return_value=True)

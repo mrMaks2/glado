@@ -112,6 +112,7 @@ class RepricerPriceSourceTests(SimpleTestCase):
         self.assertEqual(api_mock.call_args.args[1], ["101", "102"])
         self.assertTrue(rows[0]["seller_price_verified"])
 
+    @patch("accounts.usage.public_data_authorized",new=lambda: True)
     @patch("price_tools.services.parse_wb_dom_prices")
     @patch("price_tools.services.product_names", return_value={})
     @patch("price_tools.services.resolve_cabinet_dom_seller_id", return_value="92041")
@@ -189,23 +190,13 @@ class RepricerPriceSourceTests(SimpleTestCase):
         self.assertEqual(by_seller["88"]["status"], "deferred")
         self.assertEqual(result["deferred_seller_ids"], ["88"])
 
-    @patch("price_tools.services.requests.get")
-    @patch("price_tools.services.normalized_article_ids", return_value=["101", "102"])
-    def test_public_seller_is_resolved_from_the_cabinet_catalog(self, _articles_mock, request_mock):
+    @patch("requests.get")
+    def test_unknown_seller_never_inferred_from_public_card(self, request_mock):
         token = SimpleNamespace(id=7, seller_id="cabinet-uuid", wb_api_token="token")
-        request_mock.return_value.json.return_value = {
-            "products": [
-                {"id": 101, "supplierId": 92041},
-                {"id": 102, "supplierId": 92041},
-            ]
-        }
+        self.assertEqual(resolve_cabinet_dom_seller_id(token), "")
+        request_mock.assert_not_called()
 
-        seller_id = resolve_cabinet_dom_seller_id(token)
-
-        self.assertEqual(seller_id, "92041")
-        self.assertEqual(request_mock.call_args.kwargs["params"]["nm"], "101;102")
-
-    @patch("price_tools.services.requests.get")
+    @patch("requests.get")
     def test_numeric_cabinet_seller_does_not_require_catalog_lookup(self, request_mock):
         token = SimpleNamespace(id=7, seller_id="92041", wb_api_token="token")
 
@@ -296,7 +287,7 @@ class RepricerPriceSourceTests(SimpleTestCase):
     @patch("price_tools.services.is_demo_token", return_value=False)
     @patch("price_tools.services.parse_wb_dom_prices_batch")
     @patch("api_tokens.models.UserWBToken.objects.get_active_tokens")
-    def test_hourly_refresh_parses_cabinets_in_one_browser_batch(
+    def test_hourly_refresh_only_uses_prices_api(
         self,
         active_tokens_mock,
         batch_mock,
@@ -322,7 +313,8 @@ class RepricerPriceSourceTests(SimpleTestCase):
 
         report = hourly_reprice_active_tokens()
 
-        batch_mock.assert_called_once_with(["77"], billing_tokens={"77": token})
+        batch_mock.assert_not_called()
+        _api_mock.assert_called_once()
         self.assertEqual(report["processed"], 1)
         self.assertEqual(report["deferred_token_ids"], [])
         cache_mock.assert_called_once()
@@ -410,44 +402,19 @@ class RepricerPriceSourceTests(SimpleTestCase):
 
 
 class WBDOMParserCompatibilityTests(SimpleTestCase):
-    @patch("common.wb_dom_parser.browser_major_version", return_value=150)
-    @patch("common.wb_dom_parser.UserAgent")
-    def test_user_agent_rotation_matches_installed_chromium(self, user_agent_class_mock, _version_mock):
-        user_agent_class_mock.return_value = SimpleNamespace(
-            random=(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
-            )
-        )
+    def setUp(self):
+        from contextlib import nullcontext
+        self.enterContext(patch.object(wb_dom_parser, "parser_allowance", side_effect=lambda *a, **k: nullcontext({})))
+        check = wb_dom_parser._active_check.set({"source": "storefront", "started": False})
+        self.addCleanup(wb_dom_parser._active_check.reset, check)
 
-        user_agent = wb_dom_parser.get_user_agent()
-
-        self.assertIn("Chrome/150.0.0.0", user_agent)
-        user_agent_class_mock.assert_called_once_with(
-            browsers=["Chrome", "Edge"],
-            os=["Windows"],
-            platforms=["desktop"],
-        )
-
-    @patch(
-        "common.wb_dom_parser.get_user_agent",
-        return_value=(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
-        ),
-    )
-    def test_browser_sessions_never_repeat_the_same_user_agent(self, _user_agent_mock):
-        previous = wb_dom_parser._LAST_SESSION_USER_AGENT
-        wb_dom_parser._LAST_SESSION_USER_AGENT = ""
-        try:
-            first = wb_dom_parser.get_session_user_agent(150)
-            second = wb_dom_parser.get_session_user_agent(150)
-        finally:
-            wb_dom_parser._LAST_SESSION_USER_AGENT = previous
-
-        self.assertNotEqual(first, second)
-        self.assertIn("Chrome/150.0.0.0", first)
-        self.assertIn("Chrome/150.0.0.0", second)
+    @patch("common.wb_dom_parser.ChromiumOptions")
+    def test_clean_profile_uses_native_identity_and_sandbox(self, options):
+        wb_dom_parser.get_chromium_options()
+        options.return_value.headless.assert_called_once_with(True)
+        args = str(options.return_value.set_argument.call_args_list)
+        for flag in ("no-sandbox","disable-setuid-sandbox","user-agent","user-data-dir","AutomationControlled"):
+            self.assertNotIn(flag, args)
 
     @patch("common.wb_dom_parser.parse_seller_page")
     @patch("common.wb_dom_parser.make_browser")
@@ -628,7 +595,7 @@ class WBDOMParserCompatibilityTests(SimpleTestCase):
     )
     @patch("common.wb_dom_parser.close_browser")
     @patch("common.wb_dom_parser.make_browser")
-    def test_batch_puts_blocked_page_into_deferred_queue(
+    def test_batch_stops_on_blocked_page(
         self,
         make_browser_mock,
         close_browser_mock,
@@ -637,8 +604,8 @@ class WBDOMParserCompatibilityTests(SimpleTestCase):
     ):
         report = wb_dom_parser.parse_wb_dom_prices_batch(["77"], session_size=10)
 
-        self.assertEqual(report["deferred_seller_ids"], ["77"])
-        self.assertEqual(report["results"][0]["status"], "deferred")
+        self.assertEqual(report["deferred_seller_ids"], [])
+        self.assertEqual(report["results"][0]["status"], "blocked")
         parse_seller_mock.assert_called_once()
         make_browser_mock.assert_called_once()
         close_browser_mock.assert_called_once()
@@ -664,14 +631,12 @@ class WBDOMParserCompatibilityTests(SimpleTestCase):
         "common.wb_dom_parser._child_process_snapshot",
         side_effect=[{100: 1.0}, {100: 1.0, 101: 2.0}],
     )
-    @patch("common.wb_dom_parser.get_session_user_agent", return_value="test-ua")
     @patch("common.wb_dom_parser.get_chromium_options")
     @patch("common.wb_dom_parser.ChromiumPage", side_effect=RuntimeError("start failed"))
     def test_browser_process_is_reaped_when_chromium_start_fails(
         self,
         _chromium_mock,
         _options_mock,
-        _user_agent_mock,
         _snapshot_mock,
         reap_mock,
     ):
@@ -682,6 +647,10 @@ class WBDOMParserCompatibilityTests(SimpleTestCase):
 
 
 class WBDOMDiagnosticTests(SimpleTestCase):
+    def setUp(self):
+        from contextlib import nullcontext
+        self.enterContext(patch.object(wb_dom_parser, "parser_allowance", side_effect=lambda *a, **k: nullcontext({})))
+
     def test_product_cards_take_priority_over_loading_placeholder(self):
         page = MagicMock()
         page.url = "https://www.wildberries.ru/seller/77"
@@ -872,7 +841,7 @@ class WBDOMDiagnosticAPITests(TestCase):
         apply_async_mock.assert_called_once_with(
             args=[self.superuser.id],
             kwargs={"token_id": self.token.id, "request_id": ANY},
-            queue="browser",
+            queue="automation", expires=300,
         )
         cache_set_mock.assert_called_once_with(
             "wb-dom-diagnostic-owner:task-123",
@@ -900,7 +869,15 @@ class WBDOMDiagnosticAPITests(TestCase):
         apply_async_mock.assert_not_called()
 
     @patch("price_tools.views.run_wb_dom_diagnostic.apply_async")
-    def test_manual_seller_id_can_start_diagnostic_without_token(self, apply_async_mock):
+    def test_disabled_manual_seller_id_is_not_queued(self, apply_async_mock):
+        self.client.force_authenticate(self.superuser)
+        response = self.client.post(self.run_url, {"seller_id":"77"}, format="json")
+        self.assertEqual(response.status_code,409)
+        apply_async_mock.assert_not_called()
+
+    @patch("accounts.usage.public_data_authorized", return_value=True)
+    @patch("price_tools.views.run_wb_dom_diagnostic.apply_async")
+    def test_manual_seller_id_can_start_diagnostic_without_token(self, apply_async_mock, _allowed):
         apply_async_mock.return_value = SimpleNamespace(id="task-seller")
         self.client.force_authenticate(self.superuser)
 
@@ -910,7 +887,7 @@ class WBDOMDiagnosticAPITests(TestCase):
         apply_async_mock.assert_called_once_with(
             args=[self.superuser.id],
             kwargs={"seller_id": "92041", "request_id": ANY},
-            queue="browser",
+            queue="automation", expires=300,
         )
 
     @patch("price_tools.views.AsyncResult")

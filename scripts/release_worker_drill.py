@@ -16,7 +16,7 @@ def execute(code):
     raw=subprocess.check_output(['docker','exec',web,'python','-c',"import os;os.environ['DJANGO_SETTINGS_MODULE']='wb_simulator.settings';import django;django.setup();"+code],text=True)
     return json.loads(raw.strip().splitlines()[-1])
 result={}
-result['parallel']=execute("from glado_project.celery import app;import time,json;t=time.monotonic();rs=[app.send_task('accounts.tasks.resource_worker_probe',queue='api') for _ in range(12)];v=[r.get(timeout=30,interval=.1) for r in rs];print(json.dumps({'seconds':time.monotonic()-t,'distinct_pids':len({r['pid'] for r in v}),'results':len(v)}))")
+result['parallel']=execute("from glado_project.celery import app;import time,json;t=time.monotonic();rs=[app.send_task('wb_simulator.tasks.parallel_probe',queue='api') for _ in range(12)];v=[r.get(timeout=30,interval=.1) for r in rs];print(json.dumps({'seconds':time.monotonic()-t,'distinct_pids':len({r['pid'] for r in v}),'results':len(v)}))")
 subprocess.run(['docker','stop','--timeout','10',worker],check=True,capture_output=True)
 try:
     pending=execute("from glado_project.celery import app;import json;from monitoring.broker import client;r=app.send_task('accounts.tasks.resource_worker_probe',queue='api');c=client();print(json.dumps({'id':r.id,'queued':c.llen('api')}))")
@@ -39,8 +39,9 @@ with client() as c:
  print(json.dumps({'id':r.id,'pid':pid}))
 """
 crash=execute(code)
-subprocess.run(['docker','exec',worker,'kill','-KILL',str(crash['pid'])],check=True)
+subprocess.run(['docker','exec',worker,'python','-c','import os,signal,sys; os.kill(int(sys.argv[1]),signal.SIGKILL)',str(crash['pid'])],check=True)
 result['child_crash_redelivery']=execute("from glado_project.celery import app;import json;v=app.AsyncResult('"+crash['id']+"').get(timeout=45,interval=.1);assert v['attempt']==2;print(json.dumps(v))")
+print(json.dumps(result))
 assert result['parallel']['distinct_pids']>=2 and result['backlog_after_stop']>=1
 args.output.parent.mkdir(parents=True,exist_ok=True)
 args.output.write_text(json.dumps(result,indent=2),encoding='utf-8')

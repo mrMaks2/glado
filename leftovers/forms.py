@@ -1,9 +1,23 @@
 from django import forms
 from api_tokens.models import UserWBToken
-from common.wb_api import get_accessible_wb_tokens
+from common.wb_api import get_accessible_wb_tokens, is_demo_token
+from common.wb_transport import simulator_url
 from .models import UserResidual
 
+STOCKS_UNAVAILABLE = (
+    "Автоматический отчёт по складам недоступен с Базовым токеном без секрета. "
+    "Выберите «Заказы», а остаток сверьте в кабинете WB перед закупкой."
+)
+
+
 class StocksOrdersForm(forms.Form):
+    def clean(self):
+        data = super().clean()
+        token = data.get("cab_num")
+        if token and data.get("report_type") != "orders" and not is_demo_token(token) and not simulator_url():
+            raise forms.ValidationError(STOCKS_UNAVAILABLE, code="warehouse_report_unavailable")
+        return data
+
     report_type = forms.ChoiceField(
         choices=[
             ('stocks', 'Остатки по складам'), 

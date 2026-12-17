@@ -67,7 +67,7 @@ class Command(BaseCommand):
         check("minimum bids", fetch_minimum_bids(rule, states)[("10001", "101")] == 100)
         check("bid recommendations", bool(fetch_bid_recommendation(rule, "10001", "101", states["10001"])))
         check("daily advertising spend", bool(fetch_daily_spend(rule)))
-        check("public SEO search", find_article_rank("футболка", "101")["rank"] == 1)
+        check("public SEO search", find_article_rank("футболка", "101", billing_token=token)["rank"] == 1)
         ab = ABTest.objects.create(user=token.user, token=token, name="Simulator transport smoke", nm_id="102")
         check("A/B logged content client", fetch_card(ab)["nmID"] == 102)
         check("A/B logged promotion client", bool(wb_request_logged(ab, "GET",
@@ -97,9 +97,12 @@ class Command(BaseCommand):
         for mode in ("normal", "delayed", "empty", "blocked", "loading", "malformed"):
             control("scenario", {"seller": "9001", "html_mode": mode})
             try:
-                rows = parse_wb_dom_prices(seller_id="9001", article_ids=["101", "102"])
+                rows = parse_wb_dom_prices(seller_id="9001", billing_token=token, article_ids=["101", "102"])
             except WBDOMPageStateError as exc:
-                check(f"Chromium detects {mode} HTML ({exc.state})", mode in {"blocked", "loading", "malformed"})
+                check(f"Chromium detects {mode} HTML ({exc.state})", exc.state == {
+                    "blocked": "wb_block_page", "loading": "wb_page_stuck_loading",
+                    "malformed": "wb_dom_not_ready",
+                }.get(mode))
             else:
                 check(f"Chromium parses {mode} HTML", (len(rows) == 2 and rows["101"]["price"] == 1000) if mode in {"normal", "delayed"} else mode == "empty" and rows == {})
         control("scenario", {"html_mode": "normal"})

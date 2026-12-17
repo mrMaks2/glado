@@ -7,7 +7,7 @@ from common.frontend_api import parse_payload
 from common.wb_transport import simulator_url
 from workspaces.services import get_primary_workspace_membership
 from accounts.models import ProductJourneyEvent
-from accounts.journey import CLIENT_EVENTS, visit_hash
+from accounts.journey import CLIENT_EVENTS, PUBLIC_EVENTS, visit_hash
 import math
 import re
 
@@ -27,7 +27,7 @@ def journey_event(request):
     if not visitor:
         return JsonResponse({'success':True,'recorded':False})
     if not request.user.is_authenticated:
-        if name not in {'landing_view','demo_open','primary_cta','registration_started'}:
+        if name not in PUBLIC_EVENTS:
             return JsonResponse({'code':'authentication_required'},status=403)
         from django.utils.crypto import salted_hmac
         address=salted_hmac('journey-rate',request.META.get('REMOTE_ADDR',''),algorithm='sha256').hexdigest()
@@ -42,6 +42,8 @@ def journey_event(request):
             return JsonResponse({'code':'rate_limited'},status=429)
         ProductJourneyEvent.objects.get_or_create(user=None,visit_hash=visitor,event=name,day=timezone.localdate(),defaults={'source':'client','is_demo':bool(simulator_url())})
         return JsonResponse({'success':True,'recorded':True})
+    if request.user.is_staff or request.user.is_superuser:
+        return JsonResponse({"success":True,"recorded":False})
     membership=get_primary_workspace_membership(request.user)
     if not request.user.is_active or not membership:
         return JsonResponse({'code':'workspace_required'}, status=403)
