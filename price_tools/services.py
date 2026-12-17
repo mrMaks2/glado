@@ -1062,6 +1062,14 @@ def upload_reprice_task(rule, decisions):
     return {"response": response, "upload": upload}
 
 
+def _price_retry_after(exc):
+    payload = exc.payload if isinstance(exc.payload, dict) else {}
+    try:
+        return max(1, int(payload.get("retry_after") or 900)) + 1
+    except (ValueError, TypeError):
+        return 901
+
+
 def fetch_reprice_upload_history(upload):
     if not upload.external_id:
         return {}
@@ -1078,6 +1086,8 @@ def fetch_reprice_upload_history(upload):
         )
     except WBAPIError as exc:
         logger.info("WB upload history is not ready for upload %s: %s", upload.id, exc)
+        if exc.status_code == 429:
+            return {"error": str(exc), "retry_after": _price_retry_after(exc)}
         return {"error": str(exc)}
 
 
@@ -1097,6 +1107,8 @@ def fetch_reprice_upload_goods(upload):
         )
     except WBAPIError as exc:
         logger.info("WB upload goods are not ready for upload %s: %s", upload.id, exc)
+        if exc.status_code == 429:
+            return {"error": str(exc), "retry_after": _price_retry_after(exc)}
         return {"error": str(exc)}
 
 
@@ -1127,8 +1139,21 @@ def verify_reprice_upload(upload):
     if not expected:
         return {"complete": True, "status": "failed", "verified": [], "failed": [], "error": "Нет товаров"}
 
-    history = fetch_reprice_upload_history(upload)
-    goods_history = fetch_reprice_upload_goods(upload)
+    # All Prices methods share one Basic slot. Keep completed read stages
+    # only while a later request is rate-limited. Never cache the final price.
+    previous = (getattr(upload, "response", None) or {}).get("verification") or {}
+    resume = previous.get("resume")
+    history = previous.get("history", {}) if resume in {"goods", "prices"} else fetch_reprice_upload_history(upload)
+    goods_history = previous.get("goods_history", {}) if resume == "prices" else {}
+    if isinstance(history, dict) and history.get("retry_after"):
+        return {"complete": False, "status": "processing", "verified": [],
+                "error": history["error"], "retry_after": history["retry_after"]}
+    if resume != "prices":
+        goods_history = fetch_reprice_upload_goods(upload)
+    if isinstance(goods_history, dict) and goods_history.get("retry_after"):
+        return {"complete": False, "status": "processing", "verified": [],
+                "error": goods_history["error"], "retry_after": goods_history["retry_after"],
+                "history": history, "resume": "goods"}
     rejected = []
     quarantined = []
     for item in _history_goods(goods_history):
@@ -1159,6 +1184,7 @@ def verify_reprice_upload(upload):
             "failed": [],
             "history": history,
             "goods_history": goods_history,
+            **({"resume": "prices", "retry_after": _price_retry_after(exc)} if exc.status_code == 429 else {}),
             "error": str(exc),
         }
 

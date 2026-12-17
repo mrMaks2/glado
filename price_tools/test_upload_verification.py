@@ -38,3 +38,28 @@ class RepricerFreshVerificationTests(SimpleTestCase):
         self.assertFalse(result["complete"])
         self.assertEqual(result["status"], "processing")
         self.assertEqual(result["verified"], [])
+
+    def test_one_slot_per_basic_window_eventually_reaches_seller_price(self):
+        from common.wb_api import WBAPIError
+        from price_tools.services import UPLOAD_GOODS_URL, UPLOAD_HISTORY_URL
+
+        upload = SimpleNamespace(
+            id=42, external_id="42", response={}, token=SimpleNamespace(wb_api_token="test-only-key"),
+            decisions=[{"article_id": "101", "new_base_price": 1056, "discount": 10}],
+        )
+        accepted = []
+        def limited(method, url, token, **kwargs):
+            if len(accepted) > window:
+                raise WBAPIError("Basic limit", status_code=429, payload={"retry_after": 900})
+            accepted.append(url)
+            if url == GOODS_PRICES_URL:
+                return {"data": {"listGoods": [{"nmID": 101, "discount": 10,
+                        "sizes": [{"price": 1056, "discountedPrice": 950.4}]}]}}
+            return {"data": {"status": 3, "historyGoods": [{"nmID": 101, "status": "applied"}]}}
+        with patch("price_tools.services.wb_request", side_effect=limited):
+            for window in range(3):
+                result = verify_reprice_upload(upload)
+                upload.response["verification"] = result
+                self.assertEqual(result["complete"], window == 2)
+        self.assertEqual(accepted, [UPLOAD_HISTORY_URL,UPLOAD_GOODS_URL,GOODS_PRICES_URL])
+        self.assertEqual(result["verified"], ["101"])

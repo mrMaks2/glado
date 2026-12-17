@@ -42,7 +42,8 @@ def reconcile_repricer_upload(self, upload_id):
     if not report.get("complete") and upload.attempts <= self.max_retries:
         upload.status = "processing"
         upload.save(update_fields=["attempts", "status", "response", "error", "updated_at"])
-        raise self.retry(countdown=min(300, 15 * (2 ** min(upload.attempts - 1, 4))))
+        delay = report.get("retry_after") or min(300, 15 * (2 ** min(upload.attempts - 1, 4)))
+        raise self.retry(countdown=delay)
 
     verified = set(str(value) for value in (report.get("verified") or []))
     quarantined = {
@@ -53,7 +54,11 @@ def reconcile_repricer_upload(self, upload_id):
         str(item.get("article_id")) for item in (upload.decisions or []) if item.get("article_id")
     }
     unresolved = expected - verified - quarantined - rejected
-    if quarantined:
+    if unresolved and not report.get("complete"):
+        # Keep the existing write lock. Exhausting retries is not a WB rejection.
+        upload.status = "processing"
+        upload.error = "Нет итогового ответа WB. Сверьте цену в кабинете перед повторной отправкой."
+    elif quarantined:
         upload.status = "quarantine"
     elif verified == expected:
         upload.status = "applied"
@@ -61,7 +66,7 @@ def reconcile_repricer_upload(self, upload_id):
         upload.status = "partial"
     else:
         upload.status = "failed"
-    upload.completed_at = timezone.now()
+    upload.completed_at = None if upload.status == "processing" else timezone.now()
     upload.save(
         update_fields=["attempts", "status", "response", "error", "completed_at", "updated_at"]
     )
@@ -73,7 +78,7 @@ def reconcile_repricer_upload(self, upload_id):
     )
     logs.filter(article_id__in=rejected).update(status="rejected", error="WB отклонил изменение цены")
     logs.filter(article_id__in=unresolved).update(
-        status="rejected", error="WB не подтвердил применение цены"
+        status="processing", error="Нет подтверждения WB. Сверьте фактическую цену в кабинете."
     )
     from unit_economics.execution_locks import release_verified
     release_verified(upload.token, verified | rejected, "repricer", upload_id=upload.id)
@@ -105,7 +110,7 @@ def reconcile_repricer_upload(self, upload_id):
         "unresolved": sorted(unresolved),
         "rejected": sorted(rejected),
         "quarantined": sorted(quarantined),
-        "complete": True,
+        "complete": upload.status != "processing",
     }
 
 
