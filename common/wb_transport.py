@@ -14,10 +14,19 @@ WB_HOSTS = frozenset({
 })
 
 
+def wb_access(*, write=False):
+    if simulator_url():
+        return True
+    return os.getenv("GLADO_WB_READ", "").lower() == "true" and (
+        not write or os.getenv("GLADO_WB_WRITE", "").lower() == "true")
+
+
 def simulator_url():
     base = os.getenv("WB_SIMULATOR_URL", "").rstrip("/")
     if not base:
         return ""
+    if os.getenv("GLADO_PRODUCTION") == "1":
+        raise ValueError("WB simulator is forbidden in production")
     parsed = urlsplit(base)
     allowed = os.getenv("WB_SIMULATOR_ALLOWED_HOSTS", "localhost,127.0.0.1,::1,wb-simulator").split(",")
     if (parsed.scheme not in {"http", "https"} or parsed.hostname not in allowed
@@ -52,6 +61,38 @@ def wb_transport_url(url, token_value=""):
         else:
             if isinstance(payload,dict) and payload.get('iss') == 'glado-wb-simulator':
                 raise ValueError("Simulator credentials cannot be used against real WB")
+    if token_value and os.getenv("GLADO_PRODUCTION") == "1":
+        from common.wb_api import validate_glado_wb_token
+        validate_glado_wb_token(token_value, require_full_access=False)
+        from common.wb_api import WB_API_CACHE_TTLS
+        endpoint = "https://" + parsed.netloc + parsed.path
+        reads = {path for verb, path, ttl in WB_API_CACHE_TTLS}
+        reports = "https://seller-analytics-api.wildberries.ru/api/v2/nm-report/downloads/file/"
+        # GET pause/start mutate the campaign. New paths need an explicit review.
+        writes = {
+            "https://advert-api.wildberries.ru/adv/v0/start",
+            "https://advert-api.wildberries.ru/adv/v0/pause",
+            "https://advert-api.wildberries.ru/api/advert/v1/bids",
+            "https://content-api.wildberries.ru/content/v2/cards/update",
+            "https://content-api.wildberries.ru/content/v3/media/save",
+            "https://content-api.wildberries.ru/content/v3/media/file",
+            "https://discounts-prices-api.wildberries.ru/api/v2/upload/task",
+            "https://feedbacks-api.wildberries.ru/api/v1/feedbacks/answer",
+        }
+        from uuid import UUID
+        if endpoint.startswith(reports):
+            UUID(endpoint[len(reports):])
+        elif endpoint not in writes | reads | {
+            "https://advert-api.wildberries.ru/api/advert/v1/bids/min",
+            "https://advert-api.wildberries.ru/api/advert/v0/bids/recommendations",
+            "https://discounts-prices-api.wildberries.ru/api/v2/history/tasks",
+            "https://discounts-prices-api.wildberries.ru/api/v2/history/goods/task",
+        }:
+            raise ValueError("Операция WB не разрешена")
+        if (parsed.scheme != "https" or parsed.hostname not in WB_HOSTS or
+                parsed.path.endswith(("/supplier/stocks", "/stocks-report/wb-warehouses")) or
+                not wb_access(write=endpoint in writes)):
+            raise ValueError("Обращение к WB приостановлено")
     return url
 
 

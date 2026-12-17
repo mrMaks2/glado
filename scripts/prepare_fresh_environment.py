@@ -26,6 +26,7 @@ values = {
     'CSRF_COOKIE_SECURE': 'True', 'JWT_REFRESH_COOKIE_SECURE': 'True', 'SECURE_HSTS_SECONDS': '31536000',
     'ALLOWED_HOSTS': 'www.glado.systems,glado.systems,localhost,127.0.0.1',
     'FRONTEND_URL': 'https://www.glado.systems', 'CSRF_TRUSTED_ORIGINS': 'https://www.glado.systems',
+    'GLADO_PRODUCTION': '1', 'GLADO_WB_READ': 'False', 'GLADO_WB_WRITE': 'False',
     'PAYMENTS_ENABLED': 'False', 'PARSER_BILLING_CAP_VERIFIED': 'False', 'S3_ENABLED': 'False',
     'EMAIL_BACKEND': 'django.core.mail.backends.smtp.EmailBackend', 'EMAIL_HOST': '',
     'LEGAL_OPERATOR_VERIFIED': 'False', 'PD_OPERATOR_NOTICE_VERIFIED': 'False',

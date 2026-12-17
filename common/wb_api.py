@@ -552,7 +552,9 @@ def wb_rate_limit_context(url, token_value):
     info = inspect_wb_token_permissions(raw_token)
     token_type = info["token_type"]
     seller_id = get_wb_token_seller_id(raw_token)
-    account_scope = seller_id or hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    # When the seller claim is missing, never grant independent quotas
+    # simply because two credentials have different signatures.
+    account_scope = seller_id or "unknown-seller"
     group, interval = _rate_limit_rule(url)
     # No credential or token claim can enable an elevated partnership tier.
     interval = basic_rate_limit_interval(url, interval)

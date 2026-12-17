@@ -40,7 +40,7 @@ def record_stock_snapshots(token, rows, *, captured_at=None):
 def normalized_article_ids(token):
     try:
         cabinet = token.cabinet
-        values = cabinet.cabinet_products.filter(is_active=True).values_list("product__external_id", flat=True)
+        values = cabinet.cabinet_products.filter(is_active=True).order_by("pk").values_list("product__external_id", flat=True)
         return list(values)
     except (AttributeError, ObjectDoesNotExist):
         return list(
@@ -82,7 +82,14 @@ def sync_token_catalog(token, articles=None, *, product_details=None):
         )
     )
     products_limit = plan_limit(token.user, "products", default=0, token=token)
-    article_ids = requested_article_ids if products_limit is None else requested_article_ids[: max(int(products_limit), 0)]
+    # Keep previously accessible goods across WB reordering. Only a genuinely
+    # removed item, a plan change or a new connection should change the slice.
+    present = set(requested_article_ids)
+    previous = cabinet.cabinet_products.filter(is_active=True).order_by("pk").values_list(
+        "product__external_id", flat=True)
+    retained = [value for value in previous if value in present]
+    ordered = list(dict.fromkeys(retained + requested_article_ids))
+    article_ids = ordered if products_limit is None else ordered[:max(int(products_limit), 0)]
     details = {str(item.get("external_id")): item for item in product_details or [] if item.get("external_id")}
     active_product_ids = []
     for article_id in article_ids:

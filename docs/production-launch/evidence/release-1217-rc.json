@@ -1,0 +1,516 @@
+{
+  "as_of": "2026-12-17",
+  "scope": "local only, synthetic data, source hashes relative to base commits, local integration branch, no release authorization",
+  "source": {
+    "glado": {
+      "weekly": [
+        {
+          "name": "improvement/commercial-ready-20261215",
+          "created": "2026-12-15 15:12:56 +0300",
+          "tip": "159edbc1b5f35e48c48c8dadc58ef44855d24cf9",
+          "missing_in_active": 0,
+          "archive_tag": "archive/2026-12-17/improvement/commercial-ready-20261215"
+        },
+        {
+          "name": "improvement/tools-methodology-20261215",
+          "created": "2026-12-15 16:37:02 +0300",
+          "tip": "73bdc54e8ae1da26608e95864232ad2b0b40ed42",
+          "missing_in_active": 0,
+          "archive_tag": "archive/2026-12-17/improvement/tools-methodology-20261215"
+        },
+        {
+          "name": "release/production-launch-20261216",
+          "created": "2026-12-16 09:19:48 +0300",
+          "tip": "fe35e75679b3a27858638e97a03418073c13512f",
+          "missing_in_active": 0,
+          "archive_tag": "archive/2026-12-17/release/production-launch-20261216"
+        },
+        {
+          "name": "improvement/ab-shared-limits-20261216",
+          "created": "2026-12-16 17:08:09 +0300",
+          "tip": "b5708c7e9dca93d3c2d89b0ced929034ebf5dca7",
+          "missing_in_active": 0,
+          "archive_tag": "archive/2026-12-17/improvement/ab-shared-limits-20261216"
+        },
+        {
+          "name": "hardening/legal-basic-only-20261216",
+          "created": "2026-12-16 17:40:00 +0300",
+          "tip": "eca6a1e9c71df63f6d5b4a1318a098f0cdab6ad3",
+          "missing_in_active": 0,
+          "archive_tag": "archive/2026-12-17/hardening/legal-basic-only-20261216"
+        },
+        {
+          "name": "launch/market-20261217",
+          "created": "2026-12-17 09:42:52 +0300",
+          "tip": "5ee241aa205109c170ce60b2619e5182746cc901",
+          "missing_in_active": 0,
+          "archive_tag": null
+        }
+      ],
+      "branch": "launch/market-20261217",
+      "base": "5ee241aa205109c170ce60b2619e5182746cc901",
+      "changed_file_sha256": {
+        "Dockerfile.production": "1f1b9b9c1326286e58608d7be72c53c89f5f3aedf0a6b54baf66a7ac64308ae9",
+        "accounts/journey.py": "34fc2f8db8c7b5d1eac9f34cb741e808fc1bd815b1fd44b1d231c8e8e0055552",
+        "accounts/journey_api.py": "8e493ca6a6e641c766271c23d57c5564e09e91f856a600608f81d7ca7940c59f",
+        "accounts/legal.py": "20bfea3fd4d2488517a7fecd301e5c2cd9e1ec1e5503e2b48401640a98440a05",
+        "accounts/legal_documents/data-processing.html": "0442af620554d57b9e23360e652e5ab8159cadbf7a204c2a5b5bdd349a5cefb4",
+        "accounts/legal_documents/payment-policy.html": "882828892df97917c18b85fcdffc3b4413d47de83e7bd0287b44ea7fbdb0e9fc",
+        "accounts/legal_documents/privacy-policy.html": "56a10cfd60a53418b9ed8f918d15c051ff50ac478bc8d5de197a13b50a3491dd",
+        "accounts/legal_documents/user-agreement.html": "aeb7bbbb4e5ff59e0c9d98265ed98fa1ccd451ecbadc4b4cc8c46d6bea47c133",
+        "accounts/management/commands/pilot_metrics.py": "ddcc42f8e93a98fc22aaeab4362d9ba9279bdad7964fdbbee0fb053c6316da62",
+        "accounts/plans.py": "1569a34dfa853f58d7e3080f87af4cd891af3f7bbd1bd603d15c850626eaa013",
+        "accounts/test_legal.py": "19d45da5c6256d7eeeceea666a56e642c020145646414b22c02116cdb6eae36e",
+        "accounts/usage.py": "c6a954415509e74729f5b04c35cae8507297e7f07ec62fd44ea8e3eab1534f70",
+        "api_tokens/services.py": "41636204255dde225836be7fe7a13062aeac926959db64cda9ef7a1d056600ed",
+        "catalog/services.py": "c73c10b3a4906f703e07b2494970cdd260841281af93afc049da7a6648b0300c",
+        "catalog/tests.py": "b95198eed1acc93a99101e17115c102caede0753de8e37289c9e488b7f2e10a5",
+        "common/test_market_sources.py": "a75dd1e8eb2ff9a19a681c71c8d74b20ab2fa2fe508b1328d853e53326a21f0f",
+        "common/wb_api.py": "39594447c925e47941fd8aceae9346ffd53f35c1476eccf015331a288e215200",
+        "common/wb_dom_parser.py": "98043dca7d077df759b0c443832c0b00ca5a2e83d59b176c001ac6f8f985c068",
+        "common/wb_transport.py": "a3162c1d3e41fe274634c86a5788939688423a5a9c2bad641cdb7456fb701d2d",
+        "deploy/Dockerfile.postgres-clean": "14d2825e6486340be6f168aadd39a9ec0199487364ec08cac1c48cb3c326fa56",
+        "deploy/Dockerfile.redis-clean": "ddca113d482ed53f646d4e6efab5df128bd973cb1c76a7265b48412528c1b9ae",
+        "docker-compose.market-checks.yml": "5979c3599b7b1031588389491e4f7219c6ff2b43051740762a85c4616ef9798d",
+        "docker-compose.production.yml": "a2c3dcd306cacdd4ee96284c7cb29fa1c2efe59218f943821224b018d1343cc7",
+        "docs/commercial/AB_TEST_LIMITS.md": "5544fb635b6aef7cb4319288d45298fc8395f482f15fd940799cb6d74d3198ff",
+        "docs/commercial/GO_TO_MARKET.md": "38cb49e201e9d9a3b1d954e77907c08e793124ce79e7d6945cf1cd56a0cfed52",
+        "docs/commercial/LEGAL_HARDENING.md": "16df3010ef09102a74e43ec1feabc644983f76f710a38157b30c5ae4f3ecae7b",
+        "docs/commercial/METRICS.md": "e968fc0730774eaa264b1f5d2cd88db48e2176bab55cae7a6d7741ae8ee9fff9",
+        "docs/production-launch/COSTS_AND_CAPACITY.md": "372c9642bcec98e0021a3e8b7d07409fda87b8434ca5ec70be0b544abd5b6e70",
+        "docs/production-launch/DEPLOYMENT_RUNBOOK.md": "8e04ab4f45fa62ea9c2b53e0e14fa9f18a78445f195b639f9f96d4ac9c34c584",
+        "docs/production-launch/LANDING_ACCEPTANCE.md": "7bf024224752a67c759c5dbc400bba84c24439b9e1862a7842d18ce632ac356f",
+        "docs/production-launch/LAUNCH_PACKAGE.md": "56f6f0bbfa0cba0e9af157f26f558da1f48e276afe698f8f05d301b156482f91",
+        "docs/production-launch/OWNER_ACTIONS.md": "97e8bba8b50f29e93fdc22dc7c5a7b9daabf78788251abac9699d11641e282fe",
+        "docs/production-launch/PRODUCTION_TEST_REPORT.md": "df897fcb03d6438d1499f19effc903bcfdd1d8af9ff3cee228b9b0b42e1faa25",
+        "docs/production-launch/RELEASE_GATES.md": "2359baba08980aa19e75707b160953ad77a6ebf7e7f63839920931361c6e910c",
+        "docs/production-launch/evidence/pilot-observations.csv": "dabdd7d923993289ae23fece6902c6415b9cde8aabe3c2d8be66ff2c8e88171c",
+        "docs/production-launch/model-inputs.json": "14412635492f4ca90712f3f4b19d253f43fb5334dcf4a9adfc3f5795e355f5a0",
+        "docs/tool-methodology/CORE_MODULES_PRESERVATION.md": "0a182c0112d376fdd7d9feda565f14432d6ae73341a47e2f50be9dfe599dbd61",
+        "docs/tool-methodology/TOOLS_LOGIC_AUDIT.md": "4441cde8027cb877f97a9978aa85a411f7d97a1316ed447f2f7c0a5b765fb4d1",
+        "docs/tool-methodology/TOOLS_MARKET_MATRIX.md": "e18eada00ad332c941d0bf438a2c3d2d838aee94f350057f580d33f3bec35755",
+        "docs/tool-methodology/TOOLS_REFERENCE_CASES.md": "50ed6772f382c4d4a31db14ef838cdcd37d16de02433d45e78ce2378e0a1d280",
+        "glado_project/frontend_api.py": "094fae15daa38e9eb1708d5a6498e5abefd74f1ccf34f271db9cb72f6cc840b4",
+        "glado_project/settings.py": "20fd2ec94a119cf1d4a806f744620e32d9acf75ba2ab28a96266e1d40f5f1075",
+        "price_tools/views.py": "9cf57e578bef4d17f565837c930e2ffac9f1a9bd5d7e11237826b39f4af05849",
+        "scripts/commercial_model.py": "242cbb8c15e65016be716f1acb96a00ddf9b42e65825a8daef7d7bf09f32b733",
+        "scripts/prepare_fresh_environment.py": "6ffcd142ab45c4ff841e861d51990234f7875c895e5f1df702791b611501d1b5",
+        "scripts/release_restore_drill.py": "d5e713c86561aea692244569ec225e07823df6c4b25520f1235038adadbcdfb0",
+        "scripts/run_commercial_stack_checks.py": "57f8ba5e57509197717b91cc2bb0a9a21b4504ecb42d74004f22fe64318c0558",
+        "search_tools/services.py": "b625953b1703ce672d7574460309aa1c6f310464b3c0a8947432602d9dee4480",
+        "search_tools/views.py": "9c366840fa92a3eb79a1a53747b6da5d872436148cc879b9e783e67e336dba18",
+        "statistics_app/history_sync.py": "890de5ae6f86110cc5a0062a08b9020474736878772e34246760eaace27ddfa8",
+        "statistics_app/migrations/0006_history_cursor.py": "4bfd68bbdd1dbef6998360a031ee3c3ecf6b18f14a74f8ee3912ec62b32be001",
+        "statistics_app/models.py": "c9d4b2250b316fef918145df600a08d0caf355226520af282fae3ebbfbebec4d",
+        "statistics_app/tasks.py": "cf6829204bb604ab91b09d70dad05d56171d1fe01a80ca921669ef7ec0595263",
+        "statistics_app/test_history_resume.py": "2f0f749c60a11d45caa1b65254344ce57c8ee94e9ed089cfc487f69b491df6a3",
+        "wb_simulator/contracts.py": "83f26b49113008b0d5bbd46d194f68b814e54cc06ad322435cd77160bceabc00",
+        "wb_simulator/management/commands/verify_wb_sim.py": "d1eb0f272d3662c8d9bcab8c4f3e675e8e66a1f033dc384991605dbfd9ded82b",
+        "wb_simulator/server.py": "d05640b3db4511dc3d5003356c043994d8c9f9f60663a5772be993d1b1601e3f"
+      }
+    },
+    "glado-frontend": {
+      "weekly": [
+        {
+          "name": "improvement/commercial-ready-20261215",
+          "created": "2026-12-15 15:12:57 +0300",
+          "tip": "3ca36642deeef4802008b9761ad07fcdc5390ffa",
+          "missing_in_active": 0,
+          "archive_tag": "archive/2026-12-17/improvement/commercial-ready-20261215"
+        },
+        {
+          "name": "improvement/tools-methodology-20261215",
+          "created": "2026-12-15 16:37:02 +0300",
+          "tip": "bcd95969daf984403d9aa172b2a2af0a79996862",
+          "missing_in_active": 0,
+          "archive_tag": "archive/2026-12-17/improvement/tools-methodology-20261215"
+        },
+        {
+          "name": "release/production-launch-20261216",
+          "created": "2026-12-16 09:19:48 +0300",
+          "tip": "92ad5e24daba3ac16c986455c08a847b330bfa21",
+          "missing_in_active": 0,
+          "archive_tag": "archive/2026-12-17/release/production-launch-20261216"
+        },
+        {
+          "name": "improvement/restore-landing-20261216",
+          "created": "2026-12-16 16:18:42 +0300",
+          "tip": "16e0b46a7b8baca1e227475cd9f576233c60b264",
+          "missing_in_active": 0,
+          "archive_tag": "archive/2026-12-17/improvement/restore-landing-20261216"
+        },
+        {
+          "name": "improvement/ab-shared-limits-20261216",
+          "created": "2026-12-16 17:08:11 +0300",
+          "tip": "198445ca1c2741d7cebbdbc07a6db5d4770e5648",
+          "missing_in_active": 0,
+          "archive_tag": "archive/2026-12-17/improvement/ab-shared-limits-20261216"
+        },
+        {
+          "name": "hardening/legal-basic-only-20261216",
+          "created": "2026-12-16 17:40:02 +0300",
+          "tip": "c8eac0e49986ba37e30b34dfeb374ed1e2ec7d36",
+          "missing_in_active": 0,
+          "archive_tag": "archive/2026-12-17/hardening/legal-basic-only-20261216"
+        },
+        {
+          "name": "launch/market-20261217",
+          "created": "2026-12-17 09:42:52 +0300",
+          "tip": "c8657fcda5f7f5e135d2972596a481b838251df5",
+          "missing_in_active": 0,
+          "archive_tag": null
+        }
+      ],
+      "branch": "launch/market-20261217",
+      "base": "c8657fcda5f7f5e135d2972596a481b838251df5",
+      "changed_file_sha256": {
+        ".storybook/preview.js": "e6a77857a00c521b015e0deef1e34f2644bf2fc8dae0a3c9f4cd9ea4f9fc4c89",
+        "docs/landing-restoration.md": "13f6f1e20122b60a8cc15bef08d937259337feda7f8a07649abe7c3bfcd23652",
+        "e2e/landing-explorer.spec.js": "429626ed6955cfa2e7cc32db2782feb0b212b1564a2154786be2639dba2e13fb",
+        "e2e/market-example.spec.js": "16075c4e7f37f081b020c9af48caf5c979d7f15451f1de658a9aead70797996a",
+        "e2e/public-smoke.spec.js": "cd211aa24d5232a649d4160bbd2a9babaeb75d672fe92ae681be4e97df50175c",
+        "index.html": "0287295120dd21bbb3e819b12b969b513782b0bfae37fb33eb4224162d6b3b08",
+        "public/fonts/manrope-v23/OFL.txt": "638bcd49dc65d44e9b7c427147ace7929dce7f1b51ea36c841c00c1fd500df21",
+        "public/fonts/manrope-v23/cyrillic-ext.woff2": "3c09135e88bbfcd848e99be137710afbb615a8d9a73c5c48e6cb0245a162af1d",
+        "public/fonts/manrope-v23/cyrillic.woff2": "447c49583b1b735cc6f566151db1d24354cec41076c55dd98455cfbde9e806c1",
+        "public/fonts/manrope-v23/greek.woff2": "e507c109c31789b33994646b457ee288639324516357250607c9b1398186e069",
+        "public/fonts/manrope-v23/latin-ext.woff2": "2f7335119075b2079f1d882530bbc18728461612bf90743203d73a74a48f4d9b",
+        "public/fonts/manrope-v23/latin.woff2": "8c2def024c1bf31aacf3624ae3c4d701269b4ec3dc765c04830839f0d36b2d9e",
+        "public/fonts/manrope-v23/vietnamese.woff2": "dbf64d973b3987844df30992c93f47d24ac8935ee8c9b1e320942aeb1b367703",
+        "public/third-party-notices.txt": "b715996fa2dcaa46f0d83d11c37e1917a8c747674c2a4c651f6016afc2b4e7c5",
+        "public/videos/glado-guide-ru-7bd30c672712.txt": "e71d1744540d10afe4767de9f11751efa9d8ff810a371336146478404410b71a",
+        "public/videos/glado-welcome-ru-bc955faef83b.txt": "f60607392acd558b0ebf179c2de135053571ee926d7d186a3ae82be19fba89d9",
+        "scripts/audit_release_browser.mjs": "649795dacbd76b061a7ca2d79b13a20d7dca8120e466f1b49d98e5f3126066f9",
+        "scripts/third_party_notices.mjs": "dc321dd5f841dc68e2d892f8da29441d9ee8ac66ea9c29b8f736fd26bc942e60",
+        "src/App.jsx": "c20ae7c0d6799c2c020f7fe9a28e768a318d71a7e1975073da19cb8f2faccf4c",
+        "src/PublicEntry.jsx": "e2f77af9af3101a7ff57a45e6a4991e5818d98abfa4eaf96828d071e714770b1",
+        "src/components/ArticleAutocomplete.jsx": "eece431712c0555e70b9a713d4d71cd1252ad28a1e26cc3b48d909503739d0f1",
+        "src/components/HistoryCoverage.jsx": "107d72a4f1a9151d3e731f2346a772edbbf50a6fbef2a3b1c2bee7d105f9bea8",
+        "src/components/PageMetadata.jsx": "906796e851bdedd011f132aa1e5b82a54b75e7873fbd3ba8bab53737b96be318",
+        "src/components/PublicFrame.jsx": "d9b2f3918b6349ec1107b6e2a675672d6502f9ef045c25f7325ae37bb3a56cc7",
+        "src/components/ResourceUsage.jsx": "b115c35f752565c95ad165a9bf881634216ab08a78cab9ef352efd77a8ff23e3",
+        "src/components/RouteMeta.jsx": "651498b5a7ebb6ec4b1e6bd22fe0d3012e9e189a6950b143c46fe8134213dc7f",
+        "src/data/legal-manifest.json": "1e595e5e7e7f541cff03d47224b1b469a1768145ff05d8ffc364f82819d0f696",
+        "src/data/plans.json": "1619193f45a585edc2055656f157af57e713be4d9ee0305edefe1591db2cb61c",
+        "src/data/public-content.js": "5148b8c5652e35e4289a83209534beb6c3014a3b51fe23bf4c13af165f66bbc3",
+        "src/data/tool-details.js": "d34b02feac7228163aaebfc255ee03b5ad759a80899c0b1a371e07178fb0b04b",
+        "src/landing.css": "86ef6d9cc30030d0fa70e0a32a6cab125f8640372cd5ab9588772262a74873a9",
+        "src/legal/data-processing.html": "0442af620554d57b9e23360e652e5ab8159cadbf7a204c2a5b5bdd349a5cefb4",
+        "src/legal/payment-policy.html": "882828892df97917c18b85fcdffc3b4413d47de83e7bd0287b44ea7fbdb0e9fc",
+        "src/legal/privacy-policy.html": "56a10cfd60a53418b9ed8f918d15c051ff50ac478bc8d5de197a13b50a3491dd",
+        "src/legal/user-agreement.html": "aeb7bbbb4e5ff59e0c9d98265ed98fa1ccd451ecbadc4b4cc8c46d6bea47c133",
+        "src/main.jsx": "b1e75eba1024aae3ec2be5c771e9e27e14e2ecb60425be9ffb30993b4c5f4b2b",
+        "src/pages/Home.jsx": "5cafb8f93adba41ed781f3409be00f2d0cd101a77a6464ba11682031f6831ab8",
+        "src/pages/Home.test.jsx": "cf52f6e6d811e8da000a73af86391b4faf8c04ca77ede8f03a7778cc17813bbe",
+        "src/pages/Payments.jsx": "9fa2a63ee7243d9ed01c8e72e38b5f7395d7d21f7c694586acb33c9f065004d0",
+        "src/pages/PublicLanding.jsx": "92dde56b99e82262e8c6a3cf2005c75da15f6d8f58452d563c474ec9b0022420",
+        "src/pages/Rabochka.jsx": "a98e902155fadfec8dbfcbd197a45050f7aaa39c5f41306241b7ebbb9f3df4b5",
+        "src/pages/Register.jsx": "09e1a26797f0ae3f67196fd4c599339b632532ed861c1918398903ad249324b4",
+        "src/pages/RepricerTool.jsx": "770bc40b5bd0feb06d6785c27ce49b21cb9fb2084f2100f161e3192adaed3ef1",
+        "src/pages/SearchSeo.jsx": "9122505a8072d71d9227ab66ca5e55f5f2cfb578d7aade5eac79da6d43183049",
+        "src/pages/Statistics.jsx": "1653b25f27b21259dbf310f8cd4022f8a07b0cee904efbe2126359d5364dcb74",
+        "src/pages/Tokens.jsx": "3103c54555e53a3a091d5824d3c8bd4c8e9398c91ccffe2e8b3eb8bb1fa9c207",
+        "src/public-base.css": "ca660d9f4389e39a749711fb3a620eafa814fd92747bb3ac0c8e515133b95cc3",
+        "src/styles.css": "b0addde9077bc99fd2d5eaf2dc693fb1238031a72a32ef515a21fd7da6612472",
+        "src/theme.css": "84d111f0f71c3e6553d2d2986eaf97b35be9c36c89ebe85957d2ef5f2e1c76e3",
+        "src/types/billing.ts": "424b331de030b44809a776e99dfe7097ea1a0c2c04e69faba544b3b179157603",
+        "src/ui-foundation.css": "9a3b7d36f0d2cbfeac13657bb5b668facee32ab2babfeb46cfe79d4a2e726431",
+        "src/utils/historyNotes.js": "1539fb4ed86303210369a2503f76285eb38123a7234274c1788bd7154aff01e4"
+      }
+    }
+  },
+  "images": {
+    "glado-release-rc17pg-web-1": "sha256:83d90c6ebae13c6b91bfaacf3b9fff95f6c8984c3b9ed1e43ec2310575a9e4bb",
+    "glado-release-rc17pg-worker-1": "sha256:ee6cb86d4108163204fff3beed7e49a61b6df77966519c6476b85b2c8ec76204",
+    "glado-release-rc17pg-beat-1": "sha256:1523e7c157040069dfd483eeba0e0e5a610891f6098b4510e5176cf444dd6366",
+    "glado-release-rc17pg-frontend-1": "sha256:888f8769a3c6b016e047545415667876fe335fb63b8cbd18fae36d8019b2905c",
+    "glado-release-rc17pg-db-1": "sha256:2e7e6344f4d7374d441fadcf75f78025c797f3cc96938d7af60b733f10b43fe4",
+    "glado-release-rc17pg-redis-1": "sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335",
+    "glado-release-rc17pg-wb-simulator-1": "sha256:f6d5fac39d439c0e98a35bcb606b5262637cbe355fa9e4eac7ba7199774ab03d",
+    "glado-release-rc17pg-smtp-capture-1": "sha256:6c39280bdc15ff22b21d0a3aaa479f3e9141801e749bdf6167b65ade52ab9a39",
+    "glado-release-rc17prod-web-1": "sha256:0a76a4b5551845c53601bee885fd9b8a2fa4f0729ee1ddec4c1339183d4f9588",
+    "glado-release-rc17prod-worker-1": "sha256:0a76a4b5551845c53601bee885fd9b8a2fa4f0729ee1ddec4c1339183d4f9588",
+    "glado-release-rc17prod-beat-1": "sha256:0a76a4b5551845c53601bee885fd9b8a2fa4f0729ee1ddec4c1339183d4f9588",
+    "glado-release-rc17prod-frontend-1": "sha256:888f8769a3c6b016e047545415667876fe335fb63b8cbd18fae36d8019b2905c",
+    "glado-release-rc17prod-db-1": "sha256:ed097d03085603a28387b62c202080de7b1ecb18e4ea4601fd54a7622b7b4dc8",
+    "glado-release-rc17prod-redis-1": "sha256:27755197cd26897bcf5157fbec86c37df918f99b796614ba788a782485c1914d",
+    "glado-release-rc17prod-backup-1": "sha256:ed097d03085603a28387b62c202080de7b1ecb18e4ea4601fd54a7622b7b4dc8"
+  },
+  "versions": {
+    "docker": "29.4.3",
+    "python_production": "Python 3.11.18",
+    "database": "postgres (PostgreSQL) 16.16",
+    "redis": "Redis server v=7.4.12 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=97c9b7ac751c8f00",
+    "node": "v22.20.0"
+  },
+  "tests": {
+    "sqlite": 82,
+    "postgresql": 498,
+    "reference": 9,
+    "vitest": 141,
+    "playwright": 60,
+    "legal_subset": 33,
+    "static_landing_playwright": 12,
+    "wb_sim": 12,
+    "wb_sim_clients": 26,
+    "commercial": false,
+    "first_report": {
+      "observed": 12,
+      "orders": 4,
+      "coverageVisible": true,
+      "expiredStatus": 403,
+      "logout": 200,
+      "passed": true
+    },
+    "quota": [
+      {
+        "size": 1,
+        "calls": 1,
+        "first_ms": 244.44,
+        "first_rows": 6,
+        "virtual_hours": 0.0,
+        "processing_ms": 244.44,
+        "batch_p95_ms": 244.44,
+        "data_bytes": 840,
+        "rows": 6,
+        "initial_target": 6,
+        "coverage_pct": 100.0
+      },
+      {
+        "size": 20,
+        "calls": 1,
+        "first_ms": 259.37,
+        "first_rows": 120,
+        "virtual_hours": 0.0,
+        "processing_ms": 259.37,
+        "batch_p95_ms": 259.37,
+        "data_bytes": 17328,
+        "rows": 120,
+        "initial_target": 120,
+        "coverage_pct": 100.0
+      },
+      {
+        "size": 21,
+        "calls": 2,
+        "first_ms": 227.94,
+        "first_rows": 120,
+        "virtual_hours": 0.5,
+        "processing_ms": 301.87,
+        "batch_p95_ms": 227.94,
+        "data_bytes": 18216,
+        "rows": 126,
+        "initial_target": 126,
+        "coverage_pct": 100.0
+      },
+      {
+        "size": 100,
+        "calls": 5,
+        "first_ms": 222.69,
+        "first_rows": 120,
+        "virtual_hours": 2.0,
+        "processing_ms": 1255.15,
+        "batch_p95_ms": 423.76,
+        "data_bytes": 88368,
+        "rows": 600,
+        "initial_target": 600,
+        "coverage_pct": 100.0
+      },
+      {
+        "size": 500,
+        "calls": 25,
+        "first_ms": 174.3,
+        "first_rows": 120,
+        "virtual_hours": 12.0,
+        "processing_ms": 3648.19,
+        "batch_p95_ms": 452.99,
+        "data_bytes": 443568,
+        "rows": 3000,
+        "initial_target": 3000,
+        "coverage_pct": 100.0
+      },
+      {
+        "size": 1500,
+        "calls": 75,
+        "first_ms": 299.35,
+        "first_rows": 120,
+        "virtual_hours": 37.0,
+        "processing_ms": 7676.47,
+        "batch_p95_ms": 243.76,
+        "data_bytes": 1227968,
+        "rows": 8300,
+        "initial_target": 9000,
+        "coverage_pct": 92.22
+      }
+    ],
+    "drills": {
+      "migrations_on_disposable_restore": "passed",
+      "all_tables_money_comments_token_decryption": "passed",
+      "schema_roundtrip_in_disposable_transaction": "passed",
+      "rotation_primary_only_after_process_restart": "passed",
+      "restored_account_smoke": "passed",
+      "authenticated_encrypted_transfer_and_tamper_rejection": "passed",
+      "real_remote_offsite": "not configured; filesystem transfer drill only"
+    },
+    "rollback": {
+      "network": "internal, no published ports",
+      "scope": "synthetic snapshot, read only. previous sources on candidate dependencies. static bundle, JS and bootstrap through nginx, ORM, full snapshot. No jobs or external writes.",
+      "source_archives": {
+        "api.zip": "134bbe2753d29cc014a199eacb7e1afe27c99e3f760595c741156e51d40a4114",
+        "ui.zip": "497b8ee06eee8f939afa4c2357755df995c2597208c93538d7e431d67c38969a"
+      },
+      "images": [
+        "sha256:83d90c6ebae13c6b91bfaacf3b9fff95f6c8984c3b9ed1e43ec2310575a9e4bb",
+        "sha256:888f8769a3c6b016e047545415667876fe335fb63b8cbd18fae36d8019b2905c"
+      ],
+      "phases": [
+        {
+          "contract": "2026-12-17.1",
+          "js": 1,
+          "index_sha256": "0f2b3aa6fa39b208843c517fdf417bbcb0201076d4cbca5f301eccd6b0531754",
+          "label": "candidate",
+          "seconds_to_smoke": 20.38,
+          "orm": "read-only validated",
+          "source": "rc-1217-local"
+        },
+        {
+          "contract": "2026-12-16.2",
+          "js": 1,
+          "index_sha256": "f1d69955a27851c42fe8e241ef82eca8b2aa0ad65b5e5f3c9b78dd52c4f2b398",
+          "label": "previous",
+          "seconds_to_smoke": 18.24,
+          "orm": "read-only validated",
+          "source": "5ee241a/c8657fc"
+        },
+        {
+          "contract": "2026-12-17.1",
+          "js": 1,
+          "index_sha256": "0f2b3aa6fa39b208843c517fdf417bbcb0201076d4cbca5f301eccd6b0531754",
+          "label": "candidate_return",
+          "seconds_to_smoke": 15.36,
+          "orm": "read-only validated",
+          "source": "rc-1217-local"
+        }
+      ],
+      "tables_matched_after_each": 77
+    },
+    "optional_analytics": {
+      "default": 0,
+      "denied": 0,
+      "granted": 2,
+      "revoked": 0,
+      "visitorAfterRevocation": false,
+      "outside": 0,
+      "anchors": 16,
+      "passed": true
+    },
+    "availability": {
+      "46914": {
+        "availability": {
+          "payments": false,
+          "storefront": false,
+          "search": false,
+          "wb_read": false,
+          "wb_write": false
+        },
+        "registration_available": false,
+        "cache": "private, no-store"
+      },
+      "rejected": 503,
+      "46915": {
+        "availability": {
+          "payments": false,
+          "storefront": true,
+          "search": true,
+          "wb_read": true,
+          "wb_write": true
+        },
+        "registration_available": true,
+        "cache": "private, no-store"
+      }
+    }
+  },
+  "scans": {
+    "license-api": {
+      "critical": 0,
+      "high": 49,
+      "with_fix": 0,
+      "unique": [
+        "CVE-2025-69720",
+        "CVE-2026-119373",
+        "CVE-2026-119374",
+        "CVE-2026-119379",
+        "CVE-2026-119586",
+        "CVE-2026-16742",
+        "CVE-2026-54369",
+        "CVE-2026-76642",
+        "CVE-2026-78408",
+        "CVE-2026-78409",
+        "CVE-2026-78410",
+        "CVE-2026-91094",
+        "CVE-2026-9538"
+      ]
+    },
+    "styled-ui": {
+      "critical": 0,
+      "high": 0,
+      "with_fix": 0,
+      "unique": []
+    },
+    "finaldb": {
+      "critical": 0,
+      "high": 0,
+      "with_fix": 0,
+      "unique": []
+    },
+    "redis-final": {
+      "critical": 0,
+      "high": 0,
+      "with_fix": 0,
+      "unique": []
+    }
+  },
+  "gitleaks_changed_files": 0,
+  "external_evidence_sha256": {
+    "ref.json": "d6f08dfd6cbd71b75d97ecb878857fd16a29b462f9eb7e831b0e44aa4200d1ed",
+    "worker.json": "41e33d47d16f996da6119edb26bbb8912539a69cf3e07b6bd2302071a3fb53f1",
+    "load.json": "b4664c0822efdda4753836421795509c16af233abc4824a57575bbce01bd397c",
+    "load-quiet.json": "36af7580b60def1e4d0ff75c96897e26be1e97846692e075fd622adacef3a510",
+    "before.json": "380167dd16c0c1dbc876d07e8e429a1eb62cee71907d1182c1d7f3c25cc49058",
+    "after.json": "d060ec621ec2755d7d329fba4b9053ac9036a2432457ec3e8aa9447ad80e3164",
+    "browser-styled/browser-acceptance.json": "02c676f00bb7bf7af9df0819379b4b7ae09cf690327439e476f1831fdcaf2564",
+    "browser-quiet/browser-acceptance.json": "377c6c382fc5e4c607381f6755620befe153034c55dca70f2ef99e41d1bdd9ed",
+    "consent.json": "fd1e560d2a6fe72d7231076f845191b31bc0eaa2228b345fdeba682b953c9b56",
+    "videos.json": "f0b092ae478b854cffc887f8cbb1cdad586a820a56b11c5ec8b2a95ec9bbdae2",
+    "availability.json": "4f12ea0bb32979026d5ebf1ac68ab9437d6acb04d463e5a02803613630fd930a",
+    "first-use.json": "9cd19d688ed9ec4f5cd9f311a56839edd782d50f5f91d1b61c8aafe91044877b",
+    "restore/summary.json": "a62bd1529236f9c0a4fc9777b552b6700fceb499e860ab4d038e3a5c0886dd49",
+    "model/launch-sensitivity.csv": "9dfff9da6c14bc53a514277f3b6346ac9247569a797afac39a454927effd57e2",
+    "license-inventory.json": "a97cf65d941534edbbd59af3c8472ca9088c6c3dd72d655ec44b20e57948b3d7",
+    "sections.json": "6b5215ef464b1fd51171b72c0f3eefd7552363b3387eb53cf6239da8777fd500",
+    "before-360-open.png": "3175d7a4cc75f60e52def3fe7e35f1a3ad60c4895d7a66707a41578f388deb49",
+    "after-360-open.png": "eeb7824bfdf2ecd08dac04e67341f801a9552e2780d5e7618b5cde7e89d39fd8",
+    "before-1440-open.png": "f80639a935e63e8218dfe5fd1dcab065ac65579dc53fe3770f74b511a82246fb",
+    "after-1440-open.png": "ae539d9c259f946facc9caf426c056cb4a21ab141290e2ccc0e307b82c16b5d6",
+    "pricing-360.png": "16a9b12204fae4c956260e5c76fe1a875158a6ee036acb3110500b6657bbef00",
+    "pricing-1440.png": "df4a6386b6f6e27b4cba0aa7c555dd8f65fd45f3fbd0511fc56b668230a29a8f",
+    "catalog-360.png": "1529e09417595f5e22ec0d238594747a315d580b8340905f912483f251f68c39",
+    "catalog-1440.png": "8713f4f9409f9f48d9d58baaf50e977a88d58e3c776fc5e914619335c15da2c4",
+    "model/financial-model.xlsx": "e7a95a9c96261c7451275ede25c169b83eb0c521a4e182a2c0e9542ea6ac9e3c",
+    "switch.json": "33f989d55c2748b3a6fcdaae59446fa76bb80917987f97d4db91742ec1dd9ea5",
+    "style-43919.json": "c80653bf504df6786b448a65de7c5110157869c5144fa7aaa51110d8fee2e8cc",
+    "style-46915.json": "da5f021ffe43d134a43f7826732908e927dc5ec55cdaa4f37eaa9325c5bc1d45",
+    "team-before.json": "61bd37486157ad03bda401636b784cebc9cc33a7db5f0455e7bc4e2315a77ac2",
+    "team-styled.json": "864b1b8a56987327f10f14f2295042e2a3f9d645b38b3410982dbd75dee00f0e",
+    "weekly.json": "724a05278d544331b73bf67e75219e9cfede03dc8d101db9e7897caff8ce40bf",
+    "styled-full.log": "db3e7a27d8f8da36fddf8d829883236ff0990c1922044fbf31a3daa316df8a06",
+    "styled-final.log": "c199e6b448de66ed46535402ee7de87d1d69d4352fa290dcf72e971b6d8fe648",
+    "styled-check.log": "5aa616fb45e193cb715416c78e3c3d9f31ae32e2282fa32406372702adb50e3a",
+    "legal-integration.log": "208524ba056e2395e016472dfdecb8c940ff5336687309f274b47b6b22298ef6",
+    "team-1904-styled.png": "51bfc840349ae54b4c5b689d4fd1e70cdfe49d9e62073b395b2fa8a2a2fe77ea",
+    "team-360-styled.png": "784bbf46786dd1dea40eddbedab258e1f14bf4b96729f6c6c663938d889caf09",
+    "style-46915-footer-360-light.png": "59e2ba069ff504312496da529a0f54064f12ffbf385a1f60bdba906f698ac8f3",
+    "style-46915-team-360-dark.png": "09ccf067016065a3de95c3d2442d81c2e59c6e14b3cff656fa9ce61a5df47bce",
+    "style-46915-tasks-1440-light.png": "27a0bf8ec1e8f14d3cb9702d48bc23abfad5635aa5420606e88ec9e0a1ab18eb",
+    "style-46915-access-1440-light.png": "bb34c7fa7007b2abaec295a1ee07813a554cfd238179f68f3ea78153aa57c21e"
+  }
+}

@@ -1,0 +1,5 @@
+# New clusters only. Never reuse data volumes across libc variants.
+FROM postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
+RUN apk upgrade --no-cache && apk add --no-cache su-exec \
+    && test -x /sbin/su-exec && sed -i 's/exec gosu postgres /exec su-exec postgres /' /usr/local/bin/docker-entrypoint.sh \
+    && grep -q 'exec su-exec postgres ' /usr/local/bin/docker-entrypoint.sh && unlink /usr/local/bin/gosu && su-exec postgres id -u | grep -Eq '^[1-9][0-9]*$'

@@ -91,6 +91,14 @@ class Command(BaseCommand):
             check("full statistics synchronization", success is True)
 
         asyncio.run(verify_async())
+        from statistics_app.history_sync import start_history, advance
+        from statistics_app.models import HistorySync
+        start_history(token, token.articul_numbers, 2, None, None)
+        for _ in range(2):
+            HistorySync.objects.filter(token=token, due__isnull=False).update(due=timezone.now())
+            advance(token.pk)
+        job = HistorySync.objects.get(token=token)
+        check("durable WB funnel import", job.phase == "done" and job.returned > 0)
         # The persisted buyout amount must come from returned WB sales, not seeded values.
         yesterday = Statics.objects.get(token=token, article_number_WB="101", date=timezone.localdate() - timedelta(days=1))
         check("statistics persisted actual fractional buyouts", float(yesterday.buyouts_sum) == 3422)

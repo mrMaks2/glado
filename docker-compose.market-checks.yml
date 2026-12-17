@@ -5,7 +5,7 @@ services:
     build: {target: runtime}
     ports: !reset []
     environment:
-      FRONTEND_URL: http://127.0.0.1:43918
+      FRONTEND_URL: http://127.0.0.1:${GLADO_CHECK_PORT:-43918}
   worker:
     build: {target: runtime}
     command: [celery, -A, glado_project, worker, --loglevel=info, --concurrency=2, -Q, "api,stats,automation,long"]
@@ -15,4 +15,4 @@ services:
     ports: !reset []
     networks: !override [sandbox]
   frontend:
-    ports: !override ["127.0.0.1:43918:80"]
+    ports: !override ["127.0.0.1:${GLADO_CHECK_PORT:-43918}:80"]

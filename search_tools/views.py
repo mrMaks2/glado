@@ -1,4 +1,5 @@
-from accounts.usage import public_data_authorized
+from accounts.usage import public_data_authorized, usage_summary
+from workspaces.access import workspace_billing_user
 from collections import Counter, defaultdict
 from datetime import timedelta
 from statistics import median
@@ -326,7 +327,7 @@ def seo_tracker_rules_api(request):
             serialize_seo_rule(rule)
             for rule in SeoTrackingRule.objects.select_related("token").filter(token__in=get_accessible_wb_tokens(request.user)).order_by("article_id", "name")
         ]
-        return JsonResponse(json_safe({"success": True, "search_enabled": public_data_authorized("search"), "rules": rules, "snapshots": latest_seo_snapshots(request.user)}))
+        return JsonResponse(json_safe({"success": True, "remaining": (usage_summary(workspace_billing_user(request.user)) or {}).get("remaining"), "search_enabled": public_data_authorized("search"), "rules": rules, "snapshots": latest_seo_snapshots(request.user)}))
 
     data = parse_payload(request)
     if request.method == "DELETE":

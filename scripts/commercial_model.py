@@ -93,6 +93,36 @@ def write_csv(path, rows):
             writer.writerow({key: str(value.quantize(D('0.01'))) if isinstance(value, D) else value for key, value in row.items()})
 
 
+def launch_scenarios(inputs):
+    """What remains for unquoted costs. A shared parser pool is never charged twice."""
+    from copy import deepcopy
+    rows = []
+    for mode in ("disabled", "storefront", "search", "both"):
+        for stress in inputs["scenarios"]:
+            for profile in ("normal", "p95_hypothesis", "maximum"):
+                params = deepcopy(inputs)
+                if mode == "disabled":
+                    params["parser_budget_reserve_rub_per_attempt"] = 0
+                    params["proxy_rub_per_gb"] = 0
+                trial_count = dec(params["free_trials_per_month"])
+                trial_minutes = trial_count * dec(params.get("support_minutes_per_trial", 0))
+                support = units(params, "beginner", profile, stress)["support_hours"]
+                capacity = scenario(params,0,profile,stress)["support_capacity_hours"]
+                ceiling = int(max(D(0),capacity - trial_minutes/60) / support)
+                for n in sorted({0,5,25,100,ceiling}):
+                    base = scenario(params,n,profile,stress)
+                    cash = base["cash_result"]
+                    for rate in map(dec,params.get("unquoted_cost_per_account_rub",[0])):
+                        result = cash - (n+trial_count)*rate
+                        rows.append(dict(mode=mode, stress=stress, profile=profile, paying=n, trials=trial_count,
+                            support_ceiling=ceiling, support_minutes=base["support_hours"]*60+trial_minutes,
+                            support_exceeded=n>ceiling, shared_attempts=base["parser_attempts"] if mode!="disabled" else 0,
+                            extra_per_account=rate, result=result, residual=max(D(0),result),
+                            max_extra_per_account=max(D(0),cash)/(n+trial_count) if n+trial_count else 0,
+                            required_extra_per_payer=max(D(0),-cash)/n if n else 0))
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--inputs', type=Path, default=ROOT/'docs/commercial/model-inputs.json')
@@ -105,6 +135,7 @@ def main():
         if not 0 <= dec(inputs[key]) < 1:
             raise SystemExit(f'Invalid fraction: {key}')
     args.output.mkdir(parents=True, exist_ok=True)
+    write_csv(args.output/'launch-sensitivity.csv', launch_scenarios(inputs))
     counts = (0, 1, 5, 10, 25, 50, 100, 300, 1000)
     rows = [scenario(inputs, n, p, s) for s in inputs['scenarios'] for p in inputs['usage_profiles'] for n in counts]
     write_csv(args.output/'business-scenarios.csv', rows)

@@ -30,6 +30,10 @@ def reconcile_stale_token_sync(token, *, now=None):
         return False
 
     now = now or timezone.now()
+    from statistics_app.models import HistorySync
+    if HistorySync.objects.filter(token=token, credential=token.token_hash,
+                                  due__gte=now - TOKEN_SYNC_STALE_AFTER).exists():
+        return False
     started_at = token.initial_sync_started_at or token.updated_at or token.created_at
     if not started_at or now - started_at < TOKEN_SYNC_STALE_AFTER:
         return False

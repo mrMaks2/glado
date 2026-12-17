@@ -17,6 +17,20 @@ from glado_project.celery import app
 @override_settings(DEBUG=True, PUBLIC_DATA_ACCESS_VERIFIED=True,
                    PARSER_BILLING_CAP_VERIFIED=True, EXTERNAL_MONTHLY_BUDGET_KOPECKS=30000)
 class MarketBoundaries(SimpleTestCase):
+    @override_settings(PARSER_RUN_RESERVE_KOPECKS=1)
+    def test_independent_permissions_and_source_stops(self):
+        from accounts.usage import public_data_authorized, stop_public_source
+        cache.clear()
+        self.addCleanup(cache.clear)
+        sources = ("storefront","search")
+        for allowed in ((),sources[:1],sources[1:],sources):
+            with patch("accounts.usage.REVIEWED_SOURCES", frozenset(allowed)):
+                self.assertEqual(tuple(s for s in sources if public_data_authorized(s)),allowed)
+        with patch("accounts.usage.REVIEWED_SOURCES", frozenset(sources)):
+            stop_public_source("search")
+            self.assertFalse(public_data_authorized("search"))
+            self.assertTrue(public_data_authorized("storefront"))
+
     def test_api_miss_never_probes_card(self):
         with patch("price_tools.services.resolve_wb_seller_id", return_value=""), \
                 patch("price_tools.services.normalized_article_ids", return_value=["101"]), \
@@ -46,7 +60,7 @@ class MarketBoundaries(SimpleTestCase):
         page.get.assert_not_called()
 
     def test_denial_never_retried_and_full_cooldown_shared(self):
-        for status in (403,429):
+        for status in (401,403,498,429):
             with self.subTest(status=status), patch("search_tools.services.parser_allowance",side_effect=lambda *a,**kw:nullcontext({})), patch("search_tools.services.time.sleep"):
                 cache.clear()
                 self.addCleanup(cache.clear)
@@ -95,3 +109,17 @@ class BasicContracts(SimpleTestCase):
 
     def test_block_page_with_wrapped_text(self):
         self.assertEqual(dom.classify_dom_snapshot({"bodyText":"Подтвердите, что\\nвы не робот. captcha"}),"blocked")
+
+    @patch.dict(os.environ, GLADO_PRODUCTION="1", GLADO_WB_READ="true", GLADO_WB_WRITE="false")
+    @patch("common.wb_api.validate_glado_wb_token")
+    def test_get_mutations_and_recommendations_have_independent_gates(self, validate):
+        from common.wb_transport import wb_transport_url, simulator_url
+        base = "https://advert-api.wildberries.ru"
+        for path in ("/adv/v0/start", "/adv/v0/pause", "/api/advert/v1/bids", "/unknown"):
+            with self.assertRaises(ValueError):
+                wb_transport_url(base+path, "synthetic")
+        url = base+"/api/advert/v0/bids/recommendations"
+        self.assertEqual(wb_transport_url(url, "synthetic"), url)
+        with patch.dict(os.environ, WB_SIMULATOR_URL="http://wb-simulator"):
+            with self.assertRaises(ValueError):
+                simulator_url()

@@ -28,6 +28,7 @@ CONTRACTS = [
     ("POST", "seller-analytics-api.wildberries.ru", "/api/analytics/v1/stocks-report/wb-warehouses", 2, False),
     ("POST", "seller-analytics-api.wildberries.ru", "/api/analytics/v3/sales-funnel/products/history", 2, False),
     ("POST", "seller-analytics-api.wildberries.ru", "/api/v2/search-report/product/search-texts", 2, False),
+    ("GET", "seller-analytics-api.wildberries.ru", "/api/v2/nm-report/downloads", 2, False),
     ("POST", "seller-analytics-api.wildberries.ru", "/api/v2/nm-report/downloads", 2, False),
     ("GET", "seller-analytics-api.wildberries.ru", "/api/v2/nm-report/downloads/file/{id}", 2, False),
     ("GET", "feedbacks-api.wildberries.ru", "/api/v1/feedbacks", 7, False),

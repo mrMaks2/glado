@@ -24,6 +24,13 @@ class ResourceLimitExceeded(Exception):
 REVIEWED_SOURCES = frozenset()
 
 
+def stop_public_source(source):
+    from django.core.cache import cache
+    from common.wb_transport import simulator_url
+    if not simulator_url():
+        cache.set(f"glado:source:stopped:{source}", True, timeout=None)
+
+
 def public_data_authorized(source="storefront"):
     from common.wb_transport import simulator_url
     from urllib.parse import urlsplit
@@ -36,7 +43,9 @@ def public_data_authorized(source="storefront"):
     if base:
         return (getattr(settings, "WB_ISOLATED_PUBLIC_FIXTURES", False)
                 and urlsplit(base).hostname in {"localhost", "127.0.0.1", "::1", "wb-simulator"})
-    return settings.PUBLIC_DATA_ACCESS_VERIFIED and source in REVIEWED_SOURCES
+    from django.core.cache import cache
+    return (settings.PUBLIC_DATA_ACCESS_VERIFIED and source in REVIEWED_SOURCES
+            and not cache.get(f"glado:source:stopped:{source}"))
 
 
 def token_billing_owner(token):
@@ -49,7 +58,7 @@ def token_billing_owner(token):
 def allowance_period(subscription, at):
     # Anchor to creation, never to the mutable end date. Early renewals and
     # upgrades cannot reset consumed units; trial gets one finite bucket.
-    days = 14 if subscription.plan == "trial" else 30
+    days = PLAN_DEFINITIONS.get(subscription.plan, PLAN_DEFINITIONS["beginner"])["duration_days"]
     anchor = subscription.usage_anchor_at or subscription.start_date
     elapsed = max(0, (at - anchor).total_seconds())
     start = anchor + timedelta(days=int(elapsed // (days * 86400)) * days)
@@ -153,7 +162,7 @@ def usage_summary(owner, *, at=None):
     used = rows.filter(state="committed").count()
     reserved = rows.filter(state="reserved").count()
     limit = PLAN_DEFINITIONS.get(subscription.plan, {}).get("limits", {}).get("parser_runs", 0)
-    return {"resource": "parser_runs", "label": "Публичные проверки цен и поиска", "used": used,
+    return {"resource": "parser_runs", "label": "Проверка цен на витрине и позиций в поиске WB", "used": used,
             "reserved": reserved, "limit": limit, "remaining": max(0, limit-used-reserved),
             "period_start": start, "renews_at": end,
             "warning": used + reserved >= limit * 0.8,

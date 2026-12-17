@@ -138,7 +138,13 @@ class CheckoutLegalTests(TestCase):
     @patch("glado_project.frontend_api.legal_launch_ready", return_value=True)
     @patch("glado_project.frontend_api.TBankPayment.init_payment", return_value={"Success": True, "PaymentId": "legal-1", "Status": "NEW", "PaymentURL": "https://bank.example.test/payment"})
     def test_order_freezes_the_accepted_text_price_period_and_shared_limits(self, _bank, _ready):
-        response = self.client.post("/api/frontend/payments/create/", {"plan_type": "beginner", **accepted_terms()}, format="json")
+        profile = self.client.get("/api/frontend/payments/profile/").json()
+        terms = profile["quotes"]["beginner"]["terms"]
+        for stale in (None, "obsolete"):
+            refused = self.client.post("/api/frontend/payments/create/", {"plan_type": "beginner", "terms":stale, **accepted_terms()}, format="json")
+            self.assertEqual(refused.status_code, 409)
+            _bank.assert_not_called()
+        response = self.client.post("/api/frontend/payments/create/", {"plan_type": "beginner", "terms":terms, **accepted_terms()}, format="json")
         self.assertEqual(response.status_code, 200, response.json())
         payment = Payment.objects.get(user=self.user)
         snapshot = payment.contract_snapshot

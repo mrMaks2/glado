@@ -591,7 +591,10 @@ def parser_allowance(token, *, actor=None, source="storefront"):
             measurement["outcome"] = "completed"
     except Exception as exc:
         state = str(getattr(exc, "state", ""))
-        measurement["outcome"] = "blocked" if state == "wb_block_page" else ("timeout" if "timeout" in str(exc).lower() else "unrecognized_or_error")
+        if state == "wb_block_page" or measurement["outcome"] == "blocked":
+            from accounts.usage import stop_public_source
+            stop_public_source(source)
+        measurement["outcome"] = "blocked" if state == "wb_block_page" or measurement["outcome"] == "blocked" else ("timeout" if "timeout" in str(exc).lower() else "unrecognized_or_error")
         raise
     finally:
         _active_check.reset(context)

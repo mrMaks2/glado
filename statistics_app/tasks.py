@@ -138,7 +138,10 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
     from common.wb_transport import wb_transport_url
     transport_url = wb_transport_url(url, token_value)
     request_headers = wb_authorization_headers(token_value, headers)
-    cache_ttl = wb_cache_ttl(method, url)
+    is_history = url == url_products_history or url.startswith(url_create_report)
+    cache_ttl = 0 if is_history else wb_cache_ttl(method, url)
+    if is_history:
+        max_retries = 1
     if cache_ttl > 0:
         cached = get_wb_cached_response(
             method,
@@ -153,7 +156,14 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
 
     for attempt in range(max_retries):
         try:
-            await acquire_wb_api_slot_async(url, token_value)
+            if is_history:
+                from common.wb_api import reserve_wb_api_slot
+                wait = reserve_wb_api_slot(url, token_value)
+                if wait:
+                    from .history_sync import Deferred
+                    raise Deferred(wait)
+            else:
+                await acquire_wb_api_slot_async(url, token_value)
             if cache_ttl > 0:
                 cached = get_wb_cached_response(
                     method,
@@ -192,8 +202,8 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
 
             # Проверяем на наличие ошибок в ответе
             error_msg = _extract_wb_error_message(result, response_status)
-            if error_msg:
-                if response_status == 429:
+            if error_msg or response_status >= 400:
+                if response_status == 429 and not is_history:
                     stale = get_wb_cached_response(
                         method,
                         url,
@@ -266,6 +276,8 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
                 )
                 return None
         except Exception as e:
+            if is_history:
+                raise
             logger.error(f"Неожиданная ошибка в make_async_request для {url}: {e}")
             _record_wb_sync_failure(
                 url,
@@ -352,6 +364,7 @@ def process_users_in_batches(self, interval=1):
         logger.info(f"Обработка {total_tokens} токенов в {total_batches} батчах по {batch_size}")
         
         # Обрабатываем батчи
+        queued_tokens = 0
         successful_batches = 0
         failed_batches = 0
         
@@ -377,12 +390,13 @@ def process_users_in_batches(self, interval=1):
                         }
                     )
                     batch_results.append(result)
+                    queued_tokens += 1
                 
                 # Обновляем статус
                 update_batch_processing_status({
                     'current_batch': batch_num,
                     'processed_batches': batch_num,
-                    'processed_tokens': min(i + batch_size, total_tokens),
+                    'processed_tokens': queued_tokens,
                     'last_update': timezone.now().isoformat()
                 })
                 
@@ -399,7 +413,7 @@ def process_users_in_batches(self, interval=1):
                     # Можно добавить дополнительную логику повторной обработки батча
                     # Например, поставить задачу на повтор этого конкретного батча
                     retry_batch_task.apply_async(
-                        args=[batch, interval, batch_num],
+                        args=[batch[len(batch_results):], interval, batch_num],
                         countdown=300  # Через 5 минут
                     )
             
@@ -414,7 +428,8 @@ def process_users_in_batches(self, interval=1):
             'completed_at': timezone.now().isoformat(),
             'successful_batches': successful_batches,
             'failed_batches': failed_batches,
-            'success_rate': (successful_batches / total_batches * 50) if total_batches > 0 else 0
+            'processed_tokens': queued_tokens,
+            'success_rate': (successful_batches / total_batches * 100) if total_batches > 0 else 0
         }
         update_batch_processing_status(final_status)
         
@@ -491,7 +506,7 @@ def get_batch_processing_metrics():
     
     if metrics['total_tokens'] > 0:
         metrics['progress_percentage'] = round(
-            (metrics['processed_tokens'] / metrics['total_tokens']) * 50, 2
+            (metrics['processed_tokens'] / metrics['total_tokens']) * 100, 2
         )
     
     return metrics
@@ -522,7 +537,7 @@ def process_all_users_advertising_stats(self, interval=1, token_id=None):
         # Получаем всех активных пользователей с активными токенами
         if token_id:
             try:
-                token = UserWBToken.objects.select_related('user').get(id=token_id, is_active=True)
+                token = UserWBToken.objects.select_related('user').get(id=token_id, is_active=True, deleted_at__isnull=True)
                 active_tokens = [token]
             except UserWBToken.DoesNotExist:
                 logger.warning(f"Токен с ID {token_id} не найден или не активен")
@@ -608,7 +623,7 @@ def mark_initial_sync_running(token):
     return True
 
 
-def mark_initial_sync_completed(token):
+def mark_initial_sync_completed(token, *, report_ready=True):
     if token.initial_sync_status not in {"pending", "running"}:
         return
     UserWBToken.objects.filter(id=token.id).update(
@@ -619,7 +634,8 @@ def mark_initial_sync_completed(token):
     token.initial_sync_status = "completed"
     # QuerySet.update bypasses model signals. Record only after persisted sync.
     from accounts.journey import record_server_event
-    record_server_event(token.user, "sync_ready")
+    if report_ready:
+        record_server_event(token.user, "sync_ready")
 
 
 def mark_cabinet_sync_completed(token):
@@ -679,11 +695,13 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
     Обрабатывает статистику для одного токена пользователя с повторными попытками
     """
     try:
-        token = UserWBToken.objects.select_related('user').get(id=token_id, is_active=True)
+        token = UserWBToken.objects.select_related('user').get(id=token_id, is_active=True, deleted_at__isnull=True)
         user = token.user
         mark_initial_sync_running(token)
 
-        if not user.has_active_subscription():
+        from accounts.usage import token_billing_owner
+        from accounts.entitlements import has_entitlement
+        if not user.is_active or not has_entitlement(token_billing_owner(token), own_subscription=True):
             logger.warning(f"У пользователя {user.username} нет активной подписки, пропускаем обработку токена {token.token_name}")
             mark_initial_sync_failed(token, "У пользователя нет активной подписки")
             return f"Пропущено - нет активной подписки у пользователя {user.username}"
@@ -720,10 +738,20 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
         user_articles = normalized_article_ids(token)
         if not user_articles:
             logger.warning(f"У пользователя {user.username} нет артикулов для токена {token.token_name}")
-            mark_initial_sync_completed(token)
+            mark_initial_sync_completed(token, report_ready=False)
             return f"No articles for user {user.username}"
         
-        # Запускаем асинхронную обработку через asyncio.run
+        # A newly registered cabinet has just consumed its Basic content
+        # slot. Reuse that exact catalog instead of waiting for another read.
+        recent_cards = None
+        if (token.articles_synced_at and timezone.now() - token.articles_synced_at < datetime.timedelta(minutes=30)
+                and "Контент" in token_permissions and hasattr(token, "cabinet")):
+            products = token.cabinet.cabinet_products.filter(is_active=True).values_list(
+                "product__external_id", "vendor_code", "product__title")
+            images = dict(Statics.objects.filter(token=token, article_number_WB__in=user_articles)
+                          .exclude(img_url="").order_by("date").values_list("article_number_WB", "img_url"))
+            recent_cards = {int(nm): [vendor, images.get(nm, ""), title]
+                            for nm, vendor, title in products if nm.isdigit()}
         try:
             success = asyncio.run(
                 process_user_advertising_data_async(
@@ -735,6 +763,7 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
                     interval,
                     has_jem,
                     token_permissions=token_permissions,
+                    recent_cards=recent_cards,
                     date_from=date_from,
                     date_to=date_to,
                 )
@@ -744,7 +773,10 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
                 logger.info(f"Успешно обработана статистика для пользователя {user.username}")
                 UserWBToken.objects.filter(id=token.id).update(last_auth_error="")
                 token.last_auth_error = ""
-                mark_initial_sync_completed(token)
+                if "Аналитика" in token_permissions:
+                    from .history_sync import start_history
+                    return start_history(token, user_articles, interval, date_from, date_to)
+                mark_initial_sync_completed(token, report_ready=Statics.objects.filter(token=token).exists())
                 mark_cabinet_sync_completed(token)
                 return f"Success for user {user.username}"
             else:
@@ -753,36 +785,8 @@ def process_single_user_token(self, token_id, interval, date_from=None, date_to=
                 raise Exception(f"Ошибка обработки данных для пользователя {user.username}")
                 
         except RuntimeError as e:
-            if "asyncio.run() cannot be called from a running event loop" in str(e):
-                # Если уже в event loop, используем существующий
-                loop = asyncio.get_event_loop()
-                success = loop.run_until_complete(
-                    process_user_advertising_data_async(
-                        user,
-                        wb_api_token,
-                        user_articles,
-                        token_id,
-                        token.token_name,
-                        interval,
-                        has_jem,
-                        token_permissions=token_permissions,
-                        date_from=date_from,
-                        date_to=date_to,
-                    )
-                )
-                
-                if not success:
-                    raise Exception(f"Ошибка обработки данных для пользователя {user.username}")
-                else:
-                    UserWBToken.objects.filter(id=token.id).update(last_auth_error="")
-                    token.last_auth_error = ""
-                    mark_initial_sync_completed(token)
-                    mark_cabinet_sync_completed(token)
-                    return f"Success for user {user.username} (existing loop)"
-            else:
-                # Повторный запуск при других ошибках asyncio
-                raise self.retry(exc=e, countdown=3600)
-            
+            raise self.retry(exc=e, countdown=3600)
+
     except UserWBToken.DoesNotExist:
         logger.warning(f"Токен с ID {token_id} не найден или не активен")
         return f"Token {token_id} not found"
@@ -984,6 +988,7 @@ async def process_user_advertising_data_async(
     token_permissions=None,
     date_from=None,
     date_to=None,
+    recent_cards=None,
 ):
     """Асинхронная версия обработки данных с улучшенной проверкой критических данных"""
     failure_context = _wb_sync_request_failures.set([])
@@ -994,7 +999,6 @@ async def process_user_advertising_data_async(
         
         headers_advertisings = {'Authorization': wb_api_token}
         permissions = set(token_permissions or [])
-        can_read_analytics = "Аналитика" in permissions
         can_read_statistics = "Статистика" in permissions
         can_read_promotion = "Продвижение" in permissions
         can_read_content = "Контент" in permissions
@@ -1137,21 +1141,14 @@ async def process_user_advertising_data_async(
                 )
                 cart_task = (
                     get_product_cart_list_async_with_retry(headers_advertisings, session)
-                    if can_read_content
-                    else asyncio.sleep(0, result={})
+                    if can_read_content and recent_cards is None
+                    else asyncio.sleep(0, result=recent_cards or {})
                 )
 
-                if can_read_analytics and has_jem:
-                # Используем официальный отчет для подписчиков "Джем"
-                    report_task = create_and_get_report_async_with_retry(date_start_str, date_end_str, headers_advertisings, session)
-                elif can_read_analytics:
-                    # Используем альтернативный метод для пользователей без "Джем"
-                    report_task = asyncio.create_task(
-                        get_sales_funnel_alternative_async(user_articles, date_start_str, date_end_str, headers_advertisings, session)
-                    )
-                else:
-                    report_task = asyncio.sleep(0, result=[])
-                
+                # Analytics has a durable cursor and separate write set. A retry of
+                # advertising or sales must not erase a previously saved funnel.
+                report_task = asyncio.sleep(0, result=[])
+
                 campaign_stats, search_campaign, rack_campaign, report_data, product_cart_list = await asyncio.gather(
                     stats_task, search_task, rack_task, report_task, cart_task,
                     return_exceptions=True
@@ -1320,29 +1317,6 @@ async def make_batched_requests_async_with_retry(url, advert_ids, headers, sessi
                 logger.error(f"Ошибка батчевых запросов после {attempt + 1} попыток: {e}")
                 return []
     return []
-
-async def create_and_get_report_async_with_retry(date_start, date_end, headers, session, max_retries=2):
-    """Создание и получение отчета с повторными попытками"""
-    for attempt in range(max_retries):
-        try:
-            report_data = await create_and_get_report_async(date_start, date_end, headers, session)
-            if report_data is not None:
-                return report_data
-            elif attempt < max_retries - 1:
-                wait_time = 60 * (2 ** attempt)
-                logger.warning(f"Повтор {attempt + 1}/{max_retries} для отчета через {wait_time}сек")
-                await asyncio.sleep(wait_time)
-                continue
-        except Exception as e:
-            if attempt < max_retries - 1 and should_retry_for_error(str(e)):
-                wait_time = 60 * (2 ** attempt)
-                logger.warning(f"Повтор {attempt + 1}/{max_retries} для отчета через {wait_time}сек: {e}")
-                await asyncio.sleep(wait_time)
-                continue
-            else:
-                logger.error(f"Ошибка создания отчета после {attempt + 1} попыток: {e}")
-                return None
-    return None
 
 async def get_product_cart_list_async_with_retry(headers, session, max_retries=2):
     """Получение списка карточек товаров с повторными попытками"""
@@ -1682,68 +1656,6 @@ async def get_campaigns_stats_async(search_advertIds, rack_advertIds, date_start
     logger.info(f"Всего получено записей статистики: {len(results)}")
     return results
 
-async def create_and_get_report_async(date_start, date_end, headers, session):
-    """
-    Асинхронное создание и получение отчета
-    """
-    try:
-        random_uuid = uuid.uuid4()
-        uuid_string = str(random_uuid)
-        
-        params_for_create_report = {
-            "id": uuid_string,
-            "reportType": "DETAIL_HISTORY_REPORT",
-            "userReportName": "Card report",
-            "params": {
-                "nmIDs": [],
-                "startDate": date_start,
-                "endDate": date_end,
-                "timezone": "Europe/Moscow",
-                "aggregationLevel": "day",
-                "skipDeletedNm": False
-            }
-        }
-        
-        logger.info(f"Создание отчета с параметрами: {date_start} - {date_end}")
-        
-        # Создание отчета
-        create_response = await make_async_request(
-            session, url_create_report, headers, params_for_create_report, 'POST'
-        )
-        
-        if not create_response:
-            logger.warning("Ошибка создания отчета - пустой ответ")
-            return None
-        
-        # Проверяем успешность создания отчета
-        if isinstance(create_response, dict) and create_response.get('error'):
-            logger.warning(f"Ошибка API при создании отчета: {create_response.get('error')}")
-            return None
-        
-        logger.info(f"Отчет создан успешно, ID: {uuid_string}")
-        
-        # Ждем генерацию отчета (увеличиваем время ожидания)
-        await asyncio.sleep(10)
-        
-        # Получение отчета (бинарные данные)
-        url_get_report = f'https://seller-analytics-api.wildberries.ru/api/v2/nm-report/downloads/file/{uuid_string}'
-        logger.info(f"Запрос отчета по URL: {url_get_report}")
-        
-        response_content = await make_async_request(
-            session, url_get_report, headers, None, 'GET', expect_json=False
-        )
-        
-        if response_content:
-            logger.info(f"Получен отчет, размер: {len(response_content)} байт")
-            return await process_zip_report_async(response_content, session)
-        else:
-            logger.warning("Не удалось получить содержимое отчета")
-            return None
-            
-    except Exception as e:
-        logger.error(f"Ошибка при работе с отчетом: {e}")
-        return None
-    
 async def make_batched_requests_async(url, advert_ids, headers, session):
     results = []
     for i in range(0, len(advert_ids), 50):
@@ -2049,15 +1961,16 @@ async def save_user_stats_to_db_async(campaign_stats, search_campaign, rack_camp
                             objects_to_create,
                             update_conflicts=True,
                             update_fields=[
-                                'adv_expenses', 'ad_spend_source', 'clicks_PK', 'views_PK', 'total_num_orders', 'total_sum_orders',
-                                'total_basket', 'basket_PK', 'orders_num_PK', 'orders_sum_PK', 'avg_spp',
+                                'adv_expenses', 'ad_spend_source', 'clicks_PK', 'views_PK', 'basket_PK', 'orders_num_PK', 'orders_sum_PK', 'avg_spp',
                                 'views_AYK', 'clicks_AYK', 'basket_AYK', 'orders_AYK', 'cost_AYK',
                                 'views_APK', 'clicks_APK', 'basket_APK', 'orders_APK', 'cost_APK',
-                                'buyouts_num', 'buyouts_sum', 'buyouts_missing_price_count', 'openCardCount', 'addToCartCount',
+                                'buyouts_num', 'buyouts_sum', 'buyouts_missing_price_count',
                                 'img_url', 'article_number_seller', 'token_name', 'product_name'
                             ],
                             unique_fields=['user_id', 'token_id', 'date', 'article_number_WB']
                         )
+                        from .views import invalidate_user_stats_cache
+                        transaction.on_commit(lambda: invalidate_user_stats_cache(user_id))
                         logger.info(f"Успешно сохранено {len(created_count)} записей")
                         return len(created_count)
                     return 0
@@ -2269,205 +2182,69 @@ def _split_batches(seq, size):
     for i in range(0, len(seq), size):
         yield seq[i:i+size]
 
-async def fetch_history_async(session, headers, nm_ids, start_date, end_date, aggregation='day'):
-    """
-    Асинхронно получает историю продаж с правильной обработкой формата ответа
-    """
-    try:
-        data = {
-            "selectedPeriod": {"start": start_date, "end": end_date},
-            "nmIds": nm_ids,
-            "skipDeletedNm": True,
-            "aggregationLevel": aggregation
-        }
-        
-        logger.info(f"Запрос истории продаж для {len(nm_ids)} артикулов: {nm_ids[:5]}...")
-        
-        response = await make_async_request(
-            session, url_products_history, headers, data=data, method='POST', expect_json=True
-        )
-        
-        # Проверяем структуру ответа согласно документации
-        if isinstance(response, list):
-            logger.info(f"Получен валидный ответ: {len(response)} элементов")
-            return response
-        elif isinstance(response, dict):
-            # Обрабатываем возможные ошибки API
-            if response.get('error'):
-                error_msg = response.get('error')
-                logger.warning(f"API error in fetch_history_async: {error_msg}")
-                return []
-            # Проверяем альтернативные форматы данных
-            if 'data' in response and isinstance(response['data'], list):
-                return response['data']
-        elif isinstance(response, str):
-            logger.warning(f"API вернул строку: {response[:200]}")
-            return []
-        
-        logger.warning(f"Неожиданный формат ответа: {type(response)}")
-        return []
-        
-    except Exception as e:
-        logger.error(f"Ошибка в fetch_history_async: {e}")
-        return []
+async def fetch_history_async(session, headers, nm_ids, start_date, end_date, aggregation="day"):
+    data = {"selectedPeriod": {"start": start_date, "end": end_date}, "nmIds": nm_ids,
+            "skipDeletedNm": True, "aggregationLevel": aggregation}
+    result = await make_async_request(session, url_products_history, headers, data=data, method="POST")
+    _raise_for_wb_sync_failures()
+    if not isinstance(result, list):
+        raise WBSyncConfigurationError("WB изменил формат истории")
+    return result
+
 
 def _history_to_report_like(product_block):
-    """
-    Преобразует блок истории в формат отчета согласно документации WB API
-    """
-    out = []
-    
-    try:
-        if not isinstance(product_block, dict):
-            logger.warning("product_block не является словарем")
-            return out
-            
-        # Извлекаем данные продукта согласно документации
-        product_data = product_block.get('product', {})
-        if not product_data:
-            logger.warning("Отсутствует поле 'product' в ответе")
-            return out
-            
-        # Получаем nmId из product блока
-        nm_id = product_data.get('nmId')
-        if not nm_id:
-            logger.warning("Отсутствует nmId в product блоке")
-            return out
-            
-        # Получаем историю продаж
-        history = product_block.get('history', [])
-        if not history:
-            logger.info(f"Нет истории для nmId {nm_id}")
-            return out
-            
-        if not isinstance(history, list):
-            logger.warning(f"History не является списком для nmId {nm_id}")
-            return out
-        
-        # Преобразуем каждую запись истории в формат отчета
-        for history_item in history:
-            if not isinstance(history_item, dict):
-                continue
-                
-            try:
-                report_item = {
-                    'dt': history_item.get('date', ''),
-                    'nmID': nm_id,
-                    'openCardCount': int(history_item.get('openCount', 0)),
-                    'addToCartCount': int(history_item.get('cartCount', 0)),
-                    'ordersCount': int(history_item.get('orderCount', 0)),
-                    'ordersSumRub': float(history_item.get('orderSum', 0))
-                }
-                
-                # Проверяем, что есть хотя бы какие-то данные
-                has_data = any([
-                    report_item['openCardCount'] > 0,
-                    report_item['addToCartCount'] > 0,
-                    report_item['ordersCount'] > 0,
-                    report_item['ordersSumRub'] > 0
-                ])
-                
-                if has_data:
-                    out.append(report_item)
-                    
-            except (ValueError, TypeError) as e:
-                logger.warning(f"Ошибка преобразования данных истории для nmId {nm_id}: {e}")
-                continue
-                
-        logger.info(f"Преобразовано {len(out)} записей для nmId {nm_id}")
-                
-    except Exception as e:
-        logger.error(f"Критическая ошибка в _history_to_report_like: {e}")
-    
-    return out
+    from .daily_statistics import numeric
+    rows = []
+    for item in product_block.get("history") or []:
+        try:
+            day = datetime.date.fromisoformat(item["date"]).isoformat()
+            nm = int(product_block["product"]["nmId"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        rows.append({"dt": day, "nmID": nm,
+                     "openCardCount": numeric(item.get("openCount")),
+                     "addToCartCount": numeric(item.get("cartCount")),
+                     "ordersCount": numeric(item.get("orderCount")),
+                     "ordersSumRub": numeric(item.get("orderSum"), money=True)})
+    return rows
+
 
 async def get_sales_funnel_alternative_async(user_articles, date_start, date_end, headers, session):
-    """
-    Альтернативный метод получения данных воронки продаж с правильной обработкой формата WB API
-    """
-    all_report_data = []
-    
-    try:
-        # WB history without Jam only exposes the last week, even when our
-        # local retention or the requested report covers a longer period.
-        today = timezone.localdate()
-        start = max(datetime.date.fromisoformat(date_start), today - datetime.timedelta(days=6))
-        end = min(datetime.date.fromisoformat(date_end), today)
-        if start > end:
-            logger.info("WB funnel history is outside the available last week")
-            return all_report_data
-        date_start, date_end = start.isoformat(), end.isoformat()
-        if not user_articles:
-            logger.warning("Нет артикулов для альтернативного метода")
-            return all_report_data
-            
-        # Преобразуем артикулы в целые числа (nmIds)
-        nm_ids = []
-        for article in user_articles:
-            try:
-                nm_id = int(article)
-                nm_ids.append(nm_id)
-            except (ValueError, TypeError):
-                logger.warning(f"Некорректный артикул: {article}")
-                continue
-            
-        if not nm_ids:
-            logger.warning("Нет валидных nm_ids для запроса")
-            return all_report_data
-            
-        logger.info(f"Альтернативный метод: запрос для {len(nm_ids)} артикулов за период {date_start} - {date_end}")
-        
-        # Разбиваем артикулы на батчи по 20 (ограничение API)
-        batches = list(_split_batches(nm_ids, 20))
-        logger.info(f"Создано {len(batches)} батчей для обработки")
-        
-        for i, batch in enumerate(batches, 1):
-            logger.info(f"Обработка батча {i}/{len(batches)}: {len(batch)} артикулов")
-            
-            resp = await fetch_history_async(session, headers, batch, date_start, date_end, aggregation='day')
-            
-            if not resp:
-                logger.warning(f"Пустой ответ для батча {i}")
-                continue
-                
-            if not isinstance(resp, list):
-                logger.warning(f"Некорректный тип ответа для батча {i}: {type(resp)}")
-                continue
-                
-            batch_report_count = 0
-            processed_products = 0
-            
-            for product_block in resp:
-                if not isinstance(product_block, dict):
-                    continue
-                    
-                report_items = _history_to_report_like(product_block)
-                all_report_data.extend(report_items)
-                batch_report_count += len(report_items)
-                processed_products += 1
-            
-            logger.info(f"Батч {i}: обработано {processed_products} продуктов, {batch_report_count} записей")
-            
-            # Задержка для соблюдения лимитов API (только если есть еще батчи)
-            if i < len(batches):
-                wait_time = 21  # 21 секунда между запросами
-                logger.info(f"Задержка {wait_time} сек перед следующим батчем")
-                await asyncio.sleep(wait_time)
-        
-        logger.info(f"Альтернативный метод завершен: всего получено {len(all_report_data)} записей воронки продаж")
-        
-        # Логируем пример данных для отладки
-        if all_report_data:
-            sample = all_report_data[:2]
-            logger.info(f"Пример данных: {sample}")
-        
-        return all_report_data
-        
-    except Exception as e:
-        logger.error(f"Критическая ошибка в альтернативном методе воронки продаж: {e}")
-        import traceback
-        logger.error(traceback.format_exc())
+    """Production passes a single durable batch. Never turn a blocked batch into success."""
+    today = timezone.localdate()
+    start = max(datetime.date.fromisoformat(date_start), today - datetime.timedelta(days=6))
+    end = min(datetime.date.fromisoformat(date_end), today)
+    if start > end:
         return []
+    ids = list(dict.fromkeys(int(n) for n in user_articles))
+    rows = []
+    for batch in _split_batches(ids, 20):
+        result = await fetch_history_async(session, headers, batch, start.isoformat(), end.isoformat())
+        for block in result:
+            if (not isinstance(block, dict) or not isinstance(block.get("product"), dict)
+                    or block["product"].get("nmId") not in batch or not isinstance(block.get("history"), list)):
+                raise WBSyncConfigurationError("Состав истории WB не совпал с запросом")
+            items = _history_to_report_like(block)
+            if len(items) != len(block["history"]):
+                raise WBSyncConfigurationError("Некорректная дата в истории WB")
+            rows.extend(items)
+    return rows
+
+
+@shared_task
+def dispatch_history():
+    from .models import HistorySync
+    pending = HistorySync.objects.filter(due__lte=timezone.now()).order_by("due")
+    for token_id in pending.values_list("token_id", flat=True)[:100]:
+        continue_history.apply_async(args=[token_id], expires=120)
+
+
+@shared_task(bind=True)
+@exclusive_token_sync
+def continue_history(self, token_id):
+    from .history_sync import advance
+    return advance(token_id)
+
 
 @shared_task
 def deleter_statics():

@@ -6,7 +6,7 @@ frontend bootstrap all import the same catalogue so plan names cannot drift.
 
 from copy import deepcopy
 
-CATALOG_VERSION = "2026-12-16"
+CATALOG_VERSION = "2026-12-17"
 
 FEATURES = {
     "dashboard",
@@ -29,7 +29,7 @@ PLAN_DEFINITIONS = {
         "name": "Пробный",
         "amount": 0.0,
         "duration_days": 14,
-        "description": "14 дней для знакомства с основными отчётами",
+        "description": "Пробный доступ для знакомства с основными отчётами",
         "features": {
             "dashboard",
             "sales_funnel",
@@ -112,7 +112,7 @@ PLAN_DEFINITIONS["advanced"]["limits"].update(
 for _plan in PLAN_DEFINITIONS.values():
     _plan["catalog_version"] = CATALOG_VERSION
     _plan["support"] = "Письменно, по рабочим дням, ответ в течение 2 рабочих дней"
-    _plan["parser_policy"] = "Общая квота цен и поиска: одна загрузка страницы кабинета либо один HTTP-запрос публичного поиска. Повторы и ошибки учитываются; автоматических доплат нет."
+    _plan["parser_policy"] = "Проверка цен на витрине и позиций в поиске WB. Одна загрузка публичной витрины продавца либо один HTTP-запрос поиска расходует одну общую попытку. Учитываются повторы и ошибки после начала. Автоматических доплат нет."
 
 
 def subscription_plan_definition(subscription, *, at):

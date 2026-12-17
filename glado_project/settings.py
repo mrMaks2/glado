@@ -47,6 +47,9 @@ SECRET_KEY = os.getenv('SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env_bool('DEBUG')
+if os.getenv("GLADO_PRODUCTION") == "1" and (DEBUG or os.getenv("WB_SIMULATOR_URL")
+        or os.getenv("DJANGO_SETTINGS_MODULE") != "glado_project.settings"):
+    raise RuntimeError("Production cannot run with simulator or DEBUG")
 
 ALLOWED_HOSTS = env_list(
     'ALLOWED_HOSTS',
@@ -249,6 +252,10 @@ SUBSCRIPTION_EXPIRY_NOTICE_DAYS = max(
 from celery.schedules import crontab
 
 CELERY_BEAT_SCHEDULE = {
+    'resume-history': {
+        'task': 'statistics_app.tasks.dispatch_history', 'schedule': 60.0,
+        'options': {'queue': 'stats', 'expires': 120},
+    },
     'cleanup-closed-support-daily': {
         'task': 'accounts.tasks.cleanup_closed_support',
         'schedule': crontab(hour=3, minute=20),

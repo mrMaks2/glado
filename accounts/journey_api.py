@@ -48,7 +48,7 @@ def journey_event(request):
     if not request.user.is_active or not membership:
         return JsonResponse({'code':'workspace_required'}, status=403)
     ProductJourneyEvent.objects.get_or_create(user=request.user, workspace=membership.workspace,
-        event=name, day=timezone.localdate(), defaults={'is_demo':bool(simulator_url()),'source':'client','visit_hash':visitor})
+        event=name, day=timezone.localdate(), defaults={'is_demo':bool(simulator_url()),'source':'client','visit_hash':''})
     return JsonResponse({'success':True})
 
 

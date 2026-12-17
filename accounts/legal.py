@@ -4,7 +4,7 @@ import json
 from copy import deepcopy
 from pathlib import Path
 
-VERSION = "2026-12-16.2"
+VERSION = "2026-12-17.1"
 ROOT = Path(__file__).with_name("legal_documents")
 DOCUMENTS = {
     "agreement": ("user-agreement.html", "Пользовательское соглашение", "/polzovatelskoe-soglashenie/"),

@@ -45,3 +45,21 @@ class CatalogMoneyTests(SimpleTestCase):
                 detail = _latest_statistics_detail(None, "10428")
                 decoded = json.loads(json.dumps(detail["metrics"]))
                 self.assertEqual(decoded["buyout_revenue"], expected)
+
+
+from django.test import TestCase
+
+
+class StableCatalogTests(TestCase):
+    def test_limit_survives_reordering_and_replaces_removed_goods(self):
+        from unittest.mock import patch
+        from accounts.models import User
+        from api_tokens.models import UserWBToken
+        from catalog.services import sync_token_catalog, normalized_article_ids
+        user = User.objects.create_user(username="catalog-local")
+        token = UserWBToken.objects.create(user=user, token_name="local", wb_api_token="local-test")
+        with patch("catalog.services.plan_limit", return_value=2):
+            for source, expected in (([3,1,2], ["3","1"]), ([2,1,3], ["3","1"]), ([2,1], ["1","2"])):
+                sync_token_catalog(token, articles=source)
+                token.refresh_from_db()
+                self.assertEqual(normalized_article_ids(token), expected)

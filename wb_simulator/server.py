@@ -312,6 +312,9 @@ def dispatch(state, cabinet, method, path, query, body, headers):
                                         "openCard": {"current": 100}, "addToCart": {"current": 20}, "orders": {"current": 4}}
                                        for p in products], "total": len(products)}}
     if path == "/api/v2/nm-report/downloads":
+        if method == "GET":
+            return 200, {"data": [{"id": key, "status": "SUCCESS"} for key in cabinet["reports"]
+                                   if key == q("filter[downloadIds]", key)]}
         cabinet["reports"][body["id"]] = body
         return 200, {"data": {"id": body["id"]}, "error": False}
     if path.startswith("/api/v2/nm-report/downloads/file/"):

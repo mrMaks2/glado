@@ -55,3 +55,23 @@ class Statics(models.Model):
 
     def __str__(self):
         return f"Статистика на {self.article_number_WB} от {self.date}"
+
+
+class HistorySync(models.Model):
+    """One durable, bounded cursor per cabinet. No credentials or raw responses."""
+    token = models.OneToOneField(UserWBToken, on_delete=models.CASCADE, related_name="history_sync")
+    credential = models.CharField(max_length=64)
+    articles = models.JSONField()
+    requested = models.PositiveIntegerField()
+    start = models.DateField()
+    end = models.DateField()
+    checked = models.PositiveIntegerField(default=0)
+    returned = models.PositiveIntegerField(default=0)
+    observed_days = models.PositiveIntegerField(default=0)
+    incomplete = models.PositiveIntegerField(default=0)
+    phase = models.CharField(max_length=20, default="history")
+    report_id = models.UUIDField(null=True)
+    attempts = models.PositiveIntegerField(default=0)
+    due = models.DateTimeField(null=True, db_index=True)
+    updated = models.DateTimeField(auto_now=True)
+    started = models.DateTimeField()

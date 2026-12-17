@@ -139,6 +139,11 @@ def _search_page(session, keyword, page, destination, *, billing_token=None):
                     timeout=SEO_REQUEST_TIMEOUT,
                 )
                 status = response.status_code
+                if status in {401,403,498} or (status == 200 and "captcha" in str(getattr(response,"text",""))[:1024].lower()):
+                    from accounts.usage import stop_public_source
+                    stop_public_source("search")
+                    measurement["outcome"] = "blocked"
+                    raise ValueError(f"Доступ к поиску WB остановлен ({status}). Проверьте разрешение источника.")
                 if status == 200:
                     payload = response.json()
                     products = products_from_payload(payload)

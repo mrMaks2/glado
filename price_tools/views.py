@@ -1,4 +1,5 @@
-from accounts.usage import public_data_authorized
+from accounts.usage import public_data_authorized, usage_summary
+from workspaces.access import workspace_billing_user
 from django.http import JsonResponse
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -103,7 +104,7 @@ def repricer_rules_api(request):
                 serialize_repricer_rule(rule)
                 for rule in RepricerRule.objects.select_related("token").filter(token__in=get_accessible_wb_tokens(request.user)).order_by("token__token_name", "name")
             ]
-        return JsonResponse(json_safe({"success": True, "storefront_enabled": public_data_authorized(), "rules": rules, "logs": latest_repricer_logs(request.user)}))
+        return JsonResponse(json_safe({"success": True, "remaining": (usage_summary(workspace_billing_user(request.user)) or {}).get("remaining"), "storefront_enabled": public_data_authorized(), "rules": rules, "logs": latest_repricer_logs(request.user)}))
 
     data = parse_payload(request)
     try:

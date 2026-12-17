@@ -21,6 +21,7 @@ def main():
     parser.add_argument('--project', default=PROJECT)
     parser.add_argument('--overlay', type=Path)
     parser.add_argument('--full', action='store_true')
+    parser.add_argument('--parallel', type=int, default=1)
     parser.add_argument('--resume', action='store_true', help='Reuse only the explicitly named isolated acceptance project')
     args=parser.parse_args()
     if not re.fullmatch(r'glado-(?:commercial|release)-[a-z0-9-]+', args.project):
@@ -61,7 +62,7 @@ def main():
               '-e','WB_SIMULATOR_SMTP_CAPTURE=',
               '-e','EMAIL_BACKEND=django.core.mail.backends.locmem.EmailBackend',
               '-e','CELERY_BROKER_URL=memory://','-e','CELERY_RESULT_BACKEND=cache+memory://']
-    run(['exec','-T',*unit_env,'web','python','manage.py','test',*labels,'--noinput'])
+    run(['exec','-T',*unit_env,'web','python','manage.py','test',*labels,'--noinput','--parallel',str(max(1,args.parallel))])
     run(['exec','-T','web','python','manage.py','verify_commercial_stack'])
     run(['cp','scripts/backup_postgres.sh','db:/tmp/backup_postgres.sh'])
     run(['cp','scripts/verify_postgres_restore.sh','db:/tmp/verify_postgres_restore.sh'])

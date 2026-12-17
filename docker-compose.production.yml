@@ -4,6 +4,7 @@ x-app: &app
   env_file: ['${BACKEND_ENV_PATH:?Set private app env file}']
   restart: unless-stopped
   init: true
+  environment: {GLADO_PRODUCTION: '1'}
   networks: [private, egress]
   security_opt: [no-new-privileges:true]
   cap_drop: [ALL]
@@ -40,7 +41,7 @@ services:
     mem_limit: 512m
   web:
     <<: *app
-    environment: {RUN_COLLECTSTATIC: 'true', RUN_MIGRATIONS: 'false'}
+    environment: {GLADO_PRODUCTION: '1', RUN_COLLECTSTATIC: 'true', RUN_MIGRATIONS: 'false'}
     volumes: [media:/app/media, static:/app/staticfiles]
     mem_limit: 768m
     cpus: '1.5'

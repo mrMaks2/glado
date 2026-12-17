@@ -7,7 +7,7 @@ from django.utils.crypto import salted_hmac
 from accounts.models import ProductJourneyEvent
 
 SERVER_EVENTS = frozenset({"email_verified", "cabinet_connected", "sync_ready", "verified_action", "payment_succeeded", "renewal"})
-PUBLIC_EVENTS = frozenset({"landing_view", "example_open", "example_step", "example_decision",
+PUBLIC_EVENTS = frozenset({"landing_view", "tool_open", "example_open", "example_step", "example_decision",
                            "welcome_play", "guide_play", "scenario_selected", "primary_cta", "registration_started"})
 CLIENT_EVENTS = PUBLIC_EVENTS | {"first_useful_report", "report_exported", "note_saved", "plan_selected",
                                  "action_preview", "checkout_opened", "checkout_error", "quota_exhausted",
@@ -47,5 +47,5 @@ def _record(user, event, *, workspace=None, request=None):
     from common.wb_transport import simulator_url
     return ProductJourneyEvent.objects.get_or_create(
         user=user, workspace=workspace, event=event, day=timezone.localdate(),
-        defaults={"source": "server", "visit_hash": visit_hash(request) if request else "", "is_demo": bool(simulator_url() or user.is_staff or user.is_superuser)},
+        defaults={"source": "server", "visit_hash": "", "is_demo": bool(simulator_url() or user.is_staff or user.is_superuser)},
     )[0]

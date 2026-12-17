@@ -33,7 +33,7 @@ from accounts.legal import (acceptance_snapshot, legal_launch_ready, public_mani
 from accounts.entitlements import get_entitlement_context, has_entitlement, plan_limit
 from accounts.identity import user_avatar_initial, user_display_name
 from accounts.models import Subscription, UserProfile
-from accounts.plans import PLAN_DEFINITIONS, public_plan_catalog
+from accounts.plans import CATALOG_VERSION, PLAN_DEFINITIONS, public_plan_catalog
 from accounts.services import (
     EMAIL_VERIFICATION_RESEND_RESPONSE,
     PASSWORD_RESET_RESPONSE,
@@ -469,6 +469,7 @@ def token_access_for_user(user, token):
 
 
 def serialize_token(token, *, user=None):
+    from statistics_app.history_sync import coverage
     reconcile_stale_token_sync(token)
     articles = normalized_article_ids(token)
     access = token_access_for_user(user, token) if user else wb_token_access_profile(token)
@@ -487,6 +488,7 @@ def serialize_token(token, *, user=None):
             "has_jem": token.has_jem,
             "seller_id": token.seller_id,
             "articles_count": len(articles),
+            "history": coverage(token),
             "created_at": token.created_at,
             "updated_at": token.updated_at,
             "deleted_at": token.deleted_at,
@@ -725,13 +727,15 @@ def rank_article_suggestion(item, query):
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def bootstrap(request):
+    from accounts.usage import public_data_authorized
+    from common.wb_transport import wb_access
     session = getattr(request, "session", {})
     workspaces = (
         workspace_switcher_context(request, create=True)
         if getattr(request.user, "is_authenticated", False)
         else {"active_id": None, "active": None, "items": [], "can_switch": False}
     )
-    return JsonResponse(
+    response = JsonResponse(
         json_safe(
             {
                 "success": True,
@@ -741,11 +745,23 @@ def bootstrap(request):
                 "tokens": serialize_tokens(request.user),
                 "options": get_base_options(request.user),
                 "plans": public_plan_catalog(),
+                "catalog_version": CATALOG_VERSION,
+                "availability": {"payments": checkout_ready(), "storefront": public_data_authorized(),
+                                 "search": public_data_authorized("search"),
+                                 "wb_read": wb_access(), "wb_write": wb_access(write=True)},
                 "legal": public_manifest(),
                 "registration_available": registration_available(),
             }
         )
     )
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+def checkout_ready():
+    return bool(legal_launch_ready() and settings.PAYMENTS_ENABLED
+                and settings.TBANK_RECEIPT_TAXATION and settings.TBANK_RECEIPT_TAX
+                and settings.TBANK_TERMINAL_KEY and settings.TBANK_PASSWORD)
 
 
 @api_view(["GET"])
@@ -1793,6 +1809,20 @@ def articles_api(request):
     return JsonResponse({"success": True, "articles": json_safe(articles[:limit])})
 
 
+def report_coverage(rows):
+    # Always outside the cached aggregates, so a recently advanced cursor is visible.
+    from statistics_app.history_sync import coverage
+    ids = rows.order_by().values_list("token_id", flat=True).distinct()
+    result = []
+    for token in UserWBToken.objects.filter(pk__in=ids).select_related("history_sync"):
+        job = coverage(token)
+        if job:
+            result.append({"cabinet": token.token_name, **job})
+        elif token.token_permissions and "Аналитика" not in token.token_permissions:
+            result.append({"cabinet": token.token_name, "phase": "no_permission"})
+    return result
+
+
 @api_view(["POST"])
 @permission_classes([HasSalesFunnelAccess])
 def statistics_api(request):
@@ -1874,6 +1904,7 @@ def statistics_api(request):
             context["stats_data_2"] = prepare_statistics_data(data_range_2, date_start_2, date_end_2)
             context["comparison_interval"] = f"{date_start_2.strftime('%d.%m.%Y')} - {date_end_2.strftime('%d.%m.%Y')}"
 
+    context["history_coverage"] = report_coverage(data_range_1)
     return JsonResponse({"success": True, "result": json_safe(context)})
 
 
@@ -1925,6 +1956,7 @@ def rabochka_api(request):
         "article_numbers": article_numbers,
         "product_names": product_names,
         "img_urls": img_urls,
+        "history_coverage": report_coverage(data_range),
         "article_tokens": dict(data_range.values_list("article_number_WB", "token_id").distinct()),
         "total_interval": f"{date_start.strftime('%d.%m.%Y')} - {date_end.strftime('%d.%m.%Y')}",
         "stats_data": prepare_statistics_data(data_range, date_start, date_end),
@@ -2248,11 +2280,31 @@ def product_card_reorder_api(request):
     )
 
 
+def order_terms(owner, plan_type, quote):
+    # Invalidates an open checkout if the price, allowance, account or action changed.
+    from django.utils.crypto import salted_hmac
+    import json
+    value = [owner.pk, CATALOG_VERSION, public_plan_catalog()[plan_type],
+             quote["action"], quote["previous_plan"], str(quote["amount"])]
+    if quote["action"] != "purchase":
+        boundary = "effective_at" if quote["action"] == "downgrade" else "period_end"
+        value.append(quote[boundary].isoformat())
+    return salted_hmac("glado.checkout.v1", json.dumps(value, sort_keys=True), algorithm="sha256").hexdigest()
+
+
+def public_quotes(owner):
+    quotes = {}
+    for key in ("beginner", "advanced"):
+        quote = payment_quote(owner, key)
+        quotes[key] = {"amount": str(quote["amount"]), "action": quote["action"],
+                       "terms": order_terms(owner, key, quote)}
+    return quotes
+
+
 @api_view(["GET"])
 @permission_classes([HasBillingAccess])
 def payments_profile_api(request):
     from accounts.usage import usage_summary
-    from accounts.plans import CATALOG_VERSION
     billing_user = workspace_billing_user(request.user)
     payments = billing_user.payments.all()[:10]
     changes = SubscriptionChange.objects.filter(user=billing_user).select_related("payment")[:20]
@@ -2262,9 +2314,8 @@ def payments_profile_api(request):
                 "success": True,
                 "subscription": serialize_subscription(billing_user),
                 "catalog_version": CATALOG_VERSION,
-                "checkout_enabled": bool(legal_launch_ready() and settings.PAYMENTS_ENABLED
-                                         and settings.TBANK_RECEIPT_TAXATION and settings.TBANK_RECEIPT_TAX
-                                         and settings.TBANK_TERMINAL_KEY and settings.TBANK_PASSWORD),
+                "checkout_enabled": checkout_ready(),
+                "quotes": public_quotes(billing_user) if checkout_ready() else {},
                 "legal": public_manifest(),
                 "usage": usage_summary(billing_user),
                 "effective_limits": get_entitlement_context(billing_user, own_subscription=True).limits,
@@ -2291,8 +2342,7 @@ def payments_profile_api(request):
 @api_view(["POST"])
 @permission_classes([HasBillingAccess])
 def create_payment_api(request):
-    if not (legal_launch_ready() and settings.PAYMENTS_ENABLED and settings.TBANK_TERMINAL_KEY and settings.TBANK_PASSWORD
-            and settings.TBANK_RECEIPT_TAXATION and settings.TBANK_RECEIPT_TAX):
+    if not checkout_ready():
         return JsonResponse({"success": False, "code": "payment_configuration_required",
             "error": "Оплата временно недоступна. Настройка платёжного подключения ещё не завершена."}, status=503)
     billing_user = workspace_billing_user(request.user)
@@ -2310,6 +2360,8 @@ def create_payment_api(request):
         quote = payment_quote(billing_user, plan_type)
     except ValueError as exc:
         return json_error(str(exc))
+    if data.get("terms") != order_terms(billing_user, plan_type, quote):
+        return json_error("Условия заказа изменились. Обновите тарифы и подтвердите сумму заново.", status=409)
     if quote["action"] == "downgrade":
         return json_error("Понижение тарифа планируется отдельно и не требует оплаты")
     payment = PaymentModel.objects.create(

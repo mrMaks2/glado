@@ -65,6 +65,22 @@ print('Synthetic payment grant and worksheet fixture saved')
     result['migrations_on_disposable_restore']='passed'
     run(*restored,web,'python','manage.py','verify_release_restore','--manifest','/artifacts/restore-manifest.json')
     result['all_tables_money_comments_token_decryption']='passed'
+    # Only the disposable restore can lose the cursor table. Preserve its
+    # contents even here by rehearsing the schema rollback in a transaction.
+    rehearsal = """
+from django.core.management import call_command
+from django.db import connection, transaction
+assert connection.settings_dict['NAME']=='glado_sim_restore_check'
+with transaction.atomic():
+    call_command('migrate','statistics_app','0005',interactive=False,verbosity=0)
+    assert 'statistics_app_historysync' not in connection.introspection.table_names()
+    call_command('migrate','statistics_app','0006',interactive=False,verbosity=0)
+    assert 'statistics_app_historysync' in connection.introspection.table_names()
+    transaction.set_rollback(True)
+"""
+    run(*restored,web,'python','manage.py','shell','-c',rehearsal)
+    run(*restored,web,'python','manage.py','verify_release_restore','--manifest','/artifacts/restore-manifest.json')
+    result['schema_roundtrip_in_disposable_transaction']='passed'
     old=env['FIELD_ENCRYPTION_KEY']; new=Fernet.generate_key().decode()
     ring=directory/'rotation.env'; primary=directory/'primary.env'
     for path,value in ((ring,new+','+old),(primary,new)):
