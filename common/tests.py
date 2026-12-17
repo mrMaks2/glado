@@ -94,7 +94,7 @@ class WBBasicCapacityTests(SimpleTestCase):
     def test_capacities_are_derived_from_the_production_basic_limiter(self):
         capacities = basic_daily_capacities()
 
-        self.assertEqual(capacities["statistics:orders"], 12)
+        self.assertEqual(capacities["statistics:orders"], 8)  # one request per three hours
         self.assertEqual(capacities["promotion:fullstats"], 24)
         self.assertEqual(capacities["prices"], 96)
 

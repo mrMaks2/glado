@@ -875,7 +875,7 @@ class WBDOMDiagnosticAPITests(TestCase):
         self.assertEqual(response.status_code,409)
         apply_async_mock.assert_not_called()
 
-    @patch("accounts.usage.public_data_authorized", return_value=True)
+    @patch("price_tools.views.public_data_authorized", return_value=True)
     @patch("price_tools.views.run_wb_dom_diagnostic.apply_async")
     def test_manual_seller_id_can_start_diagnostic_without_token(self, apply_async_mock, _allowed):
         apply_async_mock.return_value = SimpleNamespace(id="task-seller")
