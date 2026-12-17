@@ -29,3 +29,19 @@ class CatalogBackfillMigrationTests(SimpleTestCase):
             "seller@example.com",
         )
         self.assertEqual(historical_user_display_name(SimpleNamespace(), 42), "Пользователь 42")
+
+
+class CatalogMoneyTests(SimpleTestCase):
+    def test_buyout_revenue_in_snapshot_keeps_kopecks_and_null(self):
+        from unittest.mock import patch
+        from decimal import Decimal
+        from catalog.services import _latest_statistics_detail
+        import json
+        with patch("statistics_app.models.Statics.objects.filter") as query:
+            for amount, expected in [(Decimal("12.34"), "12.34"), (Decimal("0.00"), "0.00"), (None, None)]:
+                from collections import defaultdict
+                query.return_value.order_by.return_value.values.return_value.first.return_value = defaultdict(
+                    lambda: None, {"buyouts_sum": amount})
+                detail = _latest_statistics_detail(None, "10428")
+                decoded = json.loads(json.dumps(detail["metrics"]))
+                self.assertEqual(decoded["buyout_revenue"], expected)

@@ -210,7 +210,9 @@ class TBankWebhookView(View):
             if not self._verify_token(event):
                 return HttpResponse(status=400)
 
-            if isinstance(event["Amount"], bool) or int(event["Amount"]) < 0:
+            # Require whole kopecks, never truncate a fractional signed value.
+            amount = event["Amount"]
+            if type(amount) is not int or not 0 <= amount <= 2**63 - 1:
                 return HttpResponse(status=400)
             with transaction.atomic():
                 payment = PaymentModel.objects.select_for_update().get(

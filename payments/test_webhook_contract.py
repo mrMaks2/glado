@@ -15,9 +15,10 @@ class WebhookContractTests(TestCase):
         self.payment = Payment.objects.create(user=self.user, amount=1290, subscription_plan='beginner',
             tbank_order_id='test-order', tbank_payment_id='bank-1')
 
-    def send(self, status, amount=129000):
+    def send(self, status, amount=129000, **changes):
         event={'TerminalKey':'test-terminal','OrderId':'test-order','PaymentId':'bank-1',
             'Status':status,'Success':True,'Amount':amount}
+        event.update(changes)
         event['Token']=TBankPayment().generate_token(event)
         return self.client.post('/payments/webhook/tbank/', event, content_type='application/json')
 
@@ -62,3 +63,24 @@ class WebhookContractTests(TestCase):
         self.send('AUTHORIZED')
         self.assertFalse(Subscription.objects.filter(user=self.user).exists())
         self.assertFalse(self.payment.can_be_deleted())
+
+    def test_fractional_kopeck_must_never_be_truncated_to_quote(self):
+        self.assertEqual(self.send("CONFIRMED",129000.5).status_code,400)
+        self.assertFalse(Subscription.objects.filter(user=self.user).exists())
+
+    def test_wrong_terminal_and_order_cannot_grant(self):
+        self.assertEqual(self.send("CONFIRMED", TerminalKey="unrelated").status_code,400)
+        self.assertEqual(self.send("CONFIRMED", OrderId="unrelated").status_code,503)
+        self.assertFalse(Subscription.objects.filter(user=self.user).exists())
+
+    @override_settings(TBANK_PARTIAL_REFUND_AMOUNT_MODE="remaining")
+    def test_two_partial_refunds_then_old_message_then_full(self):
+        self.assertEqual(self.send("CONFIRMED").status_code,200)
+        initial=Subscription.objects.get(user=self.user).end_date
+        for amount, refunded in [(128999, "0.01"), (128897, "1.03"), (128999,"1.03"), (128897,"1.03")]:
+            self.assertEqual(self.send("PARTIAL_REFUNDED",amount).status_code,200)
+            self.payment.refresh_from_db()
+            self.assertEqual(str(self.payment.refunded_amount),refunded)
+            self.assertEqual(Subscription.objects.get(user=self.user).end_date,initial)
+        self.assertEqual(self.send("REFUNDED",0).status_code,200)
+        self.assertFalse(Subscription.objects.get(user=self.user).is_active)

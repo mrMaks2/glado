@@ -167,7 +167,7 @@ def _latest_statistics_detail(token, article_id):
             "clicks": row["total_clicks"],
             "baskets": row["total_basket"],
             "buyouts": row["buyouts_num"],
-            "buyout_revenue": row["buyouts_sum"],
+            "buyout_revenue": str(row["buyouts_sum"]) if row["buyouts_sum"] is not None else None,
         },
     }
 

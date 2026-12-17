@@ -1573,7 +1573,8 @@ def tokens_api(request):
             "warning": warning,
             "message": (
                 (
-                    f"Токен добавлен. {warning} "
+                    (f"Токен добавлен с ограниченными правами. {warning} "
+                     if token_access["warning"] else f"Токен добавлен. {warning} ")
                     if warning
                     else f"Токен добавлен. Загружено товаров: {len(token.articul_numbers or [])}. "
                 )
@@ -1696,7 +1697,8 @@ def token_detail_api(request, token_id):
             "warning": warning,
             "message": (
                 (
-                    f"Токен обновлён. {warning} "
+                    (f"Токен обновлён с ограниченными правами. {warning} "
+                     if token_access["warning"] else f"Токен обновлён. {warning} ")
                     if warning
                     else f"Токен обновлён. Перечитано товаров: {len(token.articul_numbers or [])}. "
                 )
