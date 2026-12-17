@@ -1,4 +1,16 @@
-# Решение о готовности: выпуск заблокирован
+# Готовность GlaDO по этапам
+
+## Действующая редакция 17.12.2026
+
+[Решение по каждому этапу](../production-launch/RELEASE_GATES.md) · [Протокол и запуск примера](../production-launch/PRODUCTION_TEST_REPORT.md) · [Действия владельца](../production-launch/OWNER_ACTIONS.md) · [Условия обработки данных](../commercial/LEGAL_HARDENING.md).
+
+Доступно локальное демо без контактов. Регистрация, внешний пилот, запись в WB, публичный сбор и приём денег закрыты. Для проверки есть два новых независимых проекта Docker — glado-release-market-prod1217 на 127.0.0.1:43919 и учебный glado-release-market-1217 на 127.0.0.1:43918. Контрольные ревизии в [манифесте](../production-launch/evidence/release-1217.json).
+
+---
+
+## Архив предыдущей проверки
+
+Следующие сведения относятся к предыдущей редакции. Для запуска действует решение от 17.12.2026 выше.
 
 Актуальный этап 16.12.2026: [production release gates](../production-launch/RELEASE_GATES.md),
 [свежие проверки](../production-launch/PRODUCTION_TEST_REPORT.md) и

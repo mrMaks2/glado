@@ -1,0 +1,12 @@
+{
+  "backend": {
+    "source": "b7d7aed024d044ce0a9994ee253754eed83db12f",
+    "image_id": "sha256:51889be3cc782001c22886fc1b2e4bacfd07c000145a9ce783e839c2ba52b52a",
+    "immutable_local_tag": "glado-market-local:backend-b7d7aed024d044ce0a9994ee253754eed83db12f"
+  },
+  "frontend": {
+    "source": "583b7b1cc9c62ac38968188419a50a206c9ebb70",
+    "image_id": "sha256:f0ea2ac4d19963750f51045bb3b6ee8b7a782281a748c5f861fe47a8f3cf3813",
+    "immutable_local_tag": "glado-market-local:frontend-583b7b1cc9c62ac38968188419a50a206c9ebb70"
+  }
+}

@@ -383,7 +383,7 @@
       "status": "passed"
     },
     {
-      "test": "price_tools.tests.RepricerPriceSourceTests.test_hourly_refresh_parses_cabinets_in_one_browser_batch",
+      "test": "price_tools.tests.RepricerPriceSourceTests.test_hourly_refresh_only_uses_prices_api",
       "status": "passed"
     },
     {
@@ -415,10 +415,6 @@
       "status": "passed"
     },
     {
-      "test": "price_tools.tests.RepricerPriceSourceTests.test_public_seller_is_resolved_from_the_cabinet_catalog",
-      "status": "passed"
-    },
-    {
       "test": "price_tools.tests.RepricerPriceSourceTests.test_reprice_does_not_apply_marketing_rounding",
       "status": "passed"
     },
@@ -428,6 +424,10 @@
     },
     {
       "test": "price_tools.tests.RepricerPriceSourceTests.test_repricer_retries_transient_dom_state_before_api_fallback",
+      "status": "passed"
+    },
+    {
+      "test": "price_tools.tests.RepricerPriceSourceTests.test_unknown_seller_never_inferred_from_public_card",
       "status": "passed"
     },
     {
