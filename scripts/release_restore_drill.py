@@ -1,6 +1,6 @@
 """Disposable PostgreSQL restore/key rotation/encrypted transfer. No production env."""
 import argparse
-import base64
+import tempfile
 import hashlib
 import json
 import os
@@ -16,7 +16,8 @@ parser.add_argument('--project',required=True)
 parser.add_argument('--artifacts',type=Path,required=True)
 args=parser.parse_args()
 if not re.fullmatch(r'glado-release-[a-z0-9-]+',args.project): parser.error('Dedicated release sandbox required')
-directory=args.artifacts.resolve(); directory.mkdir(parents=True,exist_ok=True)
+reports=args.artifacts.resolve()
+reports.mkdir(parents=True, exist_ok=True)
 web=args.project+'-web-1'; db=args.project+'-db-1'
 def run(*arguments,capture=False):
     result=subprocess.run(['docker',*arguments],check=True,text=True,capture_output=capture)
@@ -26,9 +27,12 @@ env=dict(item.split('=',1) for item in info['Config']['Env'])
 if env.get('DJANGO_SETTINGS_MODULE')!='wb_simulator.settings' or env.get('DB_NAME')!='glado_sim':
     parser.error('Refusing a non-simulator database')
 result={}
+# The report directory may be shared. Keys and PostgreSQL dumps must never land there.
+scratch = tempfile.TemporaryDirectory(prefix='glado-sim-restore-')
+directory = Path(scratch.name)
 stopped=[args.project+'-'+name+'-1' for name in ('worker','beat','frontend')]
 try:
-    run('stop','--time','10',*stopped)
+    run('stop','--timeout','10',*stopped)
     # Keep the web container alive for isolated management commands. No host web
     # port is reachable on the internal network; the frontend is stopped.
     seed="""
@@ -55,6 +59,10 @@ print('Synthetic payment grant and worksheet fixture saved')
     run('exec',db,'sh','/tmp/backup_postgres.sh')
     run('exec','-e','RESTORE_KEEP_DATABASE=true',db,'sh','/tmp/verify_postgres_restore.sh')
     restored=['exec','-e','DJANGO_SETTINGS_MODULE=glado_project.settings','-e','DJANGO_ENV_FILE=wb_simulator/empty.env','-e','DB_NAME=glado_sim_restore_check','-e','WB_SIMULATOR_URL=']
+    run(*restored,web,'python','manage.py','migrate','--plan')
+    run(*restored,web,'python','manage.py','migrate','--noinput')
+    run(*restored,web,'python','manage.py','migrate','--check')
+    result['migrations_on_disposable_restore']='passed'
     run(*restored,web,'python','manage.py','verify_release_restore','--manifest','/artifacts/restore-manifest.json')
     result['all_tables_money_comments_token_decryption']='passed'
     old=env['FIELD_ENCRYPTION_KEY']; new=Fernet.generate_key().decode()
@@ -94,6 +102,9 @@ print('Restored authentication, bootstrap and token decryption passed in a new p
     result['real_remote_offsite']='not configured; filesystem transfer drill only'
     run('exec',db,'dropdb','-U','glado_sim','--if-exists','--force','glado_sim_restore_check')
 finally:
-    run('start',*stopped)
-    (directory/'summary.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
+    try:
+        run('start',*stopped)
+    finally:
+        scratch.cleanup()
+        (reports/'summary.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
 print(json.dumps(result))
