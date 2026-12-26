@@ -1,0 +1,108 @@
+{
+  "db": {
+    "image_id": "sha256:5264710be20f409750ac6dc4e5706dcef929c87e241605463f0f9aefa932a8d9",
+    "state": "running",
+    "health": "healthy",
+    "user": "",
+    "read_only": false,
+    "cap_drop": null,
+    "ports": {
+      "5432/tcp": null
+    }
+  },
+  "redis": {
+    "image_id": "sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
+    "state": "running",
+    "health": "healthy",
+    "user": "",
+    "read_only": false,
+    "cap_drop": null,
+    "ports": {
+      "6379/tcp": null
+    }
+  },
+  "web": {
+    "image_id": "sha256:5fd5eba793beb2c2b7e6b3bbc22d6edc0d5f9e66bf3851623202b277da20e6b9",
+    "state": "running",
+    "health": "healthy",
+    "user": "10001:10001",
+    "read_only": true,
+    "cap_drop": [
+      "ALL"
+    ],
+    "ports": {}
+  },
+  "worker": {
+    "image_id": "sha256:5fd5eba793beb2c2b7e6b3bbc22d6edc0d5f9e66bf3851623202b277da20e6b9",
+    "state": "running",
+    "health": null,
+    "user": "10001:10001",
+    "read_only": true,
+    "cap_drop": [
+      "ALL"
+    ],
+    "ports": {}
+  },
+  "beat": {
+    "image_id": "sha256:5fd5eba793beb2c2b7e6b3bbc22d6edc0d5f9e66bf3851623202b277da20e6b9",
+    "state": "running",
+    "health": null,
+    "user": "10001:10001",
+    "read_only": true,
+    "cap_drop": [
+      "ALL"
+    ],
+    "ports": {}
+  },
+  "backup": {
+    "image_id": "sha256:5264710be20f409750ac6dc4e5706dcef929c87e241605463f0f9aefa932a8d9",
+    "state": "running",
+    "health": "healthy",
+    "user": "",
+    "read_only": false,
+    "cap_drop": null,
+    "ports": {
+      "5432/tcp": null
+    }
+  },
+  "frontend": {
+    "image_id": "sha256:c804b5d437f3f8028817464dc0deafc8a5dbd1fe148d775c3114bef6a13aa8d6",
+    "state": "running",
+    "health": "starting",
+    "user": "",
+    "read_only": false,
+    "cap_drop": null,
+    "ports": {
+      "80/tcp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "4180"
+        }
+      ]
+    }
+  },
+  "browser": {
+    "image_id": "sha256:14fc8e7c5d8eb135517319d7b5c71f52b7728356129e3d0a097a61ed1d9047b3",
+    "state": "exited",
+    "health": null,
+    "user": "10001:10001",
+    "read_only": true,
+    "cap_drop": [
+      "ALL"
+    ],
+    "ports": {}
+  },
+  "application": {
+    "uid": 10001,
+    "debug": false,
+    "database_role": [
+      "glado_app",
+      false,
+      false,
+      false
+    ],
+    "wb_tokens": 0,
+    "payments": 0,
+    "simulator_and_tests_absent": true
+  }
+}

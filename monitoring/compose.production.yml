@@ -1,0 +1,8 @@
+# Overlay on docker-compose.production.yml; monitoring exporters stay private.
+services:
+  web:
+    environment:
+      MONITORING_ALLOWED_HOSTS: web
+      METRICS_TOKEN_FILE: /run/secrets/glado-metrics-token
+    volumes:
+      - ./monitoring/secrets/metrics-token:/run/secrets/glado-metrics-token:ro

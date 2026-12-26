@@ -1,0 +1,29 @@
+{
+  "as_of": "2026-12-15",
+  "npm": {
+    "info": 0,
+    "low": 0,
+    "moderate": 0,
+    "high": 0,
+    "critical": 0,
+    "total": 0
+  },
+  "python_runtime_known_vulnerabilities": 0,
+  "python_test_known_vulnerabilities": 0,
+  "history_scan": {
+    "tool": "gitleaks 8.30.1 --redact=100",
+    "frontend_findings": 0,
+    "backend_findings": 133,
+    "backend_triage": {
+      "reference_index_sha256_false_positives": 132,
+      "historical_encryption_key_still_referenced_in_two_local_envs": 1
+    },
+    "status": "BLOCKED_PENDING_REAL_KEY_ROTATION"
+  },
+  "changed_source_scan": {
+    "backend_findings": 0,
+    "frontend_findings": 0,
+    "scope": "diff from initial HEADs; backend includes staged evidence",
+    "historical_key_still_requires_rotation": true
+  }
+}

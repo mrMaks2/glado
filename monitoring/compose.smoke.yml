@@ -1,0 +1,118 @@
+# Used ONLY by scripts/check_monitoring.py --live. No production services/data.
+x-smoke-env: &smoke-env
+  DJANGO_SETTINGS_MODULE: monitoring.testing.settings
+  DJANGO_ENV_FILE: /app/wb_simulator/empty.env
+  SECRET_KEY: isolated-monitoring-test-secret-with-48-characters
+  FIELD_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+  DB_NAME: glado_monitoring_test
+  DB_USER: glado_test
+  DB_PASSWORD: monitoring-test-only
+  DB_HOST: db
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/0
+  CACHE_REDIS_URL: redis://redis:6379/1
+  MONITORING_WB_METRICS_ENABLED: "true"
+  SECURE_SSL_REDIRECT: "false"
+  ALLOWED_HOSTS: localhost,127.0.0.1,web
+  METRICS_TOKEN_FILE: /run/secrets/metrics-token
+  S3_ENABLED: "false"
+  SENTRY_DSN: ""
+  EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
+
+services:
+  prometheus:
+    ports: !override ["127.0.0.1::9090"]
+    volumes:
+      - ./monitoring/generated/smoke/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/generated/smoke/smoke-rule.yml:/etc/prometheus/smoke-rule.yml:ro
+      - ./monitoring/generated/smoke/metrics-token:/run/secrets/metrics-token:ro
+      - ./monitoring/generated/smoke/host-targets.yml:/etc/prometheus/host-targets.yml:ro
+  grafana:
+    healthcheck:
+      start_period: 300s
+    ports: !override ["127.0.0.1::3000"]
+    volumes:
+      - ./monitoring/generated/smoke/grafana-admin-password:/run/secrets/grafana-admin-password:ro
+  alertmanager:
+    ports: !override ["127.0.0.1::9093"]
+  celery-exporter:
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+  postgres-exporter:
+    environment:
+      DATA_SOURCE_URI: db:5432/glado_monitoring_test?sslmode=disable
+    volumes:
+      - ./monitoring/generated/smoke/postgres-exporter-password:/run/secrets/postgres-exporter-password:ro
+  redis-exporter:
+    environment:
+      REDIS_ADDR: redis://redis:6379
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: glado_monitoring_test
+      POSTGRES_USER: glado_test
+      POSTGRES_PASSWORD: monitoring-test-only
+    volumes:
+      - smoke_db:/var/lib/postgresql/data
+      - ./monitoring/generated/smoke/init-monitor.sql:/docker-entrypoint-initdb.d/monitor.sql:ro
+    networks: [application]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U glado_test -d glado_monitoring_test]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7.2-alpine
+    networks: [application]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  web:
+    image: glado-monitoring-smoke:local
+    build: {context: ., target: runtime}
+    environment:
+      <<: *smoke-env
+      RUN_MIGRATIONS: "true"
+    volumes:
+      - ./monitoring/generated/smoke/metrics-token:/run/secrets/metrics-token:ro
+    ports: ["127.0.0.1::8000"]
+    command: [gunicorn, glado_project.wsgi:application, --bind, "0.0.0.0:8000", --workers, "3", --timeout, "120"]
+    networks: [application]
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health/', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+      start_period: 30s
+  worker:
+    image: glado-monitoring-smoke:local
+    environment: *smoke-env
+    volumes:
+      - ./monitoring/generated/smoke/metrics-token:/run/secrets/metrics-token:ro
+    command: [celery, -A, glado_project.celery, worker, --include, monitoring.testing.tasks, --loglevel, info, --concurrency, "1", -Q, "api,stats,automation,browser,long"]
+    networks: [application]
+    depends_on:
+      web: {condition: service_healthy}
+  beat:
+    image: glado-monitoring-smoke:local
+    environment: *smoke-env
+    volumes:
+      - ./monitoring/generated/smoke/metrics-token:/run/secrets/metrics-token:ro
+    command: [celery, -A, glado_project.celery, beat, --loglevel, info, --schedule, /tmp/smoke-celerybeat]
+    networks: [application]
+    depends_on:
+      web: {condition: service_healthy}
+
+volumes:
+  smoke_db:
+
+networks:
+  application:
+    external: false
+    name: ${MONITORING_SMOKE_NETWORK:-glado-monitoring-smoke-application}

@@ -1,0 +1,106 @@
+
+> glado-frontend@0.1.0 check
+> npm run format:check && npm run lint && npm run typecheck && npm run test && npm run build && npm run size
+
+
+> glado-frontend@0.1.0 format:check
+> prettier --check src
+
+Checking formatting...
+All matched files use Prettier code style!
+
+> glado-frontend@0.1.0 lint
+> eslint .
+
+
+> glado-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+
+> glado-frontend@0.1.0 test
+> vitest run --maxWorkers=2
+
+
+ RUN  v5.1.2 C:/my_projects/Glado/glado-frontend
+
+
+ Test Files  31 passed (31)
+      Tests  118 passed (118)
+   Start at  16:20:28
+   Duration  68.32s (environment 48%, tests 32%, import 10%, setup 10%, transform 1%, worker 1%)
+
+Environment  jsdom was created 31 times · 60.24s total, 48% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+
+
+> glado-frontend@0.1.0 build
+> vite build && node scripts/prerender.mjs
+
+vite v7.3.8 building client environment for production...
+transforming...
+✓ 1708 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                              2.53 kB │ gzip:   1.06 kB
+dist/assets/index-CNR4edHB.css             234.63 kB │ gzip:  41.37 kB
+dist/assets/index-CEbJlPAd.js                0.07 kB │ gzip:   0.08 kB
+dist/assets/journey-B67m2KSC.js              0.11 kB │ gzip:   0.12 kB
+dist/assets/clock-3-ByT65iNm.js              0.18 kB │ gzip:   0.17 kB
+dist/assets/megaphone-B2B2Chpc.js            0.19 kB │ gzip:   0.18 kB
+dist/assets/rotate-ccw-C0n5Fo8b.js           0.20 kB │ gzip:   0.18 kB
+dist/assets/circle-x-DW1mFyJd.js             0.20 kB │ gzip:   0.18 kB
+dist/assets/mail-0hULRYnq.js                 0.21 kB │ gzip:   0.20 kB
+dist/assets/history-CGZ3YALN.js              0.23 kB │ gzip:   0.20 kB
+dist/assets/filters-67WWz743.js              0.24 kB │ gzip:   0.18 kB
+dist/assets/external-link-C6E68URW.js        0.25 kB │ gzip:   0.20 kB
+dist/assets/pen-line-DiPsCAUH.js             0.27 kB │ gzip:   0.23 kB
+dist/assets/send-CNd4s1Qf.js                 0.29 kB │ gzip:   0.23 kB
+dist/assets/PasswordMatch-CtYltlTm.js        0.46 kB │ gzip:   0.35 kB
+dist/assets/sparkles-UtEI23AY.js             0.51 kB │ gzip:   0.30 kB
+dist/assets/image-CXpTq0Ny.js                0.69 kB │ gzip:   0.36 kB
+dist/assets/package-check-CEayfLzO.js        0.70 kB │ gzip:   0.39 kB
+dist/assets/NumberInput-CfuROGrK.js          1.01 kB │ gzip:   0.57 kB
+dist/assets/useConfirmDialog-C-P1F7gd.js     1.14 kB │ gzip:   0.63 kB
+dist/assets/ForgotPassword-Cui8tnkV.js       1.57 kB │ gzip:   0.84 kB
+dist/assets/PasswordStrength-CtigfR2s.js     1.90 kB │ gzip:   0.97 kB
+dist/assets/CheckEmail-D_9fgaUL.js           1.92 kB │ gzip:   1.01 kB
+dist/assets/VerifyEmail-jclbkGxs.js          1.95 kB │ gzip:   0.98 kB
+dist/assets/Login-Cewx8gbx.js                1.98 kB │ gzip:   1.00 kB
+dist/assets/ResetPassword-CStlEHI2.js        2.46 kB │ gzip:   1.16 kB
+dist/assets/metrics-DFf9wHzF.js              2.86 kB │ gzip:   0.85 kB
+dist/assets/Register-BaSaSIXv.js             3.01 kB │ gzip:   1.44 kB
+dist/assets/TrafficDashboard-DY3hh9RE.js     3.99 kB │ gzip:   1.62 kB
+dist/assets/ProductDetail-B-7iV7LU.js        4.31 kB │ gzip:   1.88 kB
+dist/assets/Rabochka-CRagW8Xy.js             7.23 kB │ gzip:   2.95 kB
+dist/assets/Profile-Du3eMemG.js              7.70 kB │ gzip:   2.66 kB
+dist/assets/DatePicker-CA2IUYvq.js           8.53 kB │ gzip:   3.27 kB
+dist/assets/ParserDiagnostics-XM-vyv3E.js    9.75 kB │ gzip:   3.67 kB
+dist/assets/ReviewsAutoReply-DnUBUW6e.js    10.06 kB │ gzip:   3.70 kB
+dist/assets/Support-DJE9CdmA.js             10.92 kB │ gzip:   4.02 kB
+dist/assets/Payments-DH6eJOdp.js            12.36 kB │ gzip:   4.64 kB
+dist/assets/SearchSeo-Bmou44FQ.js           13.73 kB │ gzip:   5.20 kB
+dist/assets/AutobidderTool-BfD6PZAX.js      14.86 kB │ gzip:   4.93 kB
+dist/assets/Statistics-BWwLAYgZ.js          15.26 kB │ gzip:   5.49 kB
+dist/assets/Tokens-CLCTWIlJ.js              15.79 kB │ gzip:   5.34 kB
+dist/assets/RepricerTool-0L6pvEKu.js        20.77 kB │ gzip:   6.49 kB
+dist/assets/ProductCards-B2tZ_Ef0.js        24.90 kB │ gzip:   8.65 kB
+dist/assets/ABTestsTool-DX_O2hX5.js         30.74 kB │ gzip:   9.60 kB
+dist/assets/Leftovers-iE75MY-T.js           31.32 kB │ gzip:   8.90 kB
+dist/assets/Workspace-BU2Jp-G0.js           32.33 kB │ gzip:   9.80 kB
+dist/assets/UnitEconomics-00FoeQU8.js       33.57 kB │ gzip:   9.78 kB
+dist/assets/LegalPage-BgPVgLN6.js           37.44 kB │ gzip:   8.60 kB
+dist/assets/index-CKBugZAu.js              424.78 kB │ gzip: 131.88 kB
+✓ built in 9.63s
+
+> glado-frontend@0.1.0 size
+> size-limit
+
+
+  JavaScript chunks
+  Size limit: 450 kB
+  Size:       218.91 kB brotlied
+
+  Styles
+  Size limit: 120 kB
+  Size:       33.53 kB brotlied

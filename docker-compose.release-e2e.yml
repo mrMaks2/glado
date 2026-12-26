@@ -1,0 +1,23 @@
+# Fresh disposable data for each complete browser run. No reused cooldowns/plans.
+services:
+  web:
+    image: glado-release-acceptance-20261216-web
+    ports: !reset []
+    environment:
+      WB_SIMULATOR_PUBLIC_URL: http://127.0.0.1:8100
+  worker:
+    image: glado-release-acceptance-20261216-worker
+    environment:
+      WB_SIMULATOR_PUBLIC_URL: http://127.0.0.1:8100
+  beat:
+    image: glado-release-acceptance-20261216-beat
+  wb-simulator:
+    image: glado-release-acceptance-20261216-wb-simulator
+    ports: !override ['127.0.0.1:8100:8099']
+    environment:
+      WB_SIMULATOR_PUBLIC_URL: http://127.0.0.1:8100
+  smtp-capture:
+    image: glado-release-acceptance-20261216-smtp-capture
+  frontend:
+    image: glado-release-frontend:20261216
+    ports: !override ['127.0.0.1:4184:80']

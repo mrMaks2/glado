@@ -1,0 +1,22 @@
+# Overlay on docker-compose.stage.yml. Paths are relative to the backend root.
+services:
+  web:
+    environment:
+      MONITORING_ALLOWED_HOSTS: web
+      METRICS_TOKEN_FILE: /run/secrets/glado-metrics-token
+      MONITORING_WB_METRICS_ENABLED: "true"
+    volumes:
+      - ./monitoring/secrets/metrics-token:/run/secrets/glado-metrics-token:ro
+  worker-api:
+    environment: {MONITORING_WB_METRICS_ENABLED: "true"}
+  worker-stats:
+    environment: {MONITORING_WB_METRICS_ENABLED: "true"}
+  worker-automation:
+    environment: {MONITORING_WB_METRICS_ENABLED: "true"}
+  worker-browser:
+    environment: {MONITORING_WB_METRICS_ENABLED: "true"}
+  worker-long:
+    environment: {MONITORING_WB_METRICS_ENABLED: "true"}
+  redis:
+    # Leave headroom inside the existing 512 MiB container limit for AOF/buffers.
+    command: [redis-server, --appendonly, "yes", --maxmemory, 384mb, --maxmemory-policy, noeviction]

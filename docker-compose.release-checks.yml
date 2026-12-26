@@ -1,0 +1,8 @@
+# Disposable acceptance only. Never load dev.env, APP_STG.env or a production DB.
+services:
+  db:
+    image: postgres:16.15-bookworm
+  redis:
+    image: redis:7-alpine
+  frontend:
+    image: glado-release-frontend:20261216

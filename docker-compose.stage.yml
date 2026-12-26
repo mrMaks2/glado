@@ -1,0 +1,256 @@
+services:
+  db:
+    image: postgres:15-alpine
+    env_file:
+      # Keep application-only settings (SMTP, S3, Django, etc.) out of the
+      # database container. Otherwise every APP_STG change recreates Postgres.
+      - ${POSTGRES_ENV_PATH:-.postgres.env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    cpus: "1.0"
+    mem_limit: 1g
+    networks:
+      - glado-stage
+
+  redis:
+    image: redis:7.2-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    cpus: "0.5"
+    mem_limit: 512m
+    networks:
+      - glado-stage
+
+  web:
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE is required}
+    env_file:
+      - ${BACKEND_ENV_PATH:-.env}
+    environment:
+      RUN_MIGRATIONS: "true"
+      RUN_COLLECTSTATIC: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - staticfiles:/app/staticfiles
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; request = urllib.request.Request('http://localhost:8000/health/', headers={'X-Forwarded-Proto': 'https'}); urllib.request.urlopen(request, timeout=5)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    restart: unless-stopped
+    cpus: "1.5"
+    mem_limit: 1536m
+    networks:
+      - glado-stage
+
+  worker-api:
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE is required}
+    env_file:
+      - ${BACKEND_ENV_PATH:-.env}
+    command: celery -A glado_project.celery worker -l info -Q api -n api@%h --concurrency=2
+    depends_on:
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    cpus: "0.75"
+    mem_limit: 768m
+    networks:
+      - glado-stage
+
+  worker-stats:
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE is required}
+    env_file:
+      - ${BACKEND_ENV_PATH:-.env}
+    command: celery -A glado_project.celery worker -l info -Q stats -n stats@%h --concurrency=1 --max-tasks-per-child=20
+    depends_on:
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    cpus: "1.5"
+    mem_limit: 2g
+    networks:
+      - glado-stage
+
+  worker-automation:
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE is required}
+    env_file:
+      - ${BACKEND_ENV_PATH:-.env}
+    command: celery -A glado_project.celery worker -l info -Q automation -n automation@%h --concurrency=2 --max-tasks-per-child=50
+    depends_on:
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    cpus: "1.0"
+    mem_limit: 1g
+    networks:
+      - glado-stage
+
+  worker-browser:
+    image: ${BACKEND_BROWSER_IMAGE:?BACKEND_BROWSER_IMAGE is required}
+    init: true
+    env_file:
+      - ${BACKEND_ENV_PATH:-.env}
+    command: celery -A glado_project.celery worker -l info -Q browser -n browser@%h --concurrency=1 --max-tasks-per-child=10
+    depends_on:
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    cpus: "1.5"
+    mem_limit: 2g
+    shm_size: 512m
+    networks:
+      - glado-stage
+
+  worker-long:
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE is required}
+    env_file:
+      - ${BACKEND_ENV_PATH:-.env}
+    command: celery -A glado_project.celery worker -l info -Q long -n long@%h --concurrency=1 --max-tasks-per-child=10
+    depends_on:
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    cpus: "1.0"
+    mem_limit: 1536m
+    networks:
+      - glado-stage
+
+  beat:
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE is required}
+    env_file:
+      - ${BACKEND_ENV_PATH:-.env}
+    command: celery -A glado_project.celery beat -l info
+    depends_on:
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    cpus: "0.25"
+    mem_limit: 384m
+    networks:
+      - glado-stage
+
+  postgres-backup:
+    image: postgres:15-alpine
+    env_file:
+      - ${POSTGRES_ENV_PATH:-.postgres.env}
+    environment:
+      PGHOST: db
+      BACKUP_DIR: /backups
+    command: ["sh", "/opt/glado/run_backup_loop.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - postgres_backups:/backups
+      - ./scripts/backup_postgres.sh:/opt/glado/backup_postgres.sh:ro
+      - ./scripts/run_backup_loop.sh:/opt/glado/run_backup_loop.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /backups/.last_success && age=$$(( $$(date -u +%s) - $$(cat /backups/.last_success) )); test $$age -lt $${BACKUP_MAX_AGE_SECONDS:-172800}"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5m
+    restart: unless-stopped
+    cpus: "0.25"
+    mem_limit: 256m
+    networks:
+      - glado-stage
+
+  postgres-restore-check:
+    image: postgres:15-alpine
+    env_file:
+      - ${POSTGRES_ENV_PATH:-.postgres.env}
+    environment:
+      PGHOST: db
+      BACKUP_DIR: /backups
+      RESTORE_CHECK_DIR: /restore-check
+    command: ["sh", "/opt/glado/run_restore_check_loop.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+      postgres-backup:
+        condition: service_healthy
+    volumes:
+      - postgres_backups:/backups:ro
+      - restore_check_state:/restore-check
+      - ./scripts/verify_postgres_restore.sh:/opt/glado/verify_postgres_restore.sh:ro
+      - ./scripts/run_restore_check_loop.sh:/opt/glado/run_restore_check_loop.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /restore-check/.last_success && age=$$(( $$(date -u +%s) - $$(cat /restore-check/.last_success) )); test $$age -lt $${RESTORE_CHECK_MAX_AGE_SECONDS:-691200}"]
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 15m
+    restart: unless-stopped
+    cpus: "0.5"
+    mem_limit: 512m
+    networks:
+      - glado-stage
+
+  postgres-backup-offsite:
+    image: rclone/rclone:1.68
+    env_file:
+      - ${BACKEND_ENV_PATH:-.env}
+    environment:
+      OFFSITE_BACKUP_STATE_DIR: /offsite-state
+    entrypoint: ["/bin/sh", "/opt/glado/run_offsite_backup_loop.sh"]
+    depends_on:
+      postgres-backup:
+        condition: service_healthy
+    volumes:
+      - postgres_backups:/backups:ro
+      - offsite_backup_state:/offsite-state
+      - ./scripts/run_offsite_backup_loop.sh:/opt/glado/run_offsite_backup_loop.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /offsite-state/.disabled || { test -f /offsite-state/.last_success && age=$$(( $$(date -u +%s) - $$(cat /offsite-state/.last_success) )); test $$age -lt $${BACKUP_OFFSITE_MAX_AGE_SECONDS:-172800}; }"]
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 10m
+    restart: unless-stopped
+    cpus: "0.25"
+    mem_limit: 256m
+    networks:
+      - glado-stage
+
+volumes:
+  postgres_data:
+  postgres_backups:
+  restore_check_state:
+  offsite_backup_state:
+  redis_data:
+  staticfiles:
+
+networks:
+  glado-stage:
+    external: true
+    name: glado-stage-network

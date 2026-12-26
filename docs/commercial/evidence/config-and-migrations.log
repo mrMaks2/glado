@@ -1,0 +1,19 @@
+$ python scripts/run_local_checks.py check
+System check identified no issues (0 silenced).
+
+exit=0
+
+$ python scripts/run_local_checks.py makemigrations --check --dry-run
+No changes detected
+
+exit=0
+
+$ python scripts/sync_plan_catalog.py --check
+Public catalogue matches backend
+
+exit=0
+
+$ python scripts/run_commercial_stack_checks.py --check-config
+Isolated stack configuration valid; no services started
+
+exit=0

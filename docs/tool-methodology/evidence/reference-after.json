@@ -1,0 +1,78 @@
+{
+  "scope": "synthetic, no external calls",
+  "cases": [
+    {
+      "id": "ab_sparse_events",
+      "expected": "p >= .05",
+      "basis": "0/10000 vs 4/10000; exact conditional p about .125",
+      "actual": 0.1249624990643534,
+      "passed": true
+    },
+    {
+      "id": "bid_incompatible_bounds",
+      "expected": false,
+      "basis": "official minimum 180 RUB exceeds seller maximum 120 RUB; refuse",
+      "actual": false,
+      "new_bid": "100.00",
+      "passed": true
+    },
+    {
+      "id": "purchase_budget",
+      "expected": [
+        84,
+        840,
+        36
+      ],
+      "basis": "14*10-20=120 units; budget 900 / cost10 / pack12 -> 7 packs",
+      "actual": [
+        84,
+        840,
+        36
+      ],
+      "passed": true
+    },
+    {
+      "id": "turnover_no_orders",
+      "expected": null,
+      "basis": "10 / (0/14) is undefined, not zero days",
+      "actual": null,
+      "passed": true
+    },
+    {
+      "id": "unit_profit",
+      "expected": "40",
+      "basis": "1000-2*300-60 tax-100 commission-2*50 WB-100 ads=40",
+      "actual": "40",
+      "passed": true
+    },
+    {
+      "id": "seo_invalid_schema",
+      "expected": "error",
+      "basis": "missing products array cannot establish not-found",
+      "actual": "error",
+      "passed": true
+    },
+    {
+      "id": "card_partial_update",
+      "expected": "preserved_or_refused",
+      "basis": "title-only input must not submit blank brand/sizes",
+      "actual": "refused",
+      "passed": true
+    },
+    {
+      "id": "funnel_placement_revenue",
+      "expected": null,
+      "basis": "seller total 1000 cannot be attributed separately to each placement",
+      "actual": null,
+      "passed": true
+    },
+    {
+      "id": "repricer_exact_constraints",
+      "expected": true,
+      "basis": "seller 1000, costs500, tax6+commission14, profit>=100, upper1100; submitted integer base must satisfy all",
+      "actual": true,
+      "submitted_price": "900.00",
+      "passed": true
+    }
+  ]
+}

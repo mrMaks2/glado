@@ -1,0 +1,193 @@
+{
+  "backend_full": {
+    "passed": 441,
+    "skipped": 0,
+    "seconds": 418.209,
+    "application_revision": "303b7eb; before isolated last-week contract correction",
+    "postgres": "16.15",
+    "concurrency_cases": 4,
+    "log": "release-final-postgres-441.log"
+  },
+  "backend_after_contract_correction": {
+    "passed": 48,
+    "scope": "statistics_app, wb_simulator, accounts.test_journey on real PostgreSQL",
+    "log": "release-final-postgres-affected.log",
+    "independent_http_suite": 11,
+    "not_added_to_full_count": true
+  },
+  "frontend": {
+    "passed": 130,
+    "files": 37,
+    "format_lint_types_build_size": "passed",
+    "tested_code_revision": "92ad5e24daba3ac16c986455c08a847b330bfa21",
+    "log": "release-frontend-final-92.log"
+  },
+  "e2e": {
+    "passed": 12,
+    "unexpected": 0,
+    "skipped": 0,
+    "projects": [
+      "desktop",
+      "mobile"
+    ],
+    "scope": "fresh isolated WB simulator, actual HTTP/Redis/Celery; final CSS split included; before image-first loader and static report screenshots, whose final behavior is covered by browser acceptance",
+    "real_WB_or_bank": false
+  },
+  "new_user_flow": {
+    "scope": "synthetic SMTP-verified signup; real HTTP to WB simulator and separate Celery worker",
+    "login": true,
+    "cabinet_connected": true,
+    "sync_ready": true,
+    "nonempty_report": true,
+    "milestones": [
+      "cabinet_connected",
+      "email_verified",
+      "sync_ready"
+    ],
+    "statistics_rows": 60,
+    "real_WB_or_bank": false
+  },
+  "browser_checks": [
+    {
+      "name": "meaningful HTML without JavaScript",
+      "path": "/",
+      "status": 200
+    },
+    {
+      "name": "meaningful HTML without JavaScript",
+      "path": "/polzovatelskoe-soglashenie/",
+      "status": 200
+    },
+    {
+      "name": "meaningful HTML without JavaScript",
+      "path": "/politika-konfidencialnosti/",
+      "status": 200
+    },
+    {
+      "name": "meaningful HTML without JavaScript",
+      "path": "/politika-oplati-i-vozvrata/",
+      "status": 200
+    },
+    {
+      "name": "private shell / genuine HTTP 404",
+      "path": "/does-not-exist-release",
+      "status": 404
+    },
+    {
+      "name": "private shell / genuine HTTP 404",
+      "path": "/login",
+      "status": 200
+    },
+    {
+      "name": "private shell / genuine HTTP 404",
+      "path": "/rabochka",
+      "status": 200
+    },
+    {
+      "name": "private shell / genuine HTTP 404",
+      "path": "/statistics",
+      "status": 200
+    },
+    {
+      "name": "private shell / genuine HTTP 404",
+      "path": "/products/101",
+      "status": 200
+    },
+    {
+      "name": "mobile CTA, keyboard tabs, dialog focus, reduced motion, consent default",
+      "passed": true
+    },
+    {
+      "name": "registration -> real local SMTP -> email verification -> login",
+      "passed": true,
+      "externalDelivery": false
+    }
+  ],
+  "vitals": [
+    {
+      "name": "desktop",
+      "run": 1,
+      "cpu": 1,
+      "latency": 20,
+      "down": 1250000,
+      "vitals": {
+        "LCP": 628,
+        "CLS": 0,
+        "INP": 64
+      },
+      "hydrationErrors": []
+    },
+    {
+      "name": "desktop",
+      "run": 2,
+      "cpu": 1,
+      "latency": 20,
+      "down": 1250000,
+      "vitals": {
+        "LCP": 1204,
+        "CLS": 0,
+        "INP": 40
+      },
+      "hydrationErrors": []
+    },
+    {
+      "name": "desktop",
+      "run": 3,
+      "cpu": 1,
+      "latency": 20,
+      "down": 1250000,
+      "vitals": {
+        "LCP": 304,
+        "CLS": 0,
+        "INP": 48
+      },
+      "hydrationErrors": []
+    },
+    {
+      "name": "mobile-4g",
+      "run": 1,
+      "cpu": 4,
+      "latency": 150,
+      "down": 200000,
+      "vitals": {
+        "LCP": 1696,
+        "CLS": 0,
+        "INP": 64
+      },
+      "hydrationErrors": []
+    },
+    {
+      "name": "mobile-4g",
+      "run": 2,
+      "cpu": 4,
+      "latency": 150,
+      "down": 200000,
+      "vitals": {
+        "LCP": 1188,
+        "CLS": 0,
+        "INP": 96
+      },
+      "hydrationErrors": []
+    },
+    {
+      "name": "mobile-4g",
+      "run": 3,
+      "cpu": 4,
+      "latency": 150,
+      "down": 200000,
+      "vitals": {
+        "LCP": 1524,
+        "CLS": 0,
+        "INP": 64
+      },
+      "hydrationErrors": []
+    }
+  ],
+  "configuration": "production audit, check --deploy, no migration drift passed; least-privilege app role, new secrets, no fixture controllers in image",
+  "external_not_tested": [
+    "real WB/SaaS billing and confirmation",
+    "bank sandbox/receipt/partial refund Amount semantics",
+    "remote SMTP/DNS/TLS/offsite/monitoring alert",
+    "real catalog capacity/support/field p75"
+  ]
+}

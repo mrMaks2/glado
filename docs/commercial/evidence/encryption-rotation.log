@@ -1,0 +1,17 @@
+python.exe : Creating test database for alias 'default'...
+строка:2 знак:1
++ & '..\.audit-tools\commercial-venv\Scripts\python.exe' scripts/run_lo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Creating test d...as 'default'...:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+
+.......
+----------------------------------------------------------------------
+Ran 7 tests in 0.055s
+
+OK
+Destroying test database for alias 'default'...
+
+Found 7 test(s).
+System check identified no issues (0 silenced).

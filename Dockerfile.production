@@ -1,0 +1,43 @@
+FROM python:3.11-slim-trixie AS dependencies
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends netcat-openbsd \
+    && rm -rf /var/lib/apt/lists/*
+COPY requirements.txt ./
+COPY scripts/install_python_dependencies.sh /usr/local/bin/install-python-dependencies
+# The isolated DOM fixture uses a library with a separate commercial
+# authorization requirement. Exclude its complete pinned records, including
+# continuation hashes, before installation in either production stage.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    awk '/^[^[:space:]#]/ { omit = tolower($0) ~ /^drission(page|get|record)==/ } !omit' requirements.txt > /tmp/production.txt \
+    && sh /usr/local/bin/install-python-dependencies /tmp/production.txt \
+    && python -c "from importlib.util import find_spec; assert all(find_spec(name) is None for name in ('DrissionPage', 'DrissionGet', 'DrissionRecord'))" \
+    && python -m pip check
+RUN groupadd -g 10001 glado && useradd --uid 10001 --gid glado --no-create-home glado
+
+FROM dependencies AS browser-dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM dependencies AS runtime
+# Remove build tools and their vendored copies from the serving image.
+RUN python -m pip uninstall -y setuptools wheel && python -m pip check
+COPY --chown=10001:10001 . .
+RUN mkdir -p /app/staticfiles /app/media /beat && chown -R 10001:10001 /app/staticfiles /app/media /beat \
+    && chmod +x entrypoint.sh
+USER 10001:10001
+ARG VCS_REF=unrecorded
+LABEL org.opencontainers.image.revision=$VCS_REF
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["gunicorn", "glado_project.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "2", "--timeout", "120", "--no-control-socket"]
+
+FROM browser-dependencies AS browser
+COPY --chown=10001:10001 . .
+RUN mkdir -p /app/media && chown -R 10001:10001 /app/media && chmod +x entrypoint.sh
+USER 10001:10001
+ARG VCS_REF=unrecorded
+LABEL org.opencontainers.image.revision=$VCS_REF
+ENV CHROME_PATH=/usr/bin/chromium CHROME_HEADLESS=True
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["celery", "-A", "glado_project", "worker", "-Q", "browser", "--concurrency=1", "--max-tasks-per-child=10"]

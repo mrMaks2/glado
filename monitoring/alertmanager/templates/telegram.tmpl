@@ -1,0 +1,10 @@
+{{ define "glado.telegram" }}
+<b>GlaDO · {{ .Status | toUpper }}</b>
+{{ range $index, $alert := .Alerts }}{{ if lt $index 5 }}
+<b>{{ .Labels.severity | toUpper }}: {{ .Annotations.summary }}</b>
+{{ .Annotations.description }}
+{{ if .Labels.queue }}Queue: <code>{{ .Labels.queue }}</code>{{ end }}
+Runbook: <code>{{ .Annotations.runbook }}</code>
+{{ end }}{{ end }}
+{{ if gt (len .Alerts) 5 }}More alerts are available in Alertmanager.{{ end }}
+{{ end }}

@@ -1,0 +1,18 @@
+[
+  {
+    "lcp_ms": 1324,
+    "cls": 0,
+    "width": 1280,
+    "height": 720,
+    "inp": "not_measured",
+    "source": "local simulator, two SKUs; not field data"
+  },
+  {
+    "lcp_ms": 2640,
+    "cls": 0,
+    "width": 360,
+    "height": 800,
+    "inp": "not_measured",
+    "source": "local simulator, two SKUs; not field data"
+  }
+]

@@ -1,0 +1,4 @@
+# Optional tools imported by video-guide unit tests; keep them out of runtime.
+-r requirements.txt
+playwright
+imageio-ffmpeg

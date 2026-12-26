@@ -1,0 +1,22 @@
+{
+  "revision": "7e394cbe8861b97c4b4bccbae60f2ce57dcd916f",
+  "voices": {
+    "dmitri": {
+      "ru_RU-dmitri-medium.onnx": {
+        "url": "https://huggingface.co/rhasspy/piper-voices/resolve/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx",
+        "sha256": "9ed9941bac7373f2ec1be36627e0e71a349a59ca5522d4363fd50701db05193a",
+        "bytes": 63221984
+      },
+      "ru_RU-dmitri-medium.onnx.json": {
+        "url": "https://huggingface.co/rhasspy/piper-voices/resolve/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx.json",
+        "sha256": "c3741c9c1558fc38e902fd80d39155c32a7d019d7d17e3a43eac66b7bd3fbe09",
+        "bytes": 6197
+      },
+      "MODEL_CARD": {
+        "url": "https://huggingface.co/rhasspy/piper-voices/resolve/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/ru/ru_RU/dmitri/medium/MODEL_CARD",
+        "sha256": "4da875aca6642bd96f0327705e874cbbcc44bc1790ee1d08b3fc0eb266523e5d",
+        "bytes": 454
+      }
+    }
+  }
+}

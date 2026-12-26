@@ -1,0 +1,86 @@
+
+ RUN  v3.2.7 C:/my_projects/Glado/glado-frontend
+
+ ✓ src/pages/Workspace.test.jsx (8 tests) 5584ms
+   ✓ Workspace tasks > keeps an invitation for an email that has not registered yet  2084ms
+   ✓ Workspace tasks > shows task details and creates a task for the selected teammate  1107ms
+   ✓ Workspace tasks > updates task status from the shared list  516ms
+   ✓ Workspace tasks > uses the project calendar for task deadlines  659ms
+   ✓ Workspace tasks > shows filtered tasks on a Gantt timeline without another API request  412ms
+   ✓ Workspace tasks > shows and resolves an operational warning  343ms
+   ✓ Workspace tasks > shows the real sync gap and starts an exact missing-period backfill  355ms
+ ✓ src/components/AuthenticatedLayout.test.jsx (12 tests) 6591ms
+   ✓ AuthenticatedLayout superuser navigation > shows the Traffic tab to superusers  1167ms
+   ✓ AuthenticatedLayout superuser navigation > does not lock tools for a superuser because of WB token categories  370ms
+   ✓ AuthenticatedLayout superuser navigation > shows a green indicator on Support when an unread message exists  482ms
+   ✓ AuthenticatedLayout superuser navigation > does not show the Traffic tab to a staff user without superuser status  427ms
+   ✓ AuthenticatedLayout superuser navigation > keeps logout inside the account dropdown for desktop and mobile menus  361ms
+   ✓ AuthenticatedLayout superuser navigation > shows and switches fully separate accounts in the quick switcher  329ms
+   ✓ AuthenticatedLayout superuser navigation > opens account login from inside the account dropdown  2523ms
+ ✓ src/pages/Support.test.jsx (3 tests) 2825ms
+   ✓ Support > shows only the customer conversation and sends a reply  1280ms
+   ✓ Support > gives a superuser the global queue and resolve action  558ms
+   ✓ Support > creates a new customer request  984ms
+ ✓ src/pages/RepricerTool.test.jsx (3 tests) 3976ms
+   ✓ RepricerTool product catalog > ignores a delayed response for the initial cabinet after the global cabinet is selected  438ms
+   ✓ RepricerTool product catalog > renders a compact page and searches across the entire assortment  1205ms
+   ✓ RepricerTool product catalog > applies one change to all filtered products without dropping products outside the page  2330ms
+ ✓ src/components/PurchasePlanner.test.jsx (1 test) 2722ms
+   ✓ Purchase plan workflow > submits cabinet scoped products and hides an outdated plan when the budget changes  2705ms
+ ✓ src/pages/UnitEconomics.test.jsx (2 tests) 2462ms
+   ✓ UnitEconomics extended expenses > loads saved values into a compact disclosure and submits every expense  1169ms
+   ✓ UnitEconomics extended expenses > clears every value when the selected article has no saved costs  1289ms
+ ✓ src/components/DatePicker.test.jsx (4 tests) 4564ms
+   ✓ DatePicker keyboard navigation > moves by keyboard, selects a day and restores focus to the trigger  2311ms
+   ✓ DatePicker keyboard navigation > closes on Escape and restores focus  645ms
+   ✓ DatePicker keyboard navigation > selects date and time without a native browser control  1419ms
+ ✓ src/pages/Home.test.jsx (7 tests) 2636ms
+   ✓ Home public navigation > shows the bottom-left shortcut after scrolling and smoothly returns to the top  735ms
+   ✓ Home public navigation > shows the renewed public tariff limits  326ms
+   ✓ Home public navigation > switches product scenarios with the keyboard and keeps one tab in the focus order  497ms
+ ✓ src/pages/AutobidderTool.test.jsx (4 tests) 1899ms
+   ✓ AutobidderTool safety controls > keeps the article from the product action instead of replacing it with the saved rule  478ms
+   ✓ AutobidderTool safety controls > does not enable a rule without a positive daily limit  757ms
+   ✓ AutobidderTool safety controls > renders decisions based on the actual WB bid returned by backend  427ms
+ ✓ src/pages/ReviewsAutoReply.test.jsx (1 test) 1815ms
+   ✓ ReviewsAutoReply response pools > numbers response variants, shows their count and saves clean arrays  1809ms
+ ✓ src/components/ArticleAutocomplete.test.jsx (4 tests) 1005ms
+   ✓ ArticleAutocomplete > allows multiple selection only from the provided token articles  547ms
+ ✓ src/pages/Tokens.test.jsx (7 tests) 1126ms
+   ✓ Tokens administrative limits > keeps the token form available for персонал  321ms
+   ✓ Tokens administrative limits > starts synchronization only for the missing token period  413ms
+ ✓ src/components/CommercialWorkflows.test.jsx (3 tests) 1245ms
+   ✓ Saved commercial workflows > requires a correction reason and confirms the displayed revision  622ms
+   ✓ Saved commercial workflows > edits a persisted supplier order using its revision  324ms
+ ✓ src/components/DataTable.test.jsx (5 tests) 1519ms
+   ✓ DataTable workflows > uses the compact layout without exposing a density switch  545ms
+   ✓ DataTable workflows > searches, selects and exports only the selected rows  307ms
+   ✓ DataTable workflows > saves and reapplies a named column view  571ms
+ ✓ src/pages/Profile.test.jsx (5 tests) 1177ms
+   ✓ Profile > requires the current password when login or email changes  424ms
+ ✓ src/components/ui.test.jsx (10 tests) 897ms
+ ✓ src/pages/Payments.test.jsx (3 tests) 1039ms
+   ✓ Payments administrative access > shows a non-billable access mode for персонал  408ms
+   ✓ Payments administrative access > shows a non-billable access mode for суперпользователь  361ms
+ ✓ src/pages/ParserDiagnostics.test.jsx (4 tests) 1059ms
+   ✓ ParserDiagnostics > starts a browser diagnostic and renders the DOM report  544ms
+ ✓ src/components/FinancialReport.test.jsx (1 test) 583ms
+   ✓ Financial report traceability > preserves upload scope and shows duplicate count and incomplete expenses  580ms
+ ✓ src/components/NumberInput.test.jsx (1 test) 457ms
+   ✓ NumberInput > uses styled controls and respects native number boundaries  453ms
+ ✓ src/pages/Dashboard.test.jsx (4 tests) 445ms
+   ✓ Dashboard token onboarding > shows a pink add-token action next to refresh for a new account  325ms
+ ✓ src/pages/TrafficDashboard.test.jsx (1 test) 191ms
+ ✓ src/components/PasswordStrength.test.jsx (4 tests) 183ms
+ ✓ src/components/PasswordMatch.test.jsx (3 tests) 230ms
+ ✓ src/utils/resultCache.test.jsx (1 test) 84ms
+ ✓ src/components/TrafficPresenceHeartbeat.test.jsx (1 test) 40ms
+ ✓ src/utils/productActions.test.js (7 tests) 18ms
+ ✓ src/utils/tokenAccess.test.js (4 tests) 13ms
+ ✓ src/api/errors.test.js (2 tests) 9ms
+ ✓ src/utils/roleAccess.test.js (2 tests) 6ms
+
+ Test Files  30 passed (30)
+      Tests  117 passed (117)
+   Start at  15:13:17
+   Duration  88.14s (transform 4.57s, setup 21.96s, collect 29.27s, tests 46.40s, environment 53.58s, prepare 10.82s)

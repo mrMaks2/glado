@@ -1,0 +1,15 @@
+{
+  "parallel": {
+    "seconds": 0.1796583739999278,
+    "distinct_pids": 2,
+    "results": 12
+  },
+  "backlog_after_stop": 1,
+  "restart_result": {
+    "completed": true
+  },
+  "child_crash_redelivery": {
+    "attempt": 2,
+    "pid": 14
+  }
+}

@@ -1,0 +1,25 @@
+User-agent: *
+Allow: /
+
+# Запрещенные разделы
+Disallow: /admin/
+Disallow: /payments/webhook/
+Disallow: /payments/delete/
+Disallow: /api_tokens/delete-token/
+Disallow: /api_tokens/update-token/
+Disallow: /leftovers/check_task_status/
+Disallow: /leftovers/clear_task_session/
+Disallow: /theme/toggle/
+
+# Запрет дубликатов с параметрами
+Disallow: /*?sort=
+Disallow: /*?filter=
+Disallow: /*?page=
+Disallow: /*?date=
+
+# Статические файлы администратора
+Disallow: /static/admin/
+Disallow: /media/
+
+# Sitemap
+Sitemap: https://www.glado.systems/sitemap.xml
