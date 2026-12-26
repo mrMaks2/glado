@@ -23,7 +23,8 @@ def process_enabled_auto_reply_rules():
                     entity_id=item.get("feedback_id"),
                     after={"response_text": item.get("response_text"), "rating": item.get("rating")},
                     reason="scheduled auto reply",
-                    status="applied" if item.get("status") == "sent" else "error",
+                    status={"sent": "applied", "manual_review": "confirmation_required",
+                            "unknown": "pending", "sending": "pending", "skipped": "blocked"}.get(item.get("status"), "error"),
                     can_rollback=False,
                 )
             results.append({"rule_id": rule.id, "processed": result.get("processed", 0)})

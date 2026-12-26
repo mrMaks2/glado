@@ -45,6 +45,19 @@ class AutoReplyTariffLimitTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
+    def test_preview_does_not_save_or_send(self):
+        from .models import FeedbackReplyLog
+        before = AutoReplyRule.objects.values().get(pk=self.rule.pk)
+        for _ in range(2):
+            response = self.client.post("/api/frontend/tools/feedback/run/", {
+                "token_id": self.token.pk, "dry_run": True,
+                "draft": {"common_pool": ["Проверка"], "daily_limit": 4, "is_enabled": True},
+            }, format="json")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["rule"]["daily_limit"], 4)
+            self.assertEqual(AutoReplyRule.objects.values().get(pk=self.rule.pk), before)
+            self.assertFalse(FeedbackReplyLog.objects.exists())
+
     def test_rule_reports_sku_limit_instead_of_monthly_reply_limit(self):
         payload = serialize_rule(self.rule)
 

@@ -14,6 +14,7 @@ class TrafficPresenceAPITests(TestCase):
     def setUp(self):
         self.client = APIClient()
         self.browser_headers = {
+            "HTTP_X_GLADO_ANALYTICS_CONSENT": "granted",
             "HTTP_X_GLADO_VISITOR_ID": str(uuid4()),
             "HTTP_X_GLADO_PAGE_URL": "http://testserver/",
             "HTTP_USER_AGENT": (

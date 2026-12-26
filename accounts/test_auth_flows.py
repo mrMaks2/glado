@@ -13,6 +13,7 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import Subscription, UserProfile
+from accounts.legal import public_manifest
 from workspaces.models import Membership, Organization, WorkspaceInvitation
 from workspaces.services import get_or_create_personal_workspace
 
@@ -21,6 +22,7 @@ User = get_user_model()
 STRONG_PASSWORD = "Strong-pass-739!"
 NEW_PASSWORD = "Another-pass-852!"
 AUTH_TEST_SETTINGS = {
+    "DEBUG": True,
     "EMAIL_BACKEND": "django.core.mail.backends.locmem.EmailBackend",
     "DEFAULT_FROM_EMAIL": "GlaDO <noreply@example.test>",
     "FRONTEND_URL": "https://frontend.example.test",
@@ -46,9 +48,22 @@ class EmailAuthFlowTests(TestCase):
             "password": STRONG_PASSWORD,
             "password2": STRONG_PASSWORD,
             "user_agreement": True,
+            "business_use": True,
+            "legal_version": public_manifest()["version"],
+            "legal_digest": public_manifest()["digest"],
         }
         payload.update(changes)
         return payload
+
+    def test_public_email_only_signup_supports_multiple_distinct_accounts(self):
+        for index in range(2):
+            address=f'public-signup-{index}@example.test'
+            payload=self.registration_payload(email=address)
+            payload.pop('username')
+            response=self.client.post('/api/frontend/auth/register/',payload,format='json')
+            self.assertEqual(response.status_code,201,response.json())
+            self.assertEqual(User.objects.get(email=address).username,address)
+        self.assertFalse(User.objects.filter(username='').exists())
 
     def link_data(self, message):
         link = re.search(r"https://[^\s]+", message.body).group(0)
@@ -90,6 +105,37 @@ class EmailAuthFlowTests(TestCase):
         self.assertIn("GlaDO", html_body)
         self.assertIn("/brand/glado-symbol.png", html_body)
         self.assertIn("#ff8fda", html_body)
+
+    def test_signup_always_starts_one_free_trial_and_verification_keeps_its_deadline(self):
+        started = timezone.now()
+        response = self.client.post(
+            "/api/frontend/auth/register/",
+            self.registration_payload(plan="advanced", subscription_plan="advanced"),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["subscription_plan"], "Пробный")
+        self.assertEqual(response.json()["trial_days"], 14)
+        user = User.objects.get(username="new-user")
+        subscription = Subscription.objects.get(user=user)
+        self.assertEqual(subscription.plan, "trial")
+        self.assertTrue(subscription.is_active)
+        self.assertGreaterEqual(subscription.end_date, started + timedelta(days=14))
+        self.assertLessEqual(subscription.end_date, timezone.now() + timedelta(days=14))
+        self.assertEqual(user.profile.subscription_end, subscription.end_date)
+        self.assertEqual(user.profile.subscription_plan, "trial")
+        self.assertFalse(user.is_active)
+        verification = self.link_data(mail.outbox[0])
+        for _ in range(2):
+            verified = self.client.post("/api/frontend/auth/email/verify/", verification, format="json")
+            self.assertEqual(verified.status_code, 200)
+        user.refresh_from_db()
+        self.assertTrue(user.is_active)
+        current = Subscription.objects.get(user=user)
+        self.assertEqual(current.pk, subscription.pk)
+        self.assertEqual(current.end_date, subscription.end_date)
+        self.assertEqual(current.plan, "trial")
+        self.assertTrue(current.is_active)
 
     def test_email_verification_activates_user_and_allows_login(self):
         user, _response = self.register_user()

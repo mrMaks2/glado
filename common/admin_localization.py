@@ -69,6 +69,8 @@ MODEL_LABELS = {
 
 
 FIELD_LABELS = {
+    "ad_spend_source": "Источник расходов на рекламу",
+    "source_fingerprint": "Отпечаток исходных данных",
     "id": "ID",
     "accepted_at": "Дата принятия",
     "accepted_by": "Принял приглашение",
@@ -253,6 +255,10 @@ FIELD_LABELS = {
     "total_exposure_seconds": "Общее время показа, сек.",
     "total_orders": "Всего заказов",
     "total_views": "Всего показов",
+    "entitlement_applied_at": "Начисление доступа",
+    "entitlement_revoked_at": "Отзыв доступа",
+    "entitlement_seconds": "Начислено секунд доступа",
+    "legacy_limits_until": "Прежние лимиты действуют до",
     "transition_minutes": "Переходный период, мин.",
     "updated_at": "Дата изменения",
     "updated_by": "Изменил",

@@ -1,0 +1,29 @@
+category,provider,currency,unit,planned_value,status,source,checked_on,minimum,vat_and_payment,notes
+hosting,not selected,RUB,month,9000,planning assumption,owner quote required,2026-12-15,unknown,unknown,shared web DB Redis Celery budget
+browser alternative,Timeweb,RUB,2CPU 4GB 50GB month,5480,public listed price,https://timeweb.cloud/services/vds-vps,2026-12-15,one VM,confirm VAT IPv4 payment,not declared sufficient for entire stack
+hosting alternative,Selectel,RUB,4CPU 8GB disk IP backup,0,quote missing,https://selectel.ru/prices/,2026-12-15,unknown,unknown,zero means unresolved price not free service
+database,included VM,RUB,month,0,included allocation,hosting line,2026-12-15,none,hosting contract,no double counting
+Redis Celery,included VM,RUB,month,0,included allocation,hosting line,2026-12-15,none,hosting contract,capacity still needs measurement
+browser CPU,included VM,RUB,browser hour,0,included allocation,hosting line,2026-12-15,none,hosting contract,elapsed time recorded separately
+offsite backups,not selected,RUB,month,700,planning assumption,quote required,2026-12-15,unknown,unknown,restore work inside existing compute
+media storage CDN traffic,not selected,RUB,month,300,planning assumption,quote required,2026-12-15,unknown,unknown,object requests and egress must be confirmed
+logs monitoring,included VM,RUB,month,0,included allocation,monitoring compose,2026-12-15,none,hosting contract,retention and volume bounded by disk
+fixed proxy fallback,Proxy6,RUB,IPv4 month,120,public listed price,https://proxy6.net/ru/price,2026-12-15,one IP,confirm geography VAT payment,not the same purchase as residential GB
+residential proxy,Proxy-Seller,USD,GB,3.5,public 1GB order price,https://proxy-seller.com/price/,2026-12-15,1GB,confirm VAT and payment,WB usefulness not tested
+proxy FX,scenario,RUB,USD,90,assumption not live FX,editable input,2026-12-15,none,not applicable,315 RUB per GB is conditional
+optional browser reservation,internal,RUB,attempt,20,conservative reserve,accounts usage,2026-12-15,one attempt,not an invoice,provider billing cap must be verified before enable
+WB API,WB,RUB,contract,0,unknown excluded,https://dev.wildberries.ru/knowledge-base/articles/019d49a1-403a-792b-ac13-443aa8a8fe14/platnyi-dostup-k-wb-api,2026-12-15,unknown,contract required,commercial economics blocked until quote
+mail,not selected,RUB,month,300,planning assumption,quote required,2026-12-15,unknown,unknown,transactional mail only
+domain,not selected,RUB,monthly allocation,150,planning assumption,renewal invoice required,2026-12-15,annual payment likely,unknown,do not confuse first year offer with renewal
+accounting,not selected,RUB,month,1500,planning assumption,owner choice,2026-12-15,unknown,unknown,external service budget not owner salary
+AI APIs,not enabled,RUB,month,0,not included,source inventory,2026-12-15,none,not applicable,no paid generation promise
+CI registry developer tools,existing free assumptions,RUB,month,0,assumption,provider account limits required,2026-12-15,unknown,unknown,revisit storage build minutes and licenses
+acquiring,T-Bank scenario,fraction,original payment,0.03,planning assumption,merchant quote required,2026-12-15,unknown,merchant contract,fees not assumed refunded
+refunds,scenario,fraction,discounted payment,0.03,scenario assumption,editable inputs,2026-12-15,none,contract dependent,adverse 8 percent emergency 15 percent
+incidents disputes exchange reserve,internal,RUB,month,1000,planning reserve,editable inputs,2026-12-15,none,not applicable,not a known paid invoice
+USN Income,IP,RUB,revenue fraction,0.06,standard rate scenario,https://www.nalog.gov.ru/rn77/taxation/taxes/usn/,2026-12-15,regional rate check,not VAT,object confirmed by owner
+IP insurance fixed,FNS,RUB,year 2026,57390,published obligation parameters,https://www.nalog.gov.ru/rn14/news/tax_doc_news/16682870/,2026-12-15,registration period dependent,statutory payments,no double deduction with reduced USN
+IP insurance additional,FNS,fraction,income above 300000 year,0.01,published parameters,same FNS source,2026-12-15,annual cap 321818,statutory payments,reserved monthly not tax payment schedule
+VAT,IP,fraction,inclusive sale price,0,eligibility unknown,https://www.nalog.gov.ru/rn77/taxation/taxes/nds_usn/,2026-12-15,all IP activities matter,owner status required,5 percent sensitivity separately computed
+owner compensation,owner,RUB,residual,0,no imputed salary by user instruction,session 2026-12-15,2026-12-15,none,after business expenses,no assumed personal capital
+growth capacity,scenario,RUB,month above 50 customers,5000,planning step,editable inputs,2026-12-15,extra capacity,quote required,further steps at 200 and 500

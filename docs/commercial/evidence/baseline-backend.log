@@ -1,0 +1,82 @@
+python : Creating test database for alias 'default'...
+строка:2 знак:32
++ ... NG='utf-8'; python scripts/run_local_checks.py test --noinput *> '..\ ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Creating test d...as 'default'...:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+
+.2026-12-15 15:14:07,514 WARNING [-] django.request: Bad Request: /api/frontend/auth/register/
+..2026-12-15 15:14:13,941 WARNING [-] django.request: Bad Request: /api/frontend/auth/email/verify/
+.2026-12-15 15:14:16,450 WARNING [-] django.request: Forbidden: /api/frontend/tokens/
+...2026-12-15 15:14:43,339 WARNING [-] django.request: Bad Request: /api/frontend/auth/password-reset/confirm/
+..2026-12-15 15:14:49,583 WARNING [-] django.request: Unauthorized: /api/frontend/auth/token/refresh/
+..2026-12-15 15:14:50,641 WARNING [-] django.request: Bad Request: /api/frontend/auth/register/
+.2026-12-15 15:14:51,618 ERROR [-] django.request: Service Unavailable: /api/frontend/auth/register/
+.2026-12-15 15:14:54,227 WARNING [-] django.request: Forbidden: /api/frontend/auth/login/
+....2026-12-15 15:15:03,913 WARNING [-] django.request: Bad Request: /api/frontend/profile/
+...2026-12-15 15:15:10,837 WARNING [-] django.request: Bad Request: /api/frontend/profile/password/
+.2026-12-15 15:15:12,757 WARNING [-] django.request: Bad Request: /api/frontend/profile/password/
+..........2026-12-15 15:15:20,137 WARNING [-] django.request: Conflict: /api/frontend/profile/
+2026-12-15 15:15:20,152 WARNING [-] django.request: Conflict: /api/frontend/profile/
+..2026-12-15 15:15:27,241 WARNING [-] django.request: Bad Request: /api/frontend/profile/password/
+..2026-12-15 15:15:38,302 WARNING [-] django.request: Too Many Requests: /api/frontend/profile/email/verification/
+.........2026-12-15 15:15:43,579 WARNING [-] django.request: Conflict: /api/frontend/tokens/1/sync-missing/
+........2026-12-15 15:15:48,962 WARNING [-] django.request: Forbidden: /api/frontend/tools/autobidder/rules/
+...............2026-12-15 15:15:56,018 WARNING [-] django.request: Conflict: /api/frontend/tools/feedback/rules/
+...2026-12-15 15:16:01,684 WARNING [-] django.request: Forbidden: /api/frontend/traffic/online/
+..2026-12-15 15:16:02,752 WARNING [-] django.request: Bad Request: /api/frontend/traffic/presence/
+...2026-12-15 15:16:02,759 WARNING [-] django.request: Not Found: /metrics/
+...2026-12-15 15:16:05,557 WARNING [-] django.request: Bad Request: /api/frontend/leftovers/procurement/
+2026-12-15 15:16:05,575 WARNING [-] django.request: Bad Request: /api/frontend/leftovers/procurement/
+....2026-12-15 15:16:05,725 WARNING [-] django.request: Bad Request: /api/frontend/leftovers/procurement/
+2026-12-15 15:16:05,751 WARNING [-] django.request: Bad Request: /api/frontend/leftovers/procurement/
+.2026-12-15 15:16:05,789 WARNING [-] django.request: Bad Request: /api/frontend/leftovers/procurement/
+.2026-12-15 15:16:05,793 WARNING [-] django.request: Not Found: /metrics/
+2026-12-15 15:16:05,794 WARNING [-] django.request: Not Found: /metrics/
+2026-12-15 15:16:05,794 WARNING [-] django.request: Not Found: /metrics/
+2026-12-15 15:16:05,795 WARNING [-] django.request: Not Found: /metrics/
+2026-12-15 15:16:05,796 WARNING [-] django.request: Not Found: /metrics/
+...2026-12-15 15:16:05,828 WARNING [-] django.request: Not Found: /unknown-private-sku-123456/
+..............2026-12-15 15:16:11,810 WARNING [-] django.request: Forbidden: /api/frontend/tools/parser-diagnostics/run
+/
+.2026-12-15 15:16:11,825 WARNING [-] django.request: Bad Request: /api/frontend/tools/parser-diagnostics/run/
+2026-12-15 15:16:11,829 WARNING [-] django.request: Bad Request: /api/frontend/tools/parser-diagnostics/run/
+2026-12-15 15:16:11,831 WARNING [-] django.request: Bad Request: /api/frontend/tools/parser-diagnostics/run/
+2026-12-15 15:16:11,832 WARNING [-] django.request: Bad Request: /api/frontend/tools/parser-diagnostics/run/
+..2026-12-15 15:16:11,840 WARNING [-] django.request: Not Found: /api/frontend/tools/parser-diagnostics/tasks/unknown/
+....................................2026-12-15 15:16:37,035 WARNING [-] django.request: Not Found: /api/frontend/suppor
+t/conversations/1/messages/
+.2026-12-15 15:16:39,850 WARNING [-] django.request: Forbidden: /api/frontend/support/conversations/1/
+.....................2026-12-15 15:17:04,716 WARNING [-] django.request: Bad Request: /api/frontend/tools/unit-economic
+s/financial-reports/
+..2026-12-15 15:17:04,815 WARNING [-] django.request: Bad Request: /api/frontend/tools/commercial-plans/
+......2026-12-15 15:17:05,265 WARNING [-] django.request: Bad Request: /api/frontend/tools/unit-economics/financial-rep
+orts/
+.2026-12-15 15:17:06,201 WARNING [-] django.request: Bad Request: /api/frontend/tools/unit-economics/financial-reports/
+.....2026-12-15 15:17:08,204 WARNING [-] django.request: Bad Request: /api/frontend/leftovers/purchase-plan/
+....2026-12-15 15:17:08,340 WARNING [-] django.request: Bad Request: /api/frontend/tools/unit-economics/strategies/
+..2026-12-15 15:17:09,335 WARNING [-] django.request: Bad Request: /api/frontend/tools/unit-economics/costs/
+.2026-12-15 15:17:10,425 WARNING [-] django.request: Bad Request: /api/frontend/tools/unit-economics/costs/
+........2026-12-15 15:17:21,478 WARNING [-] django.request: Bad Request: /api/frontend/tokens/
+.2026-12-15 15:17:24,200 WARNING [-] django.request: Forbidden: /api/frontend/tools/autobidder/rules/
+2026-12-15 15:17:24,245 WARNING [-] django.request: Forbidden: /api/frontend/tools/unit-economics/costs/
+.2026-12-15 15:17:27,619 WARNING [-] django.request: Forbidden: /api/frontend/payments/profile/
+2026-12-15 15:17:27,642 WARNING [-] django.request: Forbidden: /api/frontend/tokens/
+..........................2026-12-15 15:18:00,341 WARNING [-] django.request: Conflict: /api/frontend/workspace/
+...2026-12-15 15:18:06,641 WARNING [-] django.request: Forbidden: /api/frontend/workspace/tasks/
+2026-12-15 15:18:06,648 WARNING [-] django.request: Forbidden: /api/frontend/workspace/tasks/1/
+....2026-12-15 15:18:08,982 WARNING [-] django.request: Forbidden: /api/frontend/workspaces/
+................................................................................................
+----------------------------------------------------------------------
+Ran 322 tests in 301.970s
+
+OK
+Destroying test database for alias 'default'...
+
+Found 322 test(s).
+System check identified no issues (0 silenced).
+Prepared C:\Users\User1\AppData\Local\Temp\tmpfou7j91f\monitoring\generated; existing secrets/runtime.env preserved.
+Telegram is disabled. Start services explicitly using monitoring/README.txt.
+Prepared C:\Users\User1\AppData\Local\Temp\tmpfou7j91f\monitoring\generated; existing secrets/runtime.env preserved.
+Telegram is disabled. Start services explicitly using monitoring/README.txt.

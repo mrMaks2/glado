@@ -1,0 +1,54 @@
+
+> glado-frontend@0.1.0 build-storybook
+> storybook build
+
+
+T  Building storybook v11.0.6
+|
+o  Cleaning outputDir: storybook-static
+|
+o  Loading presets
+|
+o  Building manager..
+|
+•  Building open services..
+|
+•  Building preview..
+|
+•  Copying static files: public at storybook-static
+|  Vite vite v7.3.8 building client environment for production...
+|  Vite transforming...
+|  Vite ✓ 1635 modules transformed.
+|  Vite rendering chunks...
+|  Vite computing gzip size...
+|  Vite storybook-static/iframe.html
+|  18.80 kB │ gzip:   5.24 kB
+|  Vite storybook-static/assets/iframe-CNR4edHB.css
+|  234.63 kB │ gzip:  41.37 kB
+|  Vite storybook-static/assets/preload-helper-PPVm8Dsz.js
+|  1.23 kB │ gzip:   0.71 kB
+|  Vite storybook-static/assets/ui.stories-CTWJ0C3O.js
+|  11.14 kB │ gzip:   4.47 kB
+|  Vite storybook-static/vite-inject-mocker-entry.js
+|  17.42 kB │ gzip:   6.07 kB
+|  Vite storybook-static/assets/matchers-JIUQ3HVY-N4FjKbka.js
+|  29.23 kB │ gzip:  10.05 kB
+|  Vite storybook-static/assets/react-dom-client-CF4ABZ4W-BuGBXsjB.js
+|  213.72 kB │ gzip:  66.55 kB
+|  Vite storybook-static/assets/axe-CD7nmQhA.js
+|  677.68 kB │ gzip: 194.41 kB
+|  Vite storybook-static/assets/iframe-BXvBAeFn.js
+|  1,149.46 kB │ gzip: 333.57 kB
+|
+!  Vite
+|  (!) Some chunks are larger than 500 kB after minification. Consider:
+|  - Using dynamic import() to code-split the application
+|  - Use build.rollupOptions.output.manualChunks to improve chunking:
+|  https://rollupjs.org/configuration-options/#output-manualchunks
+|  - Adjust chunk size limit for this warning via
+|  build.chunkSizeWarningLimit.
+|  Vite ✓ built in 11.73s
+|
+o  Output directory: C:/my_projects/Glado/glado-frontend/storybook-static
+|
+—  Storybook build completed successfully

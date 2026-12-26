@@ -76,8 +76,19 @@ class BrowserClassifierTests(SimpleTestCase):
     DOMAIN_NAME="https://www.glado.systems",
 )
 class TrafficTrackingTests(TestCase):
+    def test_verification_and_reset_secrets_never_enter_attribution_storage(self):
+        client=Client()
+        client.get('/api/frontend/bootstrap/',**self.browser_headers(
+            HTTP_X_GLADO_PAGE_URL='https://www.glado.systems/verify-email/?uid=private&token=secret&utm_source=pilot#private',
+            HTTP_X_GLADO_REFERRER='https://mail.example/message?token=private'))
+        row=TrafficSource.objects.get()
+        self.assertEqual(row.landing_page,'https://www.glado.systems/verify-email/?utm_source=pilot')
+        self.assertEqual(row.referer,'https://mail.example/message')
+        self.assertNotIn('secret',str(client.session.items()))
+
     def browser_headers(self, visitor_id=None, user_agent=WINDOWS_CHROME, **extra):
         headers = {
+            "HTTP_X_GLADO_ANALYTICS_CONSENT": "granted",
             "HTTP_USER_AGENT": user_agent,
             "HTTP_X_GLADO_VISITOR_ID": visitor_id or str(uuid.uuid4()),
             "HTTP_X_GLADO_PAGE_URL": (
@@ -128,11 +139,12 @@ class TrafficTrackingTests(TestCase):
         self.assertEqual(visitor.utm_source, "yandex")
         self.assertEqual(visitor.utm_medium, "cpc")
         self.assertEqual(visitor.utm_campaign, "brand")
-        self.assertEqual(visitor.referer, "https://yandex.ru/search/?text=glado")
+        self.assertEqual(visitor.referer, "https://yandex.ru/search/")
         self.assertTrue(visitor.landing_page.startswith("https://www.glado.systems/"))
 
     def test_people_with_same_ip_and_user_agent_remain_distinct(self):
         shared_headers = {
+            "HTTP_X_GLADO_ANALYTICS_CONSENT": "granted",
             "HTTP_USER_AGENT": WINDOWS_CHROME,
             "HTTP_X_GLADO_PAGE_URL": "https://www.glado.systems/",
             "REMOTE_ADDR": "203.0.113.10",

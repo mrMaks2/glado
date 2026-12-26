@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -65,13 +66,19 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--test", action="store_true")
     group.add_argument("--serve", action="store_true")
+    parser.add_argument("--scale", action="store_true", help="Serve 1500 products and 365 days in a separate sandbox")
     parser.add_argument("--frontend", type=Path, default=ROOT.parent / "glado-frontend")
     parser.add_argument("--node", default=shutil.which("node") or str(ROOT.parent / ".audit-tools/node.exe"))
     parser.add_argument("--backend-port", type=int, default=8009)
     parser.add_argument("--frontend-port", type=int, default=4183)
     parser.add_argument("--sim-port", type=int, default=8099)
     parser.add_argument("--database-template", type=Path, help="Copy a previous isolated DB for faster repeat runs; source remains unchanged")
+    parser.add_argument("--run-id", help="Named isolated preview directory; never a production environment")
     args = parser.parse_args()
+    if args.scale:
+        if not args.serve or args.database_template or args.run_id:
+            parser.error("--scale requires --serve and its dedicated database")
+        args.run_id = "scale-1500"
     frontend = args.frontend.resolve()
     if not Path(args.node).is_file() or not (frontend / "node_modules/vite/bin/vite.js").is_file():
         parser.error("Install frontend dependencies and provide --node PATH if Node is not on PATH")
@@ -81,7 +88,9 @@ def main():
                 check.bind(("127.0.0.1", port))
             except OSError:
                 parser.error(f"Port {port} is already in use. Choose another port.")
-    name = datetime.now().strftime("run-%Y%m%d-%H%M%S-%f") if args.test else "development"
+    if args.run_id and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,80}", args.run_id):
+        parser.error("run-id must be a short lowercase sandbox identifier")
+    name = args.run_id or (datetime.now().strftime("run-%Y%m%d-%H%M%S-%f") if args.test else "development")
     run_dir = ROOT / ".wb-sim" / name
     run_dir.mkdir(parents=True, exist_ok=True)
     if args.database_template:
@@ -117,6 +126,10 @@ def main():
         "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
         "WB_SIM_REPORT_DIR": str(run_dir / "browser"), "ALLOWED_HOSTS": "localhost,127.0.0.1",
         "TELEGRAM_BOT_TOKEN": "", "YOOKASSA_SECRET_KEY": "", "LOG_LEVEL": "ERROR"})
+    environment["WB_SIM_SCALE"] = "1" if args.scale else "0"
+    if args.scale:
+        environment["JWT_REFRESH_COOKIE_NAME"] = "glado_scale_refresh"
+        environment["JWT_ACCOUNT_COOKIE_PREFIX"] = "glado_scale_account_"
     environment["PATH"] = str(Path(args.node).resolve().parent) + os.pathsep + environment.get("PATH", "")
     processes, logs = [], []
 

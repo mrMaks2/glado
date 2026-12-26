@@ -121,7 +121,13 @@ def email_action_allowed(action, email, request):
             ip_requests = 1
         else:
             ip_requests = cache.incr(ip_key)
-        ip_allowed = ip_requests <= max(int(settings.AUTH_EMAIL_IP_LIMIT), 1)
+        # django-redis with IGNORE_EXCEPTIONS can return None instead of
+        # raising when Redis is unavailable.  Recovery must remain usable;
+        # an unavailable optional limiter is not a reason to reject email.
+        ip_allowed = (
+            ip_requests is None
+            or ip_requests <= max(int(settings.AUTH_EMAIL_IP_LIMIT), 1)
+        )
     except Exception:
         logger.warning("Auth email rate-limit cache is unavailable", exc_info=True)
         ip_allowed = True

@@ -11,6 +11,9 @@ class RepricerRule(models.Model):
     token = models.ForeignKey(UserWBToken, on_delete=models.CASCADE, related_name="repricer_rules")
     name = models.CharField(max_length=120, default="Репрайсер WB")
     is_enabled = models.BooleanField(default=False)
+    storefront_id = models.CharField(max_length=30, blank=True, default="")
+    market_interval = models.PositiveSmallIntegerField(default=0)
+    market_last_check_at = models.DateTimeField(null=True, blank=True)
     last_run_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -31,12 +34,15 @@ class RepricerArticleRule(models.Model):
         ("corridor", "Коридор цен"),
         ("target_margin", "Целевая маржа"),
         ("raise_to_max", "Поднимать к максимуму"),
+        ("wallet", "Цена с WB Кошельком"),
+        ("competitors", "По конкурентам"),
     ]
 
     rule = models.ForeignKey(RepricerRule, on_delete=models.CASCADE, related_name="article_rules")
     article_id = models.CharField(max_length=100, db_index=True)
     is_enabled = models.BooleanField(default=False)
     strategy = models.CharField(max_length=32, choices=STRATEGY_CHOICES, default="corridor")
+    market = models.JSONField(default=dict, blank=True)
     min_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     max_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     target_margin = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("20.00"))

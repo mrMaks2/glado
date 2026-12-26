@@ -34,6 +34,9 @@ class FeedbackReplyLog(models.Model):
         ("sent", "Отправлен"),
         ("skipped", "Пропущен"),
         ("error", "Ошибка"),
+        ("manual_review", "Требует ручного разбора"),
+        ("sending", "Отправка, требуется сверка при сбое"),
+        ("unknown", "Результат не подтверждён"),
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="feedback_reply_logs")
@@ -43,11 +46,16 @@ class FeedbackReplyLog(models.Model):
     nm_id = models.CharField(max_length=100, blank=True)
     rating = models.PositiveSmallIntegerField(default=0)
     response_text = models.TextField(blank=True)
+    source_fingerprint = models.CharField(max_length=64, blank=True, default="")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="sent")
     error = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=["token", "feedback_id"], condition=models.Q(status__in=["sending", "unknown"]),
+            name="unique_pending_feedback_reply",
+        )]
         indexes = [
             models.Index(fields=["user", "token", "created_at"]),
             models.Index(fields=["feedback_id"]),

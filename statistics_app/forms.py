@@ -57,6 +57,7 @@ class StatisticsForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         self.user = kwargs.pop('user', None)
+        self.allow_all = kwargs.pop('allow_all', False)
         super().__init__(*args, **kwargs)
         if self.user:
             self.fields['token'].queryset = get_accessible_wb_tokens(self.user)
@@ -66,8 +67,7 @@ class StatisticsForm(forms.Form):
         article = (cleaned_data.get('article') or '').strip()
         token = cleaned_data.get('token')
 
-        # Проверка: должно быть выбрано хотя бы одно поле
-        if not article and not token:
+        if not self.allow_all and not article and not token:
             raise forms.ValidationError('Необходимо указать либо артикул товара, либо выбрать кабинет (токен).')
 
         date_start = cleaned_data.get('date_start')
@@ -75,6 +75,9 @@ class StatisticsForm(forms.Form):
         date_start_2 = cleaned_data.get('date_start_2')
         date_end_2 = cleaned_data.get('date_end_2')
 
+        if date_start and date_end and date_end < date_start:
+            self.add_error('date_end', 'Дата окончания должна быть не раньше даты начала.')
+            return cleaned_data
         if date_start and date_end and date_start_2 and not date_end_2:
             delta_days = (date_end - date_start).days
             cleaned_data['date_end_2'] = date_start_2 + timedelta(days=delta_days)
@@ -89,7 +92,7 @@ class StatisticsForm(forms.Form):
             return 'article'
         elif token:
             return 'token'
-        return None
+        return 'all' if self.allow_all else None
     
 
 class RabochkaForm(forms.Form):

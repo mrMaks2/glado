@@ -1,8 +1,12 @@
-import random
+import math
+from email.utils import parsedate_to_datetime
+from django.core.cache import cache
 import time
 
 import requests
-from common.wb_transport import simulator_url, wb_transport_url
+from common.wb_dom_access import parser_allowance, WBDOMParserError
+from common.wb_transport import wb_transport_url
+from django.db import transaction
 from django.utils import timezone
 
 from .models import SeoTrackingRule, SeoTrackingSnapshot
@@ -12,10 +16,17 @@ WB_SEARCH_URL = "https://search.wb.ru/exactmatch/ru/common/v18/search"
 SEO_MAX_KEYWORDS = 25
 SEO_REQUEST_TIMEOUT = 12
 SEO_REQUEST_RETRIES = 3
-SEO_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
-)
+SEARCH_COOLDOWN = "wb:public-search:cooldown"
+
+
+def retry_seconds(value):
+    try:
+        return max(1, math.ceil(float(value)))
+    except (ValueError, TypeError, OverflowError):
+        try:
+            return max(1, math.ceil(parsedate_to_datetime(value).timestamp() - time.time()))
+        except (ValueError, TypeError, OverflowError, AttributeError):
+            return 60
 
 
 def normalize_keywords(value):
@@ -64,6 +75,7 @@ def serialize_seo_rule(rule):
     }
 
 
+@transaction.atomic
 def upsert_seo_rule(user, token, data):
     article_id = str(data.get("article_id") or data.get("article") or "").strip()
     if not article_id:
@@ -84,7 +96,11 @@ def upsert_seo_rule(user, token, data):
         )
     rule.keywords = normalize_keywords(data.get("keywords"))
     rule.is_enabled = boolean_value(data.get("is_enabled"), rule.is_enabled)
-    rule.max_pages = max(1, min(10, int(data.get("max_pages") or rule.max_pages or 3)))
+    if rule.is_enabled:
+        from accounts.usage import public_data_authorized
+        if not public_data_authorized("search"):
+            raise ValueError("Автоматический поиск отключён. Сохраните правило без расписания.")
+    rule.max_pages = max(1, min(10, int(data.get("max_pages") or (rule.max_pages if rule_id else 1))))
     rule.region_name = str(data.get("region_name") or rule.region_name or "Москва").strip()[:120]
     destination = str(data.get("destination") or rule.destination or "-1257786").strip()
     if not destination.lstrip("-").isdigit() or len(destination) > 40:
@@ -94,55 +110,68 @@ def upsert_seo_rule(user, token, data):
     return rule
 
 
-def _search_page(session, keyword, page, destination):
-    last_error = None
+def products_from_payload(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("WB search returned invalid JSON structure")
+    block = payload.get("data", payload)
+    if not isinstance(block, dict) or not isinstance(block.get("products"), list):
+        raise ValueError("WB search returned no recognizable products array; not-found is not established")
+    products = block["products"]
+    if any(not isinstance(item, dict) or not (item.get("id") or item.get("nmId")) for item in products):
+        raise ValueError("WB search returned invalid product rows")
+    return products
+
+
+def _search_page(session, keyword, page, destination, *, billing_token=None):
     for attempt in range(SEO_REQUEST_RETRIES):
+        wait = math.ceil((cache.get(SEARCH_COOLDOWN) or 0) - time.time())
+        if wait > 0:
+            raise ValueError(f"WB приостановил проверку. Повторите через {wait} с.")
         try:
-            response = session.get(
-                wb_transport_url(WB_SEARCH_URL),
-                **({"allow_redirects": False} if simulator_url() else {}),
-                params={
-                    "query": keyword,
-                    "page": page,
-                    "resultset": "catalog",
-                    "curr": "rub",
-                    "dest": destination,
-                    "spp": "30",
-                },
-                headers={"User-Agent": SEO_USER_AGENT, "Accept": "application/json"},
-                timeout=SEO_REQUEST_TIMEOUT,
-            )
-            if response.status_code == 429 or response.status_code >= 500:
-                last_error = ValueError(f"WB search returned {response.status_code}")
-                if attempt < SEO_REQUEST_RETRIES - 1:
-                    retry_after = response.headers.get("Retry-After")
-                    try:
-                        delay = min(10, max(1, float(retry_after)))
-                    except (TypeError, ValueError):
-                        delay = min(5, 2**attempt)
-                    time.sleep(delay + random.uniform(0.05, 0.2))
-                    continue
-            if response.status_code >= 400:
-                raise ValueError(f"WB search returned {response.status_code}")
-            payload = response.json()
-            if not isinstance(payload, dict):
-                raise ValueError("WB search returned invalid JSON")
-            return payload
-        except (requests.RequestException, ValueError) as exc:
-            last_error = exc
-            if attempt < SEO_REQUEST_RETRIES - 1:
-                time.sleep(min(5, 2**attempt) + random.uniform(0.05, 0.2))
-                continue
-    raise ValueError(str(last_error or "WB search is unavailable"))
+            with parser_allowance(billing_token, source="search") as measurement:
+                url = wb_transport_url(WB_SEARCH_URL)
+                measurement["started"] = True
+                response = session.get(
+                    url, allow_redirects=False,
+                    params={"query": keyword, "page": page, "resultset": "catalog",
+                            "curr": "rub", "dest": destination, "spp": "30"},
+                    headers={"User-Agent": "GlaDO/1.0", "Accept": "application/json"},
+                    timeout=SEO_REQUEST_TIMEOUT,
+                )
+                status = response.status_code
+                if status in {401,403,498} or (status == 200 and "captcha" in str(getattr(response,"text",""))[:1024].lower()):
+                    from accounts.usage import stop_public_source
+                    stop_public_source("search")
+                    measurement["outcome"] = "blocked"
+                    raise ValueError(f"Доступ к поиску WB остановлен ({status}). Проверьте разрешение источника.")
+                if status == 200:
+                    payload = response.json()
+                    products = products_from_payload(payload)
+                    measurement["outcome"] = "success" if products else "empty"
+                    return payload
+                measurement["outcome"] = "blocked" if status in {401,403,429} else "http_error"
+        except WBDOMParserError as exc:
+            raise ValueError(str(exc)) from None
+        except requests.RequestException:
+            raise ValueError("Поиск WB не дал распознаваемого ответа. Попытка учтена.") from None
+        if status == 429 or response.headers.get("Retry-After"):
+            seconds = retry_seconds(response.headers.get("Retry-After"))
+            cache.set(SEARCH_COOLDOWN, time.time() + seconds, timeout=seconds+1)
+            raise ValueError(f"WB {status}. Повторите через {seconds} с.")
+        if status not in {500,502,503,504} or attempt == SEO_REQUEST_RETRIES - 1:
+            raise ValueError(f"Проверка позиции остановлена. WB {status}")
+        time.sleep(2**attempt)
 
 
-def find_article_rank(keyword, article_id, *, max_pages=3, destination="-1257786"):
+def find_article_rank(keyword, article_id, *, max_pages=3, destination="-1257786", billing_token=None):
+    if not isinstance(max_pages, int) or not 1 <= max_pages <= 10:
+        raise ValueError("Публичный замер ограничен 1–10 страницами")
     article_text = str(article_id)
     rank_offset = 0
     with requests.Session() as session:
         for page in range(1, max_pages + 1):
-            data = _search_page(session, keyword, page, destination)
-            products = ((data.get("data") or {}).get("products") or [])
+            data = _search_page(session, keyword, page, destination, billing_token=billing_token)
+            products = products_from_payload(data)
             for index, product in enumerate(products, start=1):
                 nm_id = str(product.get("id") or product.get("nmId") or "")
                 if nm_id == article_text:
@@ -150,12 +179,17 @@ def find_article_rank(keyword, article_id, *, max_pages=3, destination="-1257786
                         "rank": rank_offset + index,
                         "page": page,
                         "position": index,
-                        "raw_payload": {"name": product.get("name"), "brand": product.get("brand")},
+                        "raw_payload": {"name": product.get("name"), "brand": product.get("brand"),
+                                        "examined_results": rank_offset + len(products), "searched_pages": page,
+                                        "rank_scope": "observed_public_results", "organic_position_verified": False},
                     }
             rank_offset += len(products)
             if not products:
                 break
-    return {"rank": None, "page": None, "position": None, "raw_payload": {}}
+    return {"rank": None, "page": None, "position": None,
+            "raw_payload": {"examined_results": rank_offset, "searched_pages": page,
+                            "not_found_reason": "not_in_examined_results",
+                            "rank_scope": "observed_public_results", "organic_position_verified": False}}
 
 
 def run_seo_tracking_rule(rule):
@@ -170,6 +204,7 @@ def run_seo_tracking_rule(rule):
                 rule.article_id,
                 max_pages=rule.max_pages,
                 destination=rule.destination,
+                billing_token=rule.token,
             )
             snapshot = SeoTrackingSnapshot.objects.create(
                 user=rule.user,
@@ -188,9 +223,10 @@ def run_seo_tracking_rule(rule):
             snapshots.append(snapshot)
         rule.last_status = "success"
     except Exception as exc:
-        rule.last_status = "error"
-        rule.last_error = str(exc)[:2000]
-        raise
+        rule.last_status = "partial" if snapshots else "error"
+        rule.last_error = f"Проверено фраз: {len(snapshots)} из {len(rule.keywords)}. {exc}"[:2000]
+        if not snapshots:
+            raise
     finally:
         rule.last_run_at = timezone.now()
         rule.save(update_fields=["last_status", "last_error", "last_run_at", "updated_at"])
@@ -208,6 +244,7 @@ def serialize_seo_snapshot(snapshot):
         "source": snapshot.source,
         "region_name": snapshot.region_name,
         "destination": snapshot.destination,
+        "measurement": snapshot.raw_payload,
         "created_at": snapshot.created_at,
     }
 

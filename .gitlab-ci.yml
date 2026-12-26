@@ -4,6 +4,25 @@ stages:
   - build
   - deploy
 
+release:production-images:
+  stage: build
+  image: docker:29.4.3-cli
+  services: [docker:29.4.3-dind]
+  variables:
+    DOCKER_TLS_CERTDIR: /certs
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+    - docker build --pull --build-arg VCS_REF="$CI_COMMIT_SHA" -f Dockerfile.production --target runtime -t "$CI_REGISTRY_IMAGE/release:$CI_COMMIT_SHA" .
+    - docker build --build-arg VCS_REF="$CI_COMMIT_SHA" -f Dockerfile.production --target browser -t "$CI_REGISTRY_IMAGE/browser:$CI_COMMIT_SHA" .
+    - docker push "$CI_REGISTRY_IMAGE/release:$CI_COMMIT_SHA"
+    - docker push "$CI_REGISTRY_IMAGE/browser:$CI_COMMIT_SHA"
+    - docker image inspect "$CI_REGISTRY_IMAGE/release:$CI_COMMIT_SHA" "$CI_REGISTRY_IMAGE/browser:$CI_COMMIT_SHA" --format '{{json .RepoDigests}}' > release-images.txt
+  artifacts:
+    paths: [release-images.txt]
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\/production-launch-/'
+      when: manual
+
 variables:
   PIP_INDEX_URL: "https://pypi.org/simple"
   PIP_FALLBACK_INDEX_URLS: "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple https://mirrors.aliyun.com/pypi/simple"
@@ -51,9 +70,8 @@ runner:cleanup:
   script:
     - |
       ssh -i "$HOME/.ssh/deploy_key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_USER@$DEPLOY_HOST" \
-        "docker container prune -f && \
-        docker image prune -af && \
-        docker builder prune -af && \
+        "docker image prune -f --filter until=168h && \
+        docker builder prune -f --filter until=168h --keep-storage 10GB && \
         df -h / && \
         docker system df"
   after_script:
@@ -94,7 +112,7 @@ backend:test:
     PYTHONDONTWRITEBYTECODE: "1"
     PIP_DISABLE_PIP_VERSION_CHECK: "1"
   before_script:
-    - sh scripts/install_python_dependencies.sh requirements.txt
+    - sh scripts/install_python_dependencies.sh requirements-test.txt
   script:
     - python manage.py check
     - python manage.py makemigrations --check --dry-run

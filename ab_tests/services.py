@@ -1,10 +1,12 @@
 import hashlib
 import ipaddress
 import io
+from common.wb_transport import wb_operation, require_effect
 import json
 import math
 import mimetypes
 import socket
+from contextlib import contextmanager
 from datetime import datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
@@ -14,14 +16,16 @@ import requests
 from common.wb_transport import simulator_url, wb_download_url, wb_transport_url
 from PIL import Image, UnidentifiedImageError
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Sum
+from django.db.models import Max, Q, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from accounts.entitlements import plan_limit
+from accounts.usage import token_billing_owner
 from common.wb_api import (
     get_user_wb_token,
     is_demo_token,
@@ -38,7 +42,7 @@ from .models import ABStatSnapshot, ABTest, ABTestInterval, ABTestLog, ABTestVar
 CONTENT_CARDS_URL = "https://content-api.wildberries.ru/content/v2/get/cards/list"
 CONTENT_MEDIA_UPLOAD_URL = "https://content-api.wildberries.ru/content/v3/media/file"
 CONTENT_MEDIA_SAVE_URL = "https://content-api.wildberries.ru/content/v3/media/save"
-PROMOTION_CAMPAIGNS_URL = "https://advert-api.wildberries.ru/api/advert/v2/adverts"
+PROMOTION_CAMPAIGNS_URL = "https://advert-api.wildberries.ru/api/advert/v3/adverts"
 PROMOTION_STATS_URL = "https://advert-api.wildberries.ru/adv/v3/fullstats"
 
 MAX_IMAGE_SIZE = 32 * 1024 * 1024
@@ -326,7 +330,10 @@ def ensure_public_image_url(url):
         raise ABTestError("Ссылка на изображение не должна содержать логин или пароль")
     if simulator_url():
         # Only the explicit sandbox origin is eligible for a private address.
-        wb_download_url(str(url))
+        try:
+            wb_download_url(str(url))
+        except ValueError as exc:
+            raise ABTestError("В симуляторе доступны только изображения тестового сервера") from exc
         return str(url)
     try:
         addresses = {
@@ -713,14 +720,30 @@ def validate_test_configuration(test):
     return test
 
 
+def open_tests_for_owner(owner):
+    """One subscription budget across all cabinets, workspaces and team actors."""
+    return ABTest.objects.filter(
+        Q(token__cabinet__workspace__organization__owner_id=owner.pk)
+        | Q(token__cabinet__isnull=True, token__user_id=owner.pk),
+        archived_at__isnull=True,
+    ).exclude(
+        status__in=(ABTest.STATUS_COMPLETED, ABTest.STATUS_CANCELLED, ABTest.STATUS_FAILED)
+    )
+
+
+def ab_test_usage(user):
+    from workspaces.services import get_primary_workspace_membership
+
+    membership = get_primary_workspace_membership(user)
+    owner = membership.workspace.organization.owner if membership else user
+    limit = plan_limit(owner, "ab_tests", default=0, own_subscription=True)
+    used = open_tests_for_owner(owner).count()
+    return {"scope": "subscription", "used": used, "limit": limit,
+            "remaining": None if limit is None else max(0, limit - used)}
+
+
 def create_test(user, data, *, variant_files=None):
     token = get_token_for_user(user, data.get("token_id"), "WB API Token")
-    tests_limit = plan_limit(user, "ab_tests", default=0)
-    active_count = ABTest.objects.filter(token=token, archived_at__isnull=True).exclude(
-        status__in=(ABTest.STATUS_COMPLETED, ABTest.STATUS_CANCELLED, ABTest.STATUS_FAILED)
-    ).count()
-    if tests_limit is not None and active_count >= tests_limit:
-        raise ABTestError(f"На текущем тарифе можно одновременно вести не более {tests_limit} A/B-тестов")
 
     name = str(data.get("name") or "").strip()
     nm_id = str(data.get("nm_id") or data.get("nmId") or "").strip()
@@ -761,6 +784,18 @@ def create_test(user, data, *, variant_files=None):
 
     try:
         with transaction.atomic():
+            # Serialize quota check + reservation across different WB tokens.
+            # Validation and WB HTTP calls happen after this transaction commits.
+            owner = token_billing_owner(token)
+            owner = get_user_model().objects.select_for_update().get(pk=owner.pk)
+            tests_limit = plan_limit(owner, "ab_tests", default=0, own_subscription=True)
+            active_count = open_tests_for_owner(owner).count()
+            if tests_limit is not None and active_count >= tests_limit:
+                raise ABTestError(
+                    f"Общий лимит подписки — {tests_limit} незавершённых A/B-тестов на все кабинеты и команду. "
+                    "Завершите или отмените один из тестов, чтобы создать новый.",
+                    details={"scope": "subscription", "limit": tests_limit, "used": active_count},
+                )
             test = ABTest.objects.create(
                 user=user,
                 token=token,
@@ -845,6 +880,12 @@ def build_variant_gallery(test, variant):
     return gallery
 
 
+@wb_operation("ab_restore")
+def restore_gallery_order(test):
+    require_effect("ab_restore")
+    return save_gallery(test, test.original_media)
+
+
 def save_gallery(test, urls, *, attempt=1):
     if not urls:
         raise ABTestError("Нельзя сохранить пустую галерею")
@@ -859,7 +900,9 @@ def save_gallery(test, urls, *, attempt=1):
     )
 
 
+@wb_operation("ab_change")
 def upload_variant_image(test, variant, *, attempt=1):
+    require_effect("ab_change")
     if not variant.source_file:
         return save_gallery(test, build_variant_gallery(test, variant), attempt=attempt)
 
@@ -1373,13 +1416,22 @@ def enqueue_test(test, *, countdown=1):
     process_ab_test_state.apply_async(args=[test.id], countdown=max(1, int(countdown)))
 
 
-def process_test(test_id):
+@contextmanager
+def processing_lock(test_id):
     lock_key = f"ab_tests:process:{test_id}"
     lock_id = hashlib.sha256(f"{test_id}:{timezone.now().timestamp()}".encode()).hexdigest()
-    if not cache.add(lock_key, lock_id, timeout=PROCESS_LOCK_SECONDS):
-        return {"test_id": test_id, "skipped": "locked"}
-
+    acquired = cache.add(lock_key, lock_id, timeout=PROCESS_LOCK_SECONDS)
     try:
+        yield acquired
+    finally:
+        if acquired and cache.get(lock_key) == lock_id:
+            cache.delete(lock_key)
+
+
+def process_test(test_id):
+    with processing_lock(test_id) as acquired:
+        if not acquired:
+            return {"test_id": test_id, "skipped": "locked"}
         test = (
             ABTest.objects.select_related("token", "current_variant")
             .filter(id=test_id)
@@ -1432,9 +1484,6 @@ def process_test(test_id):
         except Exception as exc:
             retry_state_error(test, exc)
         return {"test_id": test_id, "status": test.status}
-    finally:
-        if cache.get(lock_key) == lock_id:
-            cache.delete(lock_key)
 
 
 def retry_state_error(test, exc):
@@ -1540,7 +1589,10 @@ def exclude_interval(test, interval_id, included=False):
     return interval
 
 
+@transaction.atomic
 def exclude_variant(test, variant_id):
+    if test.archived_at or test.status not in ABTest.ACTIVE_STATUSES:
+        raise ABTestError("Ротация уже завершена", status_code=409)
     try:
         variant = test.variants.get(id=variant_id)
     except ABTestVariant.DoesNotExist as exc:
@@ -1552,8 +1604,12 @@ def exclude_variant(test, variant_id):
     variant.status = "excluded"
     variant.save(update_fields=["status", "updated_at"])
     log_event(test, "variant_excluded", f"Вариант «{variant.name}» исключён из ротации", level="warning")
-    if test.current_variant_id == variant.id and test.status in ABTest.ACTIVE_STATUSES:
-        skip_variant(test)
+    if test.current_variant_id == variant.id:
+        if test.status in (ABTest.STATUS_PAUSED, ABTest.STATUS_SCHEDULED):
+            test.current_variant, _ = next_variant(test)
+            test.save(update_fields=["current_variant", "updated_at"])
+        else:
+            skip_variant(test)
     return variant
 
 
@@ -1570,18 +1626,8 @@ def interval_has_commercial_changes(test, interval):
 
 
 def two_proportion_p_value(first_successes, first_total, second_successes, second_total):
-    if first_successes < 0 or second_successes < 0 or first_successes > first_total or second_successes > second_total:
-        return None
-    if not first_total or not second_total:
-        return None
-    p1 = first_successes / first_total
-    p2 = second_successes / second_total
-    pooled = (first_successes + second_successes) / (first_total + second_total)
-    variance = pooled * (1 - pooled) * (1 / first_total + 1 / second_total)
-    if variance <= 0:
-        return 0.0 if p1 != p2 else 1.0
-    z_score = (p1 - p2) / math.sqrt(variance)
-    return math.erfc(abs(z_score) / math.sqrt(2))
+    from .statistical_comparison import compare_proportions
+    return compare_proportions(first_successes, first_total, second_successes, second_total)["p_value"]
 
 
 def variant_metrics(variant, *, interval_stats=None, thresholds=None):
@@ -1662,9 +1708,10 @@ def build_test_comparison(test, *, final=False):
     ready = len(eligible) == len(active) and len(eligible) >= 2 and all(item["cycles_count"] >= planned_cycles for item in eligible)
     if ready:
         from itertools import combinations
+        from .statistical_comparison import compare_proportions
         for first, second in combinations(eligible, 2):
-            p = two_proportion_p_value(first["atbs"], first["views"], second["atbs"], second["views"])
-            comparisons.append({"first": first["id"], "second": second["id"], "p_value": p, "adjusted_p_value": None})
+            result = compare_proportions(first["atbs"], first["views"], second["atbs"], second["views"])
+            comparisons.append({"first": first["id"], "second": second["id"], **result, "adjusted_p_value": None})
         if all(item["p_value"] is not None for item in comparisons):
             ordered_pairs = sorted(comparisons, key=lambda item: item["p_value"])
             previous = 0.0
@@ -1689,13 +1736,14 @@ def build_test_comparison(test, *, final=False):
             else:
                 winner_status = "no_significant_winner"
         else:
-            winner_status = "invalid_metrics"
+            winner_status = "insufficient_events" if any(item.get("reason") == "sparse_table_limit" for item in comparisons) else "invalid_metrics"
     return {
         "variants": variants, "rankings": rankings, "winner": winner, "winner_status": winner_status,
         "p_value": round(p_value, 6) if p_value is not None else None,
         "comparisons": comparisons, "primary_metric": "cart_rate", "correction": "holm_all_pairs",
         "planned_cycles": planned_cycles, "causal_effect_proven": False,
-        "interpretation": "sequential_observation", "statistics_version": 2,
+        "interpretation": "sequential_observation", "statistics_version": 3,
+        "independent_observations_verified": False,
     }
 
 
@@ -1771,7 +1819,8 @@ def serialize_test(test, *, detail=False):
         "name": test.name,
         "nm_id": test.nm_id,
         "status": test.status,
-        "status_label": test.get_status_display(),
+        "status_label": "Остановлен досрочно" if (test.final_summary or {}).get("stopped_early") else test.get_status_display(),
+        "stopped_early": bool((test.final_summary or {}).get("stopped_early")),
         "interval_minutes": test.interval_minutes,
         "transition_minutes": test.transition_minutes,
         "rotation_mode": test.rotation_mode,
@@ -1797,7 +1846,7 @@ def serialize_test(test, *, detail=False):
         "final_summary": test.final_summary or {},
         "campaign_state": (test.runtime or {}).get("campaign_state") or {},
     }
-    if detail and not test.archived_at:
+    if detail and (not test.archived_at or payload["stopped_early"]):
         intervals = [
             interval_payload(item)
             for item in test.intervals.select_related("variant").order_by("-sequence_number", "-id")[:200]
@@ -1825,18 +1874,22 @@ def serialize_test(test, *, detail=False):
     return payload
 
 
-def archive_test(test):
+def archive_test(test, *, stopped_early=False):
     comparison = build_test_comparison(test)
     test.final_summary = {
         "comparison": comparison,
         "completed_at": test.completed_at.isoformat() if test.completed_at else None,
         "original_main": (test.original_media or [""])[0],
     }
+    if stopped_early:
+        test.final_summary["stopped_early"] = True
+        test.final_summary["comparison"].update(winner=None, winner_status="stopped_early")
     test.archived_at = timezone.now()
     test.save(update_fields=["final_summary", "archived_at", "updated_at"])
-    test.intervals.all().delete()
-    test.snapshots.all().delete()
-    test.logs.all().delete()
+    if not stopped_early:
+        test.intervals.all().delete()
+        test.snapshots.all().delete()
+        test.logs.all().delete()
     return test
 
 
@@ -1864,7 +1917,7 @@ def complete_test(test, *, final_action=None, winner_variant_id=None):
         target_variant.status = "winner"
         target_variant.save(update_fields=["status", "updated_at"])
     elif action == "original":
-        save_gallery(test, test.original_media)
+        restore_gallery_order(test)
     elif action == "last":
         if test.current_variant:
             upload_variant_image(test, test.current_variant)
@@ -1893,9 +1946,27 @@ def complete_test(test, *, final_action=None, winner_variant_id=None):
     return archive_test(test)
 
 
+@transaction.atomic
+def stop_test(test):
+    """Stop rotation locally. Keep diagnostic history and freeze only completed intervals."""
+    if test.status not in ABTest.ACTIVE_STATUSES or test.archived_at:
+        raise ABTestError("Тест уже остановлен или завершён", status_code=409)
+    mark_open_interval_invalid(test, "Досрочная остановка")
+    recalculate_variant_totals(test)
+    test.status = ABTest.STATUS_CANCELLED
+    test.completed_at = test.state_changed_at = timezone.now()
+    test.next_action_at = None
+    test.final_action = "manual"
+    test.error = ""
+    test.save(update_fields=["status", "completed_at", "state_changed_at", "next_action_at",
+                             "final_action", "error", "updated_at"])
+    log_event(test, "stopped_early", "Тест остановлен досрочно без выбора победителя и изменения галереи")
+    return archive_test(test, stopped_early=True)
+
+
 def cancel_test(test, *, restore_original=True):
     if restore_original and test.original_media:
-        save_gallery(test, test.original_media)
+        restore_gallery_order(test)
     mark_open_interval_invalid(test, "cancelled")
     recalculate_variant_totals(test)
     now = timezone.now()
@@ -1919,7 +1990,7 @@ def restore_original_gallery(test):
             ABTest.STATUS_PAUSED,
             message="Тест приостановлен перед восстановлением исходной галереи",
         )
-    save_gallery(test, test.original_media)
+    restore_gallery_order(test)
     log_event(test, "original_restored", "Исходная галерея отправлена в Wildberries")
     return test
 

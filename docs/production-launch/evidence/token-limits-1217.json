@@ -1,0 +1,100 @@
+{
+  "scope": "17.12.2026 · локальные стенды, тестовые данные, внешние действия закрыты",
+  "branch": "launch/market-20261217",
+  "server": "ce99073f26b32f1ad2a2852f536a5d64a551102f",
+  "client": "0b835a7098ebe4c3d528f436f3941345f6d2ea6a",
+  "images": {
+    "glado-release-rc17pg-web-1": "sha256:ca126ccb7da48edfa6cf411d13d4b9c17f1503326780fc1fb059fea9bcc21c3a",
+    "glado-release-rc17pg-worker-1": "sha256:759bb01754b73fdc7006340730434bd76045077cd981154f479d26b06279bf4a",
+    "glado-release-rc17pg-beat-1": "sha256:79196a47131ca17ad4afe27f281ed1756aa0be4e8abfadc3d0ab9598af489275",
+    "glado-release-rc17pg-frontend-1": "sha256:57354939cad3bb63945548c6742fd83c86abb204f89cd0ff29be389a848b9574",
+    "glado-release-rc17prod-web-1": "sha256:0d9f7ce6e069dc2046c81a1ee3c3fc04835d1515e82ebc499747a2d4bb1a0c69",
+    "glado-release-rc17prod-worker-1": "sha256:0d9f7ce6e069dc2046c81a1ee3c3fc04835d1515e82ebc499747a2d4bb1a0c69",
+    "glado-release-rc17prod-beat-1": "sha256:0d9f7ce6e069dc2046c81a1ee3c3fc04835d1515e82ebc499747a2d4bb1a0c69",
+    "glado-release-rc17prod-frontend-1": "sha256:57354939cad3bb63945548c6742fd83c86abb204f89cd0ff29be389a848b9574"
+  },
+  "changed_server_sha256_lf": {
+    "api_tokens/tests.py": "369cb8cdad1c0cb5a410619d8f12e866a5880a8c88186e3db9d2c5e389b76914",
+    "catalog/services.py": "5b5793a5260c38e4f9f00fac4d131bfc792b98b6d1fddfb7d3465942c62d5713",
+    "feedback_tools/services.py": "817a5117c6c554d5e96c1efc92df54db4ef53f34afa058385d0110dd45c964bc",
+    "glado_project/frontend_api.py": "251658d9a79c8929f02effaaa8d28a9487ee4637b2f5c33550e9764d11af07bb",
+    "statistics_app/history_sync.py": "9a7070176ba619c54881b16ead13f36b07b7d33b64f99db86a2cf8f03bbb0d02",
+    "statistics_app/tasks.py": "bf0e1883e362a691d691404697063cd7aada01bd5e7b56d80256367cd33cb104",
+    "statistics_app/test_history_resume.py": "c1ac45c7430ebb21f52510f4a40c83bf1211bec3d5a7ea2249fd12e96adfc618",
+    "workspaces/api.py": "f6fc25fd53d6894acd7ca008cff7c9dd7281a87f379672705bad55019ff76b05"
+  },
+  "changed_client_sha256_lf": {
+    "e2e/authenticated-smoke.spec.js": "7eaa4b4e441a50d2e5c369a3d072d09e3cc4909e3253002ec5b012a65d3cad5d",
+    "src/data/public-content.js": "6e099670d72db75bc8a7affa271f6403aa16c7bdb4fc6b2971dbd40b01e55eb6",
+    "src/pages/Home.test.jsx": "8e3e050a6b738509cb882cdeb69dab014788b49ce75004111d1a931f7faca7c6",
+    "src/pages/Payments.jsx": "a849a28ccb92b2081fbf2669e575b6c9720e8bf67f952fbbb1e74a65f97a1e4d",
+    "src/pages/Payments.test.jsx": "1e217538aeaf12e8b7379e6f94e57fac6b6656ef21e381458814188c82396328",
+    "src/pages/PublicLanding.jsx": "d070a8e2a123eb17616d0c5f4af8a5df2c29cf967b86e3b13ce8ca633f4f1f12",
+    "src/pages/Tokens.jsx": "47af61a9b6125fcebf7cf41ed48c9e7e2fd5d0490831863f817bf1d1b2bfe2f7",
+    "src/pages/Tokens.test.jsx": "e5457664841db50068396436825e70de0f9ab8854e4883b6ecf227579a229e8e"
+  },
+  "matched_client_asset_names": 49,
+  "measurements": [
+    {
+      "plan": "trial",
+      "sizes": [
+        100
+      ],
+      "total": 100,
+      "sync_seconds": 2.46,
+      "all_articles_seconds": 0.127,
+      "dashboard_queries": 15,
+      "after_upgrade": 101,
+      "rolled_back": true
+    },
+    {
+      "plan": "beginner",
+      "sizes": [
+        500,
+        500
+      ],
+      "total": 1000,
+      "sync_seconds": 19.96,
+      "all_articles_seconds": 0.094,
+      "dashboard_queries": 16,
+      "rolled_back": true
+    },
+    {
+      "plan": "advanced",
+      "sizes": [
+        1500,
+        1500,
+        1500,
+        1500,
+        1500
+      ],
+      "total": 7500,
+      "sync_seconds": 107.72,
+      "all_articles_seconds": 0.423,
+      "dashboard_queries": 19,
+      "rolled_back": true
+    }
+  ],
+  "landing_widths": [
+    1440,
+    1024,
+    768,
+    390,
+    360,
+    320
+  ],
+  "commercial_blockers": 15,
+  "simulator_http_cases": 26,
+  "log_sha256": {
+    "token-validated": "542c6f7595104556cef7bebaac567c5b0ef24b371bd992aecc576412db20e683",
+    "token-ui-pass": "3df16db3bda5a9fd59678a37f65210e1882074b70423c9d25f5236ab8708f3e2",
+    "token-pg-validated": "c91cd28f67d52c5f22d815f2cd7fd02bc10d61b2ab1d98fc1eba805727ffb677",
+    "token-final-full": "c020bc9fe7e2e27952a4cbfccf3e63e9a8d5bc8485a61703f5b63cfcf761c5dc",
+    "token-sim-fresh": "159867a5c51e996e6aea5fefe557f14f06e909dd20e6217c5ce2475464a6b6c0",
+    "token-story": "4be858febd0b6619d989e819614fb87ed8583d4314da5c61bcdbdce7a9496f93",
+    "token-validated-prod-audit": "ab6bc424428e9e2b1f30d5401c8ff4ab7d8d89e654a0f43e32759a11c3ff7d97",
+    "token-check": "1f05072aefb31238ae4e706b64374a2fa0b140f8b297662e3361a8bf1a2d32ab",
+    "token-form": "9609933ab37ac7717028f11e8a1e0440344ba7301051eed702d7200acc6d11c6",
+    "token-validated-volume": "b3e54cb2b120baa0557bcd1cdf0e33b7824d7c9155206b869f66c7d15f4b100f"
+  }
+}

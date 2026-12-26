@@ -1,0 +1,6 @@
+# Opt-in ONLY after configuring a separate operations bot and numeric chat ID.
+services:
+  alertmanager:
+    volumes:
+      - ./monitoring/generated/alertmanager.telegram.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./monitoring/secrets/telegram-bot-token:/run/secrets/telegram-bot-token:ro

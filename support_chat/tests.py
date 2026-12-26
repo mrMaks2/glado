@@ -274,8 +274,12 @@ class SupportTelegramTaskTests(TestCase):
         self.assertEqual(payload["chat_id"], "-100123456")
         self.assertEqual(
             payload["reply_markup"]["inline_keyboard"][0][0]["url"],
-            f"https://stg.glado.systems/support?conversation={conversation.id}",
+            "https://stg.glado.systems/support",
         )
+        import json
+        encoded = json.dumps(payload, ensure_ascii=False)
+        for private_value in (user.email, user.username, conversation.subject, message.body, "conversation="):
+            self.assertNotIn(private_value, encoded)
 
 
 class SubscriptionExpiryNotificationTaskTests(TestCase):

@@ -1,0 +1,146 @@
+name: glado-monitoring
+
+x-defaults: &defaults
+  restart: unless-stopped
+  init: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+services:
+  prometheus:
+    <<: *defaults
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=5GB
+      - --web.external-url=http://localhost:9090
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+    volumes:
+      - ./monitoring/generated/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/rules:/etc/prometheus/rules:ro
+      - ./monitoring/generated/host-targets.yml:/etc/prometheus/host-targets.yml:ro
+      - ./monitoring/secrets/metrics-token:/run/secrets/metrics-token:ro
+      - prometheus_data:/prometheus
+    networks: [monitoring, application]
+    read_only: true
+    mem_limit: 768m
+    cpus: "1.0"
+    healthcheck:
+      test: [CMD, /bin/promtool, check, ready, --url=http://localhost:9090]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  alertmanager:
+    <<: *defaults
+    image: prom/alertmanager:v0.35.1
+    command: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager, --cluster.listen-address=]
+    ports: ["127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"]
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./monitoring/alertmanager/templates:/etc/alertmanager/templates:ro
+      - alertmanager_data:/alertmanager
+    networks: [monitoring]
+    read_only: true
+    mem_limit: 128m
+    cpus: "0.25"
+    healthcheck:
+      test: [CMD, wget, --quiet, --spider, http://127.0.0.1:9093/-/ready]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  grafana:
+    <<: *defaults
+    image: grafana/grafana:13.3.2
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    environment:
+      GF_SECURITY_ADMIN_USER: glado-admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana-admin-password
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PREINSTALL_AUTO_UPDATE: "false"
+      GF_ALERTING_ENABLED: "false"
+      GF_UNIFIED_ALERTING_ENABLED: "false"
+      GF_SECURITY_COOKIE_SAMESITE: strict
+      GF_LOG_MODE: console
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./monitoring/secrets/grafana-admin-password:/run/secrets/grafana-admin-password:ro
+      - grafana_data:/var/lib/grafana
+    tmpfs: [/tmp]
+    networks: [monitoring]
+    mem_limit: 384m
+    cpus: "0.5"
+    healthcheck:
+      test: [CMD, wget, --quiet, --spider, http://127.0.0.1:3000/api/health]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+
+  celery-exporter:
+    <<: *defaults
+    image: glado-celery-exporter:local
+    build: {context: ., dockerfile: monitoring/Dockerfile}
+    entrypoint: [python, -m, monitoring.celery_exporter]
+    environment:
+      CELERY_BROKER_URL: ${MONITORING_BROKER_URL:-redis://redis:6379/0}
+    networks: [monitoring, application]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 192m
+    cpus: "0.25"
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:9808/metrics', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  postgres-exporter:
+    <<: *defaults
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_URI: ${MONITORING_POSTGRES_URI:-db:5432/glado?sslmode=disable}
+      DATA_SOURCE_USER: glado_monitor
+      DATA_SOURCE_PASS_FILE: /run/secrets/postgres-exporter-password
+    volumes:
+      - ./monitoring/secrets/postgres-exporter-password:/run/secrets/postgres-exporter-password:ro
+    networks: [monitoring, application]
+    read_only: true
+    mem_limit: 96m
+    cpus: "0.25"
+
+  redis-exporter:
+    <<: *defaults
+    image: oliver006/redis_exporter:v1.99.0
+    environment:
+      REDIS_ADDR: ${MONITORING_REDIS_URL:-redis://redis:6379}
+      REDIS_EXPORTER_REDIS_ONLY_METRICS: "true"
+    networks: [monitoring, application]
+    read_only: true
+    mem_limit: 64m
+    cpus: "0.25"
+
+volumes:
+  prometheus_data:
+  alertmanager_data:
+  grafana_data:
+
+networks:
+  monitoring:
+  application:
+    external: true
+    name: ${MONITORING_APP_NETWORK:-glado-stage-network}

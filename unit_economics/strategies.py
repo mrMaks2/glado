@@ -58,12 +58,15 @@ class CommercialGuard:
                 economics_for_stat(row, resolver) for row in rows
             )
             demand = policy.daily_demand
+            calendar_order_rate = None
             if (
                 demand is None
                 and len({row.date for row in rows}) == 14
                 and all(row.total_num_orders is not None for row in rows)
             ):
-                demand = Decimal(sum(row.total_num_orders for row in rows)) / 14
+                calendar_order_rate = Decimal(sum(row.total_num_orders for row in rows)) / 14
+                # Orders observed while stock was unavailable are censored demand.
+                # No continuous availability history exists here to correct it.
             snapshot = snapshots.get(article)
             stock = (
                 snapshot.stock
@@ -80,6 +83,8 @@ class CommercialGuard:
             self.contexts[article] = {
                 "stock": stock,
                 "daily_demand": demand,
+                "calendar_order_rate": calendar_order_rate,
+                "demand_basis": "seller_estimate" if demand is not None else "unverified_stockout_adjustment",
                 "days_cover": cover,
                 "next_supply_date": policy.next_supply_date,
                 "economics": economics,
@@ -149,18 +154,19 @@ class CommercialGuard:
                     if None not in (gross, buyouts)
                     else None
                 )
-                if allowance is None or ad_cost is None or ad_cost >= allowance:
+                if (allowance is None or ad_cost is None or ad_cost >= allowance
+                        or not economics.get("ad_spend_verified")):
                     reasons.append(
                         "Общая стратегия: нет подтверждённого запаса прибыльности для увеличения рекламы."
                     )
-            if growing_demand and context["next_supply_date"]:
+            if growing_demand:
                 required_days = (
-                    max((context["next_supply_date"] - self.today).days, 0)
+                    (max((context["next_supply_date"] - self.today).days, 0) if context["next_supply_date"] else 0)
                     + policy.safety_days
                 )
-                if context["stock"] is None or context["daily_demand"] is None:
+                if context["stock"] is None or context["daily_demand"] is None or context["daily_demand"] <= 0:
                     reasons.append(
-                        "Общая стратегия: обновите остаток и темп продаж перед ускорением спроса."
+                        "Общая стратегия: подтвердите свежий остаток и положительную оценку спроса. Календарные заказы не восстанавливают спрос при отсутствии товара."
                     )
                 elif context["stock"] <= 0 or (
                     context["days_cover"] is not None
@@ -171,6 +177,7 @@ class CommercialGuard:
                     )
             item.setdefault("metrics", {})["commercial_guard"] = {
                 "stock": context["stock"],
+                "demand_basis": context["demand_basis"],
                 "daily_demand": float(context["daily_demand"])
                 if context["daily_demand"] is not None
                 else None,

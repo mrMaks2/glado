@@ -47,11 +47,15 @@ SECRET_KEY = os.getenv('SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env_bool('DEBUG')
+if os.getenv("GLADO_PRODUCTION") == "1" and (DEBUG or os.getenv("WB_SIMULATOR_URL")
+        or os.getenv("DJANGO_SETTINGS_MODULE") != "glado_project.settings"):
+    raise RuntimeError("Production cannot run with simulator or DEBUG")
 
 ALLOWED_HOSTS = env_list(
     'ALLOWED_HOSTS',
     'localhost,127.0.0.1,0.0.0.0,host.docker.internal',
 )
+ALLOWED_HOSTS += env_list('MONITORING_ALLOWED_HOSTS')
 
 # Application definition
 
@@ -87,6 +91,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'monitoring.metrics.PrometheusMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'middleware.request_context.RequestContextMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
@@ -247,6 +252,27 @@ SUBSCRIPTION_EXPIRY_NOTICE_DAYS = max(
 from celery.schedules import crontab
 
 CELERY_BEAT_SCHEDULE = {
+    'resume-history': {
+        'task': 'statistics_app.tasks.dispatch_history', 'schedule': 60.0,
+        'options': {'queue': 'stats', 'expires': 120},
+    },
+    'cleanup-closed-support-daily': {
+        'task': 'accounts.tasks.cleanup_closed_support',
+        'schedule': crontab(hour=3, minute=20),
+    },
+    'cleanup-optional-analytics-daily': {
+        'task': 'accounts.tasks.cleanup_optional_analytics',
+        'schedule': crontab(hour=3,minute=15),
+    },
+    'recover-resource-reservations': {
+        'task': 'accounts.tasks.recover_resource_reservations',
+        'schedule': 60.0,
+    },
+    'monitoring-heartbeat-every-minute': {
+        'task': 'common.tasks.monitoring_heartbeat',
+        'schedule': 60.0,
+        'options': {'queue': 'api', 'expires': 120},
+    },
     'process_users_in_batches-every-day': {
         'task': 'statistics_app.tasks.process_users_in_batches',
         'schedule': crontab(hour=1, minute=0),  # В 01:00 МСК
@@ -366,9 +392,16 @@ FIELD_ENCRYPTION_KEYS = env_list('FIELD_ENCRYPTION_KEYS')
 FIELD_ENCRYPTION_KEY = FIELD_ENCRYPTION_KEYS or os.getenv('FIELD_ENCRYPTION_KEY')
 if isinstance(FIELD_ENCRYPTION_KEY, list) and len(FIELD_ENCRYPTION_KEY) != len(set(FIELD_ENCRYPTION_KEY)):
     raise ImproperlyConfigured('FIELD_ENCRYPTION_KEYS contains duplicate keys')
+TOKEN_FINGERPRINT_KEY = os.getenv('TOKEN_FINGERPRINT_KEY') or SECRET_KEY or (
+    FIELD_ENCRYPTION_KEY[0] if isinstance(FIELD_ENCRYPTION_KEY, list) and FIELD_ENCRYPTION_KEY else FIELD_ENCRYPTION_KEY
+)
 
 TBANK_TERMINAL_KEY = os.getenv('TBANK_TERMINAL_KEY')
 TBANK_PASSWORD = os.getenv('TBANK_PASSWORD') 
+PAYMENTS_ENABLED = os.getenv('PAYMENTS_ENABLED', 'False').lower() == 'true'
+TBANK_RECEIPT_TAXATION = os.getenv('TBANK_RECEIPT_TAXATION', '')
+TBANK_RECEIPT_TAX = os.getenv('TBANK_RECEIPT_TAX', '')
+TBANK_PARTIAL_REFUND_AMOUNT_MODE = os.getenv('TBANK_PARTIAL_REFUND_AMOUNT_MODE', 'unverified')
 
 # Цены подписок (в рублях)
 SUBSCRIPTION_PRICES = {
@@ -379,6 +412,8 @@ SUBSCRIPTION_PRICES = {
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 USE_X_FORWARDED_HOST = True
 SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT', not DEBUG)
+# Scraped over the private Docker network with a bearer token. No public proxy.
+SECURE_REDIRECT_EXEMPT = [r'^metrics/$']
 SESSION_COOKIE_SECURE = env_bool('SESSION_COOKIE_SECURE', not DEBUG)
 CSRF_COOKIE_SECURE = env_bool('CSRF_COOKIE_SECURE', not DEBUG)
 SESSION_COOKIE_HTTPONLY = True
@@ -415,6 +450,8 @@ SERVER_EMAIL = DEFAULT_FROM_EMAIL
 TELEGRAM_BOT_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN', '')
 TELEGRAM_SUPPORT_CHAT_ID = os.getenv('TELEGRAM_SUPPORT_CHAT_ID', '@GlaDOSystem')
 METRICS_TOKEN = os.getenv('METRICS_TOKEN', '')
+if os.getenv('METRICS_TOKEN_FILE'):
+    METRICS_TOKEN = Path(os.environ['METRICS_TOKEN_FILE']).read_text(encoding='utf-8').strip()
 PASSWORD_RESET_TIMEOUT = int(os.getenv('PASSWORD_RESET_TIMEOUT', 86400))
 AUTH_EMAIL_RATE_LIMIT_SECONDS = int(os.getenv('AUTH_EMAIL_RATE_LIMIT_SECONDS', 60))
 AUTH_EMAIL_IP_LIMIT = int(os.getenv('AUTH_EMAIL_IP_LIMIT', 10))
@@ -453,21 +490,35 @@ JWT_ACCOUNT_COOKIE_PREFIX = os.getenv('JWT_ACCOUNT_COOKIE_PREFIX', f'{JWT_REFRES
 JWT_REFRESH_COOKIE_SECURE = env_bool('JWT_REFRESH_COOKIE_SECURE', not DEBUG)
 JWT_REFRESH_COOKIE_SAMESITE = os.getenv('JWT_REFRESH_COOKIE_SAMESITE', 'Strict')
 JWT_REFRESH_COOKIE_PATH = '/api/frontend/auth/'
-LEGAL_DOCUMENTS_VERSION = os.getenv('LEGAL_DOCUMENTS_VERSION', '2026-07-18')
+LEGAL_DOCUMENTS_VERSION = '2026-12-16.2'
+# Evidence belongs to the actual deployment, never to the source-code checklist.
+REGISTRATION_ENABLED = env_bool('REGISTRATION_ENABLED', default=True)
+LEGAL_OPERATOR_VERIFIED = env_bool('LEGAL_OPERATOR_VERIFIED')
+PD_OPERATOR_NOTICE_VERIFIED = env_bool('PD_OPERATOR_NOTICE_VERIFIED')
+DATA_LOCALIZATION_VERIFIED = env_bool('DATA_LOCALIZATION_VERIFIED')
+DATA_RETENTION_VERIFIED = env_bool('DATA_RETENTION_VERIFIED')
+PUBLIC_DATA_ACCESS_VERIFIED = env_bool('PUBLIC_DATA_ACCESS_VERIFIED')
+# A zero budget disables optional external browser work until the owner sets a cap.
+EXTERNAL_MONTHLY_BUDGET_KOPECKS = int(os.getenv('EXTERNAL_MONTHLY_BUDGET_KOPECKS', '0'))
+PARSER_RUN_RESERVE_KOPECKS = int(os.getenv('PARSER_RUN_RESERVE_KOPECKS', '2000'))
+PARSER_BILLING_CAP_VERIFIED = os.getenv('PARSER_BILLING_CAP_VERIFIED', 'False').lower() == 'true'
 
 SENTRY_DSN = os.getenv('SENTRY_DSN', '')
-if SENTRY_DSN:
+ERROR_REPORTING_VERIFIED = env_bool('ERROR_REPORTING_VERIFIED')
+if SENTRY_DSN and ERROR_REPORTING_VERIFIED:
     import sentry_sdk
     from sentry_sdk.integrations.celery import CeleryIntegration
     from sentry_sdk.integrations.django import DjangoIntegration
+    from common.error_reporting import scrub_error_event
 
     sentry_sdk.init(
         dsn=SENTRY_DSN,
         integrations=[DjangoIntegration(), CeleryIntegration()],
         environment=os.getenv('SENTRY_ENVIRONMENT', 'development'),
         release=os.getenv('APP_RELEASE', ''),
-        traces_sample_rate=float(os.getenv('SENTRY_TRACES_SAMPLE_RATE', '0.05')),
+        traces_sample_rate=0,
         send_default_pii=False,
+        before_send=scrub_error_event,
     )
 
 LOGGING = {

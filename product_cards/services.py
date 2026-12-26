@@ -1,6 +1,7 @@
 import copy
 import logging
 import hashlib
+from common.wb_transport import require_effect
 import json
 import mimetypes
 import uuid
@@ -509,13 +510,25 @@ def _demo_card_from_stats(user, token, article):
     }
 
 
-def fetch_product_card(user, token, article):
+EDITABLE_CARD_FIELDS = (
+    "vendorCode", "brand", "title", "description", "dimensions", "characteristics", "sizes",
+)
+
+
+def card_edit_version(card):
+    values = {key: card.get(key) for key in ("nmID", *EDITABLE_CARD_FIELDS, "photos", "video")}
+    return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False,
+                                    separators=(",", ":"), default=str).encode()).hexdigest()
+
+
+def fetch_product_card(user, token, article, *, fresh=False):
     article = str(article or "").strip()
     if not article:
         raise ProductCardAPIError("Введите артикул товара")
 
     if is_demo_token(token):
-        return _demo_card_from_stats(user, token, article)
+        card = _demo_card_from_stats(user, token, article)
+        return {**card, "_glado_version": card_edit_version(card)}
 
     payload = {
         "settings": {
@@ -529,38 +542,50 @@ def fetch_product_card(user, token, article):
         PRODUCT_CARDS_LIST_URL,
         token.wb_api_token,
         payload,
-        use_cache=True,
+        use_cache=not fresh,
         action="получение карточки товара",
     )
     cards = response.get("cards", []) if isinstance(response, dict) else []
     card = _choose_card(cards, article)
     if not card:
         raise ProductCardAPIError("Карточка товара не найдена", status_code=404)
-    return card
+    return {**card, "_glado_version": card_edit_version(card)}
 
 
 def update_product_card(token, data):
+    require_effect("card_text")
+    if not isinstance(data, dict) or not str(data.get("nmID") or "").isdigit():
+        raise ProductCardAPIError("Укажите числовой артикул WB")
+    if not data.get("expected_version"):
+        raise ProductCardAPIError("Загрузите карточку заново: нужна версия исходных данных", status_code=409)
+    current = fetch_product_card(token.user, token, data["nmID"], fresh=True)
+    if data["expected_version"] != card_edit_version(current):
+        raise ProductCardAPIError("Карточка изменилась после загрузки. Сравните изменения и повторите редактирование.", status_code=409)
+    merged = {key: copy.deepcopy(current.get(key)) for key in EDITABLE_CARD_FIELDS}
+    merged.update({key: copy.deepcopy(data[key]) for key in EDITABLE_CARD_FIELDS if key in data})
+    if merged["vendorCode"] != current.get("vendorCode"):
+        raise ProductCardAPIError("Артикул продавца нельзя менять через это редактирование")
+    for key, kind in (("dimensions", dict), ("characteristics", list), ("sizes", list)):
+        if not isinstance(merged[key], kind):
+            raise ProductCardAPIError(f"Не удалось подтвердить структуру поля {key}; загрузите карточку заново")
+    if not merged["sizes"]:
+        raise ProductCardAPIError("Нельзя отправить карточку без существующих размеров/вариантов")
     if is_demo_token(token):
-        return {"demo": True}
+        return {"demo": True, "status": "preview", "verification_required": False}
 
     update_data = [
         {
             "nmID": data.get("nmID"),
-            "vendorCode": data.get("vendorCode"),
-            "brand": data.get("brand", ""),
-            "title": data.get("title", ""),
-            "description": data.get("description", ""),
-            "dimensions": data.get("dimensions", {}),
-            "characteristics": data.get("characteristics", []),
-            "sizes": data.get("sizes", []),
+            **merged,
         }
     ]
-    return _post_wb_json(
+    result = _post_wb_json(
         PRODUCT_CARD_UPDATE_URL,
         token.wb_api_token,
         update_data,
         action="обновление карточки товара",
     )
+    return {"response": result, "status": "pending_confirmation", "verification_required": True}
 
 
 def _file_sha256(file):
@@ -728,6 +753,7 @@ def _archive_remote_product_video(token, nm_id, video_url):
 
 
 def upload_product_media(token, file, nm_id, photo_number):
+    require_effect("media_upload")
     if not file:
         raise ProductCardAPIError("Файл не найден")
     content_type = str(getattr(file, "content_type", "") or "").split(";", 1)[0].strip().lower()
@@ -825,13 +851,14 @@ def upload_product_media(token, file, nm_id, photo_number):
 
 
 def reorder_product_images(user, token, nm_id, new_order):
+    require_effect("photo_order")
     if not isinstance(new_order, list):
         raise ProductCardAPIError("Некорректный порядок изображений")
 
     if is_demo_token(token):
         return {"demo": True, "count": len(new_order)}
 
-    card = fetch_product_card(user, token, nm_id)
+    card = fetch_product_card(user, token, nm_id, fresh=True)
     photos = card.get("photos", [])
     if len(photos) <= 1:
         raise ProductCardAPIError("Недостаточно изображений для изменения порядка")
@@ -839,7 +866,7 @@ def reorder_product_images(user, token, nm_id, new_order):
         raise ProductCardAPIError(f"Несоответствие количества изображений: было {len(photos)}, передано {len(new_order)}")
 
     image_urls = []
-    seen_urls = set()
+    seen_indexes = set()
     for item in new_order:
         try:
             old_index = int(item["oldIndex"])
@@ -847,13 +874,14 @@ def reorder_product_images(user, token, nm_id, new_order):
             raise ProductCardAPIError("Некорректный индекс изображения") from exc
         if old_index < 0 or old_index >= len(photos):
             raise ProductCardAPIError(f"Некорректный индекс изображения: {old_index}")
+        if old_index in seen_indexes:
+            raise ProductCardAPIError("Порядок должен содержать каждое изображение ровно один раз")
+        seen_indexes.add(old_index)
 
         image_url = photos[old_index].get("big") or _first_url(photos[old_index])
         if not image_url:
             raise ProductCardAPIError(f"Не удалось получить ссылку для изображения {old_index}")
-        if image_url not in seen_urls:
-            image_urls.append(image_url)
-            seen_urls.add(image_url)
+        image_urls.append(image_url)
 
     if not image_urls:
         raise ProductCardAPIError("Не осталось изображений для сохранения")

@@ -1,0 +1,27 @@
+{
+  "checked_at": "2026-12-16",
+  "method": "manual comparison of public official documentation against payload builders and real HTTP fixture tests; not a full OpenAPI validator",
+  "rows": [
+    {
+      "method": "GET /api/advert/v3/adverts",
+      "source": "https://dev.wildberries.ru/en/docs/openapi/promotion",
+      "result": "current documented route"
+    },
+    {
+      "method": "PATCH /api/advert/v1/bids",
+      "source": "https://dev.wildberries.ru/en/docs/openapi/promotion",
+      "result": "advert_id, nm_bids, nm_id, integer bid_kopecks, placement; Decimal conversion tested"
+    },
+    {
+      "method": "POST /api/analytics/v3/sales-funnel/products/history",
+      "source": "https://dev.wildberries.ru/en/docs/openapi/analytics",
+      "result": "last week, 1..20 nmIds, selectedPeriod, aggregationLevel. Corrected application bounds; simulator rejects oversized/unavailable queries over actual HTTP"
+    },
+    {
+      "method": "POST /api/v2/upload/task",
+      "source": "https://dev.wildberries.ru/en/docs/openapi/item-management",
+      "result": "documented upload followed by task/result verification"
+    }
+  ],
+  "limits": "Other routes and token capabilities retained from tool-methodology/WB matrix; public storefront search is not an official guaranteed API and remains disabled. No actual token, scope, billing, provider lag or full schema coverage is proved."
+}

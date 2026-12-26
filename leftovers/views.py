@@ -7,6 +7,9 @@ import datetime
 import logging
 from django.http import JsonResponse
 from common.decorators import subscription_required
+from common.wb_api import get_user_wb_token
+from django.core.exceptions import ValidationError
+from .warehouse import ReportError
 from django.contrib.auth.decorators import login_required
 
 logging.basicConfig(level=logging.INFO)
@@ -14,6 +17,17 @@ logger = logging.getLogger('leftovers_views')
 
 task_results_cache = {}
 unmapped_regions_set = set()
+
+def _owns_report(request, task_id):
+    info = request.session.get("current_task", {})
+    if not task_id or info.get("task_id") != task_id or not info.get("cab_num"):
+        return False
+    try:
+        get_user_wb_token(request.user, info["cab_num"])
+    except ValidationError:
+        return False
+    return True
+
 
 @login_required
 @subscription_required
@@ -106,7 +120,7 @@ def stocks_orders_report_async(request):
                 # Обычный POST запрос
                 return _handle_sync_post(request, form, report_type, cab_num, date_from, date_to, min_residual, period_multiplier)
         else:
-            error_msg = 'Пожалуйста, исправьте ошибки в форме'
+            error_msg = next(iter(form.non_field_errors()), 'Пожалуйста, исправьте ошибки в форме')
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
                 return JsonResponse({'status': 'error', 'error': error_msg})
             else:
@@ -123,7 +137,7 @@ def stocks_orders_report_async(request):
             task_info = request.session['current_task']
             task_id = task_info.get('task_id')
             
-            if task_id:
+            if _owns_report(request, task_id):
                 task_result = AsyncResult(task_id)
                 if task_result.ready() and task_result.successful():
                     result_data = task_result.result
@@ -222,6 +236,11 @@ def prepare_report_data(raw_data, report_type, cab_num, date_from, min_residual=
         logger.error(f"Ошибка при подготовке отчета: {e}")
         return None
 
+def unmapped_stock(rows):
+    by_warehouse = {row['warehouseName']: 1 for row in rows if row.get('quantity')}
+    return distribute_stocks_to_regions({'warehouses': by_warehouse}, ['Без распределения'])['Без распределения']
+
+
 def get_cluster_stocks_report_data(stocks_data):
     """
     Подготавливает данные для отчета по остаткам по кластерам
@@ -242,6 +261,8 @@ def get_cluster_stocks_report_data(stocks_data):
         'Кыргызстан'
     ]
     
+    if unmapped_stock(stocks_data):
+        regions.append("Без распределения")
     # Сначала получаем данные по складам
     stocks_report = get_stocks_report_data(stocks_data)
     
@@ -312,10 +333,10 @@ def get_turnover_report_data(stocks_data, orders_data):
     total_row = {
         'supplier_article': 'ИТОГО',
         'subject': '',
-        'clusters': {cluster: {'stocks': 0, 'orders': 0, 'turnover': 0} for cluster in clusters},
+        'clusters': {cluster: {'stocks': 0, 'orders': 0, 'turnover': None} for cluster in clusters},
         'total_stocks': 0,
         'total_orders': 0,
-        'total_turnover': 0
+        'total_turnover': None
     }
     
     # Собираем все nm_id из обоих отчетов
@@ -353,9 +374,9 @@ def get_turnover_report_data(stocks_data, orders_data):
                 total_daily_orders = total_orders / 14
                 total_turnover = total_stocks / total_daily_orders if total_daily_orders > 0 else 0
             else:
-                total_turnover = 0
+                total_turnover = None
         except ZeroDivisionError:
-            total_turnover = 0
+            total_turnover = None
         
         report_data[nm_id] = {
             'supplier_article': supplier_article,
@@ -363,7 +384,7 @@ def get_turnover_report_data(stocks_data, orders_data):
             'clusters': cluster_data,
             'total_stocks': total_stocks,
             'total_orders': total_orders,
-            'total_turnover': round(total_turnover, 0)
+            'total_turnover': round(total_turnover, 0) if total_turnover is not None else None
         }
         
         # Добавляем в итоговую строку
@@ -375,9 +396,9 @@ def get_turnover_report_data(stocks_data, orders_data):
                     total_row_orders = total_row['clusters'][cluster]['orders'] / 14
                     total_row['clusters'][cluster]['turnover'] = round(total_row['clusters'][cluster]['stocks'] / total_row_orders if total_row_orders > 0 else 0, 0)
                 else:
-                    total_row['clusters'][cluster]['turnover'] = 0
+                    total_row['clusters'][cluster]['turnover'] = None
             except ZeroDivisionError:
-                total_row['clusters'][cluster]['turnover'] = 0
+                total_row['clusters'][cluster]['turnover'] = None
         
         total_row['total_stocks'] += total_stocks
         total_row['total_orders'] += total_orders
@@ -386,17 +407,20 @@ def get_turnover_report_data(stocks_data, orders_data):
                 total_row_total_orders = total_row['total_orders'] / 14
                 total_row['total_turnover'] = round(total_row['total_stocks'] / total_row_total_orders if total_row_total_orders > 0 else 0, 0)
             else:
-                total_row['total_turnover'] = 0
+                total_row['total_turnover'] = None
         except ZeroDivisionError:
-            total_row['total_turnover'] = 0
+            total_row['total_turnover'] = None
     
     # Добавляем итоговую строку в report_data
     report_data['total'] = total_row
     
     return {
         'report_data': report_data,
-        'clusters': clusters
+        'clusters': clusters,
+        'demand_basis': 'observed_orders_per_calendar_day',
+        'explanation': 'Покрытие рассчитано по заказам за 14 календарных дней, без восстановления спроса в дни отсутствия товара. При отсутствии заказов срок неизвестен; это не ноль дней и не прогноз спроса.'
     }
+
 
 def calculate_turnover_by_cluster(stock_info, order_info, clusters):
     """
@@ -421,17 +445,18 @@ def calculate_turnover_by_cluster(stock_info, order_info, clusters):
                 daily_orders = orders_in_cluster / 14
                 turnover = stocks_in_cluster / daily_orders if daily_orders > 0 else 0
             else:
-                turnover = 0
+                turnover = None
         except ZeroDivisionError:
-            turnover = 0
+            turnover = None
         
         cluster_data[cluster] = {
             'stocks': stocks_in_cluster,
             'orders': orders_in_cluster,
-            'turnover': round(turnover, 0)
+            'turnover': round(turnover, 0) if turnover is not None else None
         }
     
     return cluster_data
+
 
 def get_stocks_report_data(stocks_data):
     """Подготавливает данные для отчета по остаткам"""
@@ -455,6 +480,13 @@ def get_stocks_report_data(stocks_data):
         'Узбекистан': ['Ташкент']
     }
     
+    # WB also returns combined warehouse labels and newly opened locations.
+    present = {row["warehouseName"] for row in stocks_data if row.get("warehouseName")}
+    known = {name for names in warehouses_structure.values() for name in names}
+    if present - known:
+        warehouses_structure["Другие склады WB"] = sorted(present - known)
+    warehouses_structure = {region: [w for w in names if w in present]
+                            for region, names in warehouses_structure.items() if present.intersection(names)}
     # Собираем все склады в плоский список для заголовков
     all_warehouses = []
     warehouse_groups = []
@@ -491,7 +523,7 @@ def get_stocks_report_data(stocks_data):
                 }
             
             if warehouse_name in all_warehouses:
-                report_data[nm_id]['warehouses'][warehouse_name] = quantity
+                report_data[nm_id]['warehouses'][warehouse_name] += quantity
                 report_data[nm_id]['total'] += quantity
                 
                 # Добавляем в итоговую строку
@@ -646,7 +678,8 @@ def get_needs_report_data(stocks_data, orders_data, period_multiplier=1, min_res
         'report_data': report_data,
         'regions': orders_report['regions'],
         'min_residual': min_residual,
-        'period_multiplier': period_multiplier
+        'period_multiplier': period_multiplier,
+        'explanation': 'Потребность — эвристика по историческим заказам и заданному минимальному остатку. Дни отсутствия товара, сезонность и будущие поступления здесь не восстанавливаются. Для заказа используйте отдельный план закупки со своим прогнозом спроса.'
     }
 
 def calculate_needs(stock_info, order_info, regions, period_multiplier=1, min_residual=50):
@@ -773,10 +806,9 @@ def distribute_stocks_to_regions(stock_info, regions):
     
     # Распределяем остатки по регионам
     for warehouse, stock in stock_info['warehouses'].items():
-        if warehouse in warehouse_to_region:
-            region = warehouse_to_region[warehouse]
-            if region in region_stocks:
-                region_stocks[region] += stock
+        region = warehouse_to_region.get(warehouse, 'Без распределения')
+        if region in region_stocks:
+            region_stocks[region] += stock
     
     return region_stocks
 
@@ -1055,10 +1087,14 @@ def map_region_to_excel(region_name):
     
     return 'Центральный'
 
+@login_required
+@subscription_required
 def check_task_status(request, task_id):
     """
     Проверяет статус асинхронной задачи и возвращает HTML таблицы при завершении
     """
+    if not _owns_report(request, task_id):
+        return JsonResponse({"status": "failed", "error": "Задание недоступно."}, status=404)
     try:
         task_result = AsyncResult(task_id)
         
@@ -1124,7 +1160,8 @@ def check_task_status(request, task_id):
                     
                 return JsonResponse({
                     'status': 'failed',
-                    'error': str(task_result.result)
+                    'error': str(task_result.result) if isinstance(task_result.result, ReportError)
+                    else "Не удалось получить данные WB. Попробуйте позже."
                 })
         else:
             return JsonResponse({
@@ -1141,7 +1178,7 @@ def check_task_status(request, task_id):
             
         return JsonResponse({
             'status': 'error',
-            'error': str(e)
+            'error': 'Не удалось проверить состояние отчёта.'
         })
     
 def clear_task_session(request):

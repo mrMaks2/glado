@@ -37,15 +37,64 @@ def record_stock_snapshots(token, rows, *, captured_at=None):
     return len(snapshots)
 
 
+def _distinct_ids(values):
+    return list(dict.fromkeys(str(value).strip() for value in values if str(value).strip()))
+
+
+def source_article_count(token):
+    return len(_distinct_ids(token.articul_numbers or []))
+
+
 def normalized_article_ids(token):
+    # Apply the owner's allowance before combining cabinets, including the
+    # period before the first sync or between a downgrade and the next sync.
+    owner = getattr(token, "user", None)
+    if not owner or not getattr(token, "is_active", True) or getattr(token, "deleted_at", None):
+        return []
+    limit = plan_limit(owner, "products", token=token)
+    if limit == 0:
+        return []
     try:
         cabinet = token.cabinet
-        values = cabinet.cabinet_products.filter(is_active=True).values_list("product__external_id", flat=True)
-        return list(values)
     except (AttributeError, ObjectDoesNotExist):
-        return list(
-            dict.fromkeys(str(value).strip() for value in token.articul_numbers or [] if str(value).strip())
-        )
+        return _distinct_ids(token.articul_numbers or [])[:limit]
+
+    if not cabinet.is_active:
+        return []
+    active = cabinet.cabinet_products.filter(is_active=True).order_by("pk").values_list(
+        "product__external_id", flat=True
+    )
+    selected = list(active[:limit])
+    # After an upgrade, fill newly available slots from the saved WB response.
+    # Only a recorded plan truncation can extend the active list.
+    if (limit is None or len(selected) < limit) and len(token.articul_numbers or []) > len(selected):
+        state = cabinet.sync_states.filter(entity_type="products", status="success").first()
+        meta = state.metadata if state else {}
+        if meta.get("truncated_by_plan") is True and meta.get("plan_limit") == len(selected):
+            source = _distinct_ids(token.articul_numbers)
+            if (meta.get("requested_products_count") == len(source)
+                    and set(selected).issubset(source) and meta.get("source_complete", True)):
+                return _distinct_ids([*selected, *source])[:limit]
+    return selected
+
+
+def scope_statistics(rows, tokens):
+    """Match each SKU to its own token. Use SQL subqueries for synchronized catalogues."""
+    from django.db.models import Q
+    scope = Q(pk__in=[])
+    for token in tokens:
+        ids = normalized_article_ids(token)
+        if not ids and not token.articul_numbers and getattr(token.user,"is_staff",False):
+            scope |= Q(token=token)
+            continue
+        if not ids:
+            continue
+        if hasattr(token, "cabinet"):
+            active = token.cabinet.cabinet_products.filter(is_active=True).order_by("pk")
+            if active.count() >= len(ids):
+                ids = active.values("product__external_id")[:len(ids)]
+        scope |= Q(token=token, article_number_WB__in=ids)
+    return rows.filter(scope)
 
 
 @transaction.atomic
@@ -74,18 +123,37 @@ def sync_token_catalog(token, articles=None, *, product_details=None):
             "last_synced_at": token.articles_synced_at,
         },
     )
-    requested_article_ids = list(
-        dict.fromkeys(
-            str(value).strip()
-            for value in (articles if articles is not None else token.articul_numbers or [])
-            if str(value).strip()
-        )
-    )
-    products_limit = plan_limit(token.user, "products", default=0)
-    article_ids = requested_article_ids if products_limit is None else requested_article_ids[: max(int(products_limit), 0)]
+    requested_article_ids = _distinct_ids(articles if articles is not None else token.articul_numbers or [])
+    products_limit = plan_limit(token.user, "products", default=0, token=token)
+    # Keep previously accessible goods across WB reordering. Only a genuinely
+    # removed item, a plan change or a new connection should change the slice.
+    present = set(requested_article_ids)
+    previous = cabinet.cabinet_products.filter(is_active=True).order_by("pk").values_list(
+        "product__external_id", flat=True)
+    retained = [value for value in previous if value in present]
+    ordered = list(dict.fromkeys(retained + requested_article_ids))
+    article_ids = ordered if products_limit is None else ordered[:max(int(products_limit), 0)]
     details = {str(item.get("external_id")): item for item in product_details or [] if item.get("external_id")}
     active_product_ids = []
-    for article_id in article_ids:
+    # The initial WB response often contains just nmIDs. Avoid several SQL
+    # round trips per SKU and never overwrite a shared title with empty data.
+    from statistics_app.models import Statics
+    bare = not details and not Statics.objects.filter(token=token).exists()
+    if bare:
+        for index in range(0, len(article_ids), 400):
+            chunk = article_ids[index:index + 400]
+            Product.objects.bulk_create(
+                [Product(marketplace="wildberries", external_id=value) for value in chunk],
+                ignore_conflicts=True, batch_size=400)
+            products = dict(Product.objects.filter(marketplace="wildberries", external_id__in=chunk)
+                            .values_list("external_id", "pk"))
+            ids = [products[value] for value in chunk]
+            CabinetProduct.objects.bulk_create(
+                [CabinetProduct(cabinet=cabinet, product_id=pk) for pk in ids],
+                ignore_conflicts=True, batch_size=400)
+            cabinet.cabinet_products.filter(product_id__in=ids).update(is_active=True, last_seen_at=timezone.now())
+            active_product_ids.extend(ids)
+    for article_id in ([] if bare else article_ids):
         detail = details.get(article_id, {})
         if not detail:
             detail = _latest_statistics_detail(token, article_id)
@@ -106,7 +174,11 @@ def sync_token_catalog(token, articles=None, *, product_details=None):
         _sync_variants(cabinet_product, detail.get("variants") or [])
         _sync_statistics_snapshot(cabinet_product, detail)
         active_product_ids.append(product.id)
-    cabinet.cabinet_products.exclude(product_id__in=active_product_ids).update(is_active=False)
+    active_set = set(active_product_ids)
+    removed = [pk for pk, product_id in cabinet.cabinet_products.filter(is_active=True)
+               .values_list("pk", "product_id").iterator() if product_id not in active_set]
+    for index in range(0, len(removed), 400):
+        cabinet.cabinet_products.filter(pk__in=removed[index:index + 400]).update(is_active=False)
     SyncState.objects.update_or_create(
         cabinet=cabinet,
         entity_type="products",
@@ -121,6 +193,7 @@ def sync_token_catalog(token, articles=None, *, product_details=None):
                 "products_count": len(active_product_ids),
                 "requested_products_count": len(requested_article_ids),
                 "plan_limit": products_limit,
+                "source_complete": requested_article_ids == _distinct_ids(token.articul_numbers or []),
                 "truncated_by_plan": len(article_ids) < len(requested_article_ids),
             },
         },
@@ -167,7 +240,7 @@ def _latest_statistics_detail(token, article_id):
             "clicks": row["total_clicks"],
             "baskets": row["total_basket"],
             "buyouts": row["buyouts_num"],
-            "buyout_revenue": row["buyouts_sum"],
+            "buyout_revenue": str(row["buyouts_sum"]) if row["buyouts_sum"] is not None else None,
         },
     }
 

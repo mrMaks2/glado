@@ -7,7 +7,6 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
-import aiohttp
 import requests
 from django.conf import settings
 from django.core.cache import cache
@@ -23,14 +22,15 @@ class Command(BaseCommand):
             raise CommandError("Only isolated simulator settings are supported")
         from api_tokens.models import UserWBToken
         from common.wb_api import WBAPIError, resolve_wb_seller_id, wb_request
-        from common.wb_dom_parser import WBDOMPageStateError, parse_wb_dom_prices
-        from leftovers.tasks import _load_warehouse_remains_data, get_stocks_data
+        from common.wb_dom_parser import WBDOMPageStateError
+        from common.wb_dom_access import parse_wb_dom_prices
+        from leftovers.tasks import get_stocks_data
         from price_tools.services import fetch_wb_prices_api_rows
         from promotion_tools.models import AutoBidderRule
         from promotion_tools.services import (fetch_campaign_states, fetch_campaign_article_metrics,
             fetch_minimum_bids, fetch_bid_recommendation, fetch_daily_spend)
         from search_tools.services import find_article_rank
-        from statistics_app.tasks import process_user_advertising_data_async, make_async_request
+        from statistics_app.tasks import process_user_advertising_data_async
         from statistics_app.models import Statics
         from ab_tests.models import ABTest
         from ab_tests.services import fetch_card, inspect_image, wb_request_logged
@@ -67,7 +67,7 @@ class Command(BaseCommand):
         check("minimum bids", fetch_minimum_bids(rule, states)[("10001", "101")] == 100)
         check("bid recommendations", bool(fetch_bid_recommendation(rule, "10001", "101", states["10001"])))
         check("daily advertising spend", bool(fetch_daily_spend(rule)))
-        check("public SEO search", find_article_rank("футболка", "101")["rank"] == 1)
+        check("public SEO search", find_article_rank("футболка", "101", billing_token=token)["rank"] == 1)
         ab = ABTest.objects.create(user=token.user, token=token, name="Simulator transport smoke", nm_id="102")
         check("A/B logged content client", fetch_card(ab)["nmID"] == 102)
         check("A/B logged promotion client", bool(wb_request_logged(ab, "GET",
@@ -77,29 +77,36 @@ class Command(BaseCommand):
         async def verify_async():
             start = (timezone.localdate() - timedelta(days=2)).isoformat()
             end = (timezone.localdate() - timedelta(days=1)).isoformat()
-            headers = {"Authorization": token.wb_api_token}
-            async with aiohttp.ClientSession() as session:
-                stocks = await make_async_request(session, "https://statistics-api.wildberries.ru/api/v1/supplier/stocks", headers)
-                check("aiohttp supplier stocks with sizes", len(stocks) == 4)
-            warehouses = await _load_warehouse_remains_data(headers, token.id, start, [101, 102])
-            check("analytics warehouse inventory adaptation", len(warehouses) >= 2)
-            supplier = await get_stocks_data(token.id, start)
-            check("leftovers supplier inventory transport", len(supplier) >= 2)
+            warehouses = await get_stocks_data(token.id, start)
+            check("warehouse export with sizes", len(warehouses) == 4)
+            check("no transit or subtotal rows", {w["warehouseName"] for w in warehouses} == {"Коледино"})
+            check("warehouse snapshot reuse", await get_stocks_data(token.id, start) == warehouses)
             success = await process_user_advertising_data_async(token.user, token.wb_api_token,
                 token.articul_numbers, token.id, token.token_name, has_jem=True,
                 token_permissions=token.token_permissions, date_from=start, date_to=end)
             check("full statistics synchronization", success is True)
 
         asyncio.run(verify_async())
+        from statistics_app.history_sync import start_history, advance
+        from statistics_app.models import HistorySync
+        start_history(token, token.articul_numbers, 2, None, None)
+        for _ in range(2):
+            HistorySync.objects.filter(token=token, due__isnull=False).update(due=timezone.now())
+            advance(token.pk)
+        job = HistorySync.objects.get(token=token)
+        check("durable WB funnel import", job.phase == "done" and job.returned > 0)
         # The persisted buyout amount must come from returned WB sales, not seeded values.
         yesterday = Statics.objects.get(token=token, article_number_WB="101", date=timezone.localdate() - timedelta(days=1))
         check("statistics persisted actual fractional buyouts", float(yesterday.buyouts_sum) == 3422)
         for mode in ("normal", "delayed", "empty", "blocked", "loading", "malformed"):
             control("scenario", {"seller": "9001", "html_mode": mode})
             try:
-                rows = parse_wb_dom_prices(seller_id="9001", article_ids=["101", "102"])
-            except WBDOMPageStateError:
-                check(f"Chromium detects {mode} HTML", mode in {"blocked", "loading", "malformed"})
+                rows = parse_wb_dom_prices(seller_id="9001", billing_token=token, article_ids=["101", "102"])
+            except WBDOMPageStateError as exc:
+                check(f"Chromium detects {mode} HTML ({exc.state})", exc.state == {
+                    "blocked": "wb_block_page", "loading": "wb_page_stuck_loading",
+                    "malformed": "wb_dom_not_ready",
+                }.get(mode))
             else:
                 check(f"Chromium parses {mode} HTML", (len(rows) == 2 and rows["101"]["price"] == 1000) if mode in {"normal", "delayed"} else mode == "empty" and rows == {})
         control("scenario", {"html_mode": "normal"})

@@ -1,0 +1,34 @@
+[
+  {
+    "label": "before",
+    "width": 1280,
+    "overflow": false,
+    "scope": "cropped public tariffs; anonymous successful bootstrap; fixed navigation hidden; baseline source rebuilt with current tooling; baseline c52af183e382b0881a52113fe26f75092022602f or current working tree",
+    "source_commit": "c52af183e382b0881a52113fe26f75092022602f",
+    "build_tooling": "Vite 7.3.8 / React 19.3.1 for both captures"
+  },
+  {
+    "label": "before",
+    "width": 360,
+    "overflow": false,
+    "scope": "cropped public tariffs; anonymous successful bootstrap; fixed navigation hidden; baseline source rebuilt with current tooling; baseline c52af183e382b0881a52113fe26f75092022602f or current working tree",
+    "source_commit": "c52af183e382b0881a52113fe26f75092022602f",
+    "build_tooling": "Vite 7.3.8 / React 19.3.1 for both captures"
+  },
+  {
+    "label": "after",
+    "width": 1280,
+    "overflow": false,
+    "scope": "cropped public tariffs; anonymous successful bootstrap; fixed navigation hidden; baseline source rebuilt with current tooling; baseline c52af183e382b0881a52113fe26f75092022602f or current working tree",
+    "source_commit": "3ca36642deeef4802008b9761ad07fcdc5390ffa",
+    "build_tooling": "Vite 7.3.8 / React 19.3.1 for both captures"
+  },
+  {
+    "label": "after",
+    "width": 360,
+    "overflow": false,
+    "scope": "cropped public tariffs; anonymous successful bootstrap; fixed navigation hidden; baseline source rebuilt with current tooling; baseline c52af183e382b0881a52113fe26f75092022602f or current working tree",
+    "source_commit": "3ca36642deeef4802008b9761ad07fcdc5390ffa",
+    "build_tooling": "Vite 7.3.8 / React 19.3.1 for both captures"
+  }
+]

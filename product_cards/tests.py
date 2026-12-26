@@ -14,6 +14,15 @@ from .services import get_product_card_history, record_product_card_snapshot, up
 
 class ProductCardHistoryTests(TestCase):
     def setUp(self):
+        # Media transport is mocked in this class. Production Basic quotas now
+        # have a 30-minute interval; transport tests must not share live slots.
+        # These tests inspect files and archive records behind mocked HTTP.
+        # Keep the isolated simulator active and its production guards intact.
+        self.enterContext(patch("product_cards.services.wb_download_url", side_effect=lambda url: url))
+        self.enterContext(patch("product_cards.services.wb_transport_url", side_effect=lambda url, value: url))
+        limiter = patch('product_cards.services.acquire_wb_api_slot')
+        limiter.start()
+        self.addCleanup(limiter.stop)
         self.user = User.objects.create_user(username="cards-history-user")
         self.token = UserWBToken.objects.create(
             user=self.user,
@@ -247,7 +256,9 @@ class ProductCardHistoryTests(TestCase):
         self.assertEqual(snapshot.data["video_s3_key"], version.file.name)
         self.assertEqual(version.size, len(b"video-content"))
         self.assertEqual(version.status, "stored")
-        get_mock.assert_called_once_with(card["video"], stream=True, timeout=(10, 60))
+        from common.wb_transport import simulator_url
+        get_mock.assert_called_once_with(card["video"], stream=True, timeout=(10, 60),
+                                         **({"allow_redirects": False} if simulator_url() else {}))
         response.close.assert_called_once()
 
     @patch("product_cards.services.requests.post")

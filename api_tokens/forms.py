@@ -2,6 +2,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from api_tokens.models import UserWBToken
 from common.wb_api import normalize_wb_token_value
+from api_tokens.security import token_fingerprint
 
 
 class UserWbAPITokenForm(forms.Form):
@@ -23,7 +24,7 @@ class UserWbAPITokenForm(forms.Form):
     has_jem = forms.BooleanField(
         label='У меня есть подписка «Джем»',
         required=False,
-        help_text='Если подписки нет — соберем воронку только за последнюю неделю. Если есть - за месяц.'
+        help_text='При подключении без «Джема» загружаем 7 завершённых дней, до 1 000 товаров за запрос. С «Джемом» запрашиваем отчёт за 30 дней.'
     )
 
     def clean_api_token_wb(self):
@@ -72,8 +73,7 @@ class UserWbAPITokenEditForm(forms.Form):
         
         if self.token_instance and self.token_instance.user:
             # Проверяем, не используется ли уже этот токен у других активных токенов пользователя
-            import hashlib
-            token_hash = hashlib.sha256(api_token_wb.encode()).hexdigest()
+            token_hash = token_fingerprint(api_token_wb)
             
             existing_tokens = UserWBToken.objects.filter(
                 user=self.token_instance.user,

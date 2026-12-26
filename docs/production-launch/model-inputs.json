@@ -1,0 +1,147 @@
+{
+  "as_of": "2026-12-17",
+  "status": "ASSUMPTIONS_NOT_INVOICES",
+  "unknowns": [
+    "Фактические счета",
+    "Цена доступа GlaDO к WB API",
+    "Региональная ставка и НДС ИП, совокупный доход по всем видам деятельности",
+    "Трафик и успешность на оплачиваемом прокси",
+    "Нагрузка production и поддержка реальных клиентов"
+  ],
+  "currency": "RUB",
+  "tax_model": "owner_confirmed_IP_USN_income_no_employees",
+  "tax_year": 2027,
+  "ip_fixed_insurance_annual_rub": 61154,
+  "ip_additional_insurance_threshold_rub": 300000,
+  "ip_additional_insurance_rate": 0.01,
+  "ip_additional_insurance_cap_rub": 342923,
+  "vat_review_threshold_rub": 15000000,
+  "vat_scenarios": {
+    "exemption_eligibility_unverified": 0,
+    "special_5_hypothesis": 0.05
+  },
+  "owner_compensation_mode": "residual_after_business_expenses_no_imputed_salary_or_personal_funding",
+  "revenue_tax_rate": 0.06,
+  "acquiring_rate": 0.03,
+  "discount_rate": 0,
+  "refund_rate": 0.03,
+  "monthly_churn_rate": 0.05,
+  "acquisition_cost_per_customer": 500,
+  "fixed_costs_rub": {
+    "hosting": 10760,
+    "offsite_backups": 79,
+    "mail": 800,
+    "domain": 150,
+    "accounting": 1500,
+    "media_storage": 79,
+    "fixed_proxy_package": 0,
+    "incident_reserve": 1000,
+    "wb_api_unconfirmed_excluded": 0,
+    "ai_unused": 0,
+    "development_tools": 0,
+    "ci_registry": 0,
+    "public_ipv4_reserve": 150
+  },
+  "infrastructure_steps": [
+    {
+      "after_customers": 50,
+      "monthly_rub": 5000
+    },
+    {
+      "after_customers": 200,
+      "monthly_rub": 15000
+    },
+    {
+      "after_customers": 500,
+      "monthly_rub": 30000
+    }
+  ],
+  "plan_mix": {
+    "beginner": 0.75,
+    "advanced": 0.25
+  },
+  "per_customer_other_cost_rub": {
+    "beginner": 55,
+    "advanced": 160
+  },
+  "usage_profiles": {
+    "light": 0.1,
+    "normal": 0.4,
+    "p95_hypothesis": 0.8,
+    "maximum": 1
+  },
+  "proxy_rub_per_gb": 315,
+  "proxy_mb_per_attempt": 3,
+  "parser_budget_reserve_rub_per_attempt": 20,
+  "browser_seconds_per_attempt": 60,
+  "proxy_fixed_package_is_additional_fallback": true,
+  "free_trials_per_month": 10,
+  "owner_weekly_hours": 40,
+  "owner_base_weekly_hours": {
+    "operations": 6,
+    "development": 12,
+    "sales": 6
+  },
+  "owner_support_weekly_hours": 8,
+  "owner_emergency_weekly_hours": 8,
+  "owner_work_weeks_per_year": 48,
+  "support_minutes_per_customer": 8,
+  "support_minutes_per_trial": 15,
+  "unquoted_cost_per_account_rub": [0, 100, 300, 1000],
+  "initial_cash_rub": 0,
+  "one_off_transition_rub": 0,
+  "new_customers_per_month": [
+    5,
+    5,
+    10,
+    10,
+    15,
+    15,
+    20,
+    20,
+    20,
+    20,
+    20,
+    20
+  ],
+  "seasonality": [
+    0.8,
+    0.8,
+    0.9,
+    1,
+    1,
+    1,
+    0.8,
+    0.9,
+    1,
+    1.1,
+    1.2,
+    1.1
+  ],
+  "scenarios": {
+    "base": {
+      "fixed_multiplier": 1,
+      "proxy_multiplier": 1,
+      "traffic_multiplier": 1,
+      "support_multiplier": 1,
+      "refund_rate": 0.03,
+      "success_rate": 0.9
+    },
+    "adverse": {
+      "fixed_multiplier": 1.3,
+      "proxy_multiplier": 1.5,
+      "traffic_multiplier": 2,
+      "support_multiplier": 2,
+      "refund_rate": 0.08,
+      "success_rate": 0.6
+    },
+    "emergency": {
+      "fixed_multiplier": 1.6,
+      "proxy_multiplier": 2,
+      "traffic_multiplier": 6,
+      "support_multiplier": 4,
+      "refund_rate": 0.15,
+      "success_rate": 0.2
+    }
+  }
+}

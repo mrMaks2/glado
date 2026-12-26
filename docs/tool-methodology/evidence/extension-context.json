@@ -1,0 +1,24 @@
+[
+  {
+    "version": "before",
+    "source": "3ca36642deeef4802008b9761ad07fcdc5390ffa",
+    "browser": "160.0.8195.19",
+    "initial_url": "https://glado.systems/products/123456",
+    "expected_after_navigation": "https://glado.systems/products/987654",
+    "actual_after_navigation": "https://glado.systems/products/123456",
+    "context_updated": false,
+    "link_removed_outside_product": false,
+    "scope": "native MV3 content script, intercepted synthetic WB HTML; no live WB data"
+  },
+  {
+    "version": "after",
+    "source": "working tree",
+    "browser": "160.0.8195.19",
+    "initial_url": "https://glado.systems/products/123456",
+    "expected_after_navigation": "https://glado.systems/products/987654",
+    "actual_after_navigation": "https://glado.systems/products/987654",
+    "context_updated": true,
+    "link_removed_outside_product": true,
+    "scope": "native MV3 content script, intercepted synthetic WB HTML; no live WB data"
+  }
+]

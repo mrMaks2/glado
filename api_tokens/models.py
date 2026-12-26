@@ -1,10 +1,16 @@
+from datetime import timedelta
+
 from django.db import models
+from django.db.models import Q
 from django.core.exceptions import ValidationError
 from encrypted_model_fields.fields import EncryptedCharField
 from accounts.models import User
 from django.utils import timezone
-from datetime import timedelta
 from accounts.entitlements import plan_limit
+from .security import token_fingerprint
+
+
+TOKEN_RETENTION_DAYS = 7
 
 
 class UserWBTokenManager(models.Manager):
@@ -15,28 +21,14 @@ class UserWBTokenManager(models.Manager):
             queryset = queryset.filter(user=user)
         return queryset
     
-    def get_deleted_tokens(self, user=None):
-        """Получить удаленные токены (все или для конкретного пользователя)"""
-        queryset = self.filter(deleted_at__isnull=False)
-        if user:
-            queryset = queryset.filter(user=user)
-        return queryset
-    
     def active(self):
         """Активные токены (для использования в цепочках запросов)"""
         return self.filter(deleted_at__isnull=True)
-    
-    def deleted(self):
-        """Удаленные токены (для использования в цепочках запросов)"""
-        return self.filter(deleted_at__isnull=False)
 
 
 class UserWBToken(models.Model):
     TOKEN_TYPE_CHOICES = [
         ("basic", "Basic Token"),
-        ("test", "Test Token"),
-        ("personal", "Personal Token"),
-        ("service", "Service Token"),
         ("unknown", "Не определён"),
     ]
     INITIAL_SYNC_STATUS_CHOICES = [
@@ -54,7 +46,7 @@ class UserWBToken(models.Model):
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='Дата и время создания записи')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='Дата и время изменения записи')
     deleted_at = models.DateTimeField(null=True, blank=True, verbose_name='Дата и время удаления')
-    token_hash = models.CharField(max_length=64, unique=True, verbose_name='Хэш токена')
+    token_hash = models.CharField(max_length=64, verbose_name='Хэш токена')
     has_jem = models.BooleanField(default=False, verbose_name='Подписка "Джем" активна')
     seller_id = models.CharField(max_length=64, blank=True, default='', db_index=True, verbose_name='WB seller ID')
     articles_synced_at = models.DateTimeField(null=True, blank=True, verbose_name="Дата синхронизации товаров")
@@ -84,7 +76,6 @@ class UserWBToken(models.Model):
     objects = UserWBTokenManager()  # Кастомный менеджер
 
     class Meta:
-        unique_together = ['user', 'token_name']
         verbose_name = 'WB API Токен'
         verbose_name_plural = 'WB API Токены'
 
@@ -94,12 +85,25 @@ class UserWBToken(models.Model):
             models.Index(fields=['deleted_at']),
             models.Index(fields=['token_hash']),
         ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'token_name'],
+                condition=Q(deleted_at__isnull=True),
+                name='unique_active_wb_token_name',
+            ),
+            models.UniqueConstraint(
+                fields=['token_hash'],
+                condition=Q(deleted_at__isnull=True),
+                name='unique_active_wb_token_hash',
+            ),
+        ]
 
     def save(self, *args, **kwargs):
-        # Генерируем хэш токена перед сохранением
-        if self.wb_api_token and not self.token_hash:
-            import hashlib
-            self.token_hash = hashlib.sha256(self.wb_api_token.encode()).hexdigest()
+        # Store only a keyed, non-reversible fingerprint for equality checks.
+        if self.wb_api_token:
+            fingerprint = token_fingerprint(self.wb_api_token)
+            if self.token_hash != fingerprint:
+                self.token_hash = fingerprint
         
         # Проверяем количество активных токенов пользователя
         if self.user_id:
@@ -107,7 +111,7 @@ class UserWBToken(models.Model):
             
             # Direct model creation is used by imports/tests before billing is
             # attached; the API still requires an active entitlement.
-            allowed_tokens = plan_limit(self.user, "wb_cabinets", default=1)
+            allowed_tokens = plan_limit(self.user, "wb_cabinets", default=1, own_subscription=True)
             if allowed_tokens is not None:
                 if self.pk is None and active_tokens_count >= allowed_tokens:
                     raise ValidationError(f'Лимит кабинетов для текущего тарифа: {allowed_tokens}')
@@ -117,32 +121,35 @@ class UserWBToken(models.Model):
         super().save(*args, **kwargs)
 
     def delete(self, soft_delete=True, *args, **kwargs):
-        """Переопределяем удаление для мягкого удаления"""
+        """Soft-delete for seven days; cleanup removes it permanently afterwards."""
         if soft_delete:
-            self.deleted_at = timezone.now()
+            now = timezone.now()
+            self.deleted_at = now
             self.is_active = False
-            self.save()
+            update_fields = ['deleted_at', 'is_active', 'updated_at']
+            if self.initial_sync_status in {'pending', 'running'}:
+                self.initial_sync_status = 'failed'
+                self.initial_sync_error = 'Синхронизация остановлена: кабинет отключён.'
+                self.initial_sync_completed_at = now
+                update_fields.extend(['initial_sync_status', 'initial_sync_error', 'initial_sync_completed_at'])
+            self.save(update_fields=update_fields)
         else:
-            # Полное удаление
             super().delete(*args, **kwargs)
 
     def restore(self):
-        """Восстановление токена"""
+        if not self.deleted_at:
+            return self
+        if self.deleted_at <= timezone.now() - timedelta(days=TOKEN_RETENTION_DAYS):
+            raise ValidationError("Срок восстановления токена истёк. Подключите новый WB API токен.")
         self.deleted_at = None
         self.is_active = True
-        self.save()
-
-    def is_expired(self):
-        """Проверяет, истекла ли неделя с момента удаления"""
-        if self.deleted_at:
-            return timezone.now() > self.deleted_at + timedelta(days=7)
-        return False
+        self.save(update_fields=['deleted_at', 'is_active', 'updated_at'])
+        return self
 
     @classmethod
     def find_by_token_value(cls, token_value):
-        """Поиск токена по значению (через хэш)"""
-        import hashlib
-        token_hash = hashlib.sha256(token_value.encode()).hexdigest()
+        """Поиск токена по его non-reversible fingerprint."""
+        token_hash = token_fingerprint(token_value)
         return cls.objects.filter(token_hash=token_hash).first()
 
     def __str__(self):

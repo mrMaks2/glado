@@ -16,7 +16,7 @@ app.conf.broker_connection_retry_on_startup = True
 app.conf.broker_connection_retry = True
 app.conf.broker_connection_max_retries = 100
 app.conf.broker_transport_options = {
-    'visibility_timeout': 7200,  # 1 hour
+    'visibility_timeout': 7200,  # 2 hours
     'socket_keepalive': True,
     'socket_timeout': 60,
     'retry_on_timeout': True,
@@ -53,11 +53,11 @@ app.conf.update(
         'payments.tasks.*': {'queue': 'api'},
         'statistics_app.tasks.*': {'queue': 'stats'},
         'leftovers.tasks.*': {'queue': 'long'},
-        'price_tools.tasks.*': {'queue': 'browser'},
+        'price_tools.tasks.*': {'queue': 'automation'},
         'promotion_tools.tasks.*': {'queue': 'automation'},
         'feedback_tools.tasks.*': {'queue': 'automation'},
-        'ab_tests.tasks.*': {'queue': 'browser'},
-        'search_tools.tasks.*': {'queue': 'browser'},
+        'ab_tests.tasks.*': {'queue': 'automation'},
+        'search_tools.tasks.*': {'queue': 'automation'},
         'support_chat.tasks.*': {'queue': 'api'},
     },
     task_annotations={

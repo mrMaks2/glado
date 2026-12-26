@@ -24,12 +24,16 @@ key first and the old key second. Verify and re-encrypt without printing values:
 
 ```shell
 python manage.py rotate_token_encryption --dry-run
-python manage.py rotate_token_encryption
+python manage.py rotate_token_encryption --apply --acknowledge-maintenance --expect-database <exact_database_name>
 ```
 
-After a verified backup and a successful deployment, remove the old key from
-the ring and run the dry-run command again. Keep rollback material in the secret
-manager, not in the repository or a source archive.
+Stop web, worker, beat and other token writers for the entire apply transaction.
+The command reads raw ciphertext, validates SHA-256 token hashes and rolls back
+every update if any row fails, including soft-deleted records. A dry run performs
+no writes. After a successful rotation run `--verify-primary`, remove the old key,
+restart all processes and run `--verify-primary` again with only the new key.
+Keep separately protected backup decryption material for the backup retention
+period. See [the concrete incident and approval scope](docs/commercial/KEY_ROTATION.md).
 
 ## PostgreSQL backup and restore checks
 

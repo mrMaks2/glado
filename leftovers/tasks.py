@@ -1,5 +1,7 @@
 import datetime
 from celery import shared_task
+from common.wb_transport import wb_access
+from .warehouse import ReportError, ReportPending, load_report
 import logging
 from statistics_app.tasks import make_async_request
 from api_tokens.models import UserWBToken
@@ -12,39 +14,10 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('leftovers.tasks')
 
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders'
-url_supplier_stocks = 'https://statistics-api.wildberries.ru/api/v1/supplier/stocks'
-url_wb_warehouses_inventory = 'https://seller-analytics-api.wildberries.ru/api/analytics/v1/stocks-report/wb-warehouses'
-WB_WAREHOUSES_REPORT_LIMIT = 250000
-WB_WAREHOUSES_REPORT_MAX_PAGES = 5
-WB_WAREHOUSES_REPORT_PAGE_DELAY_SECONDS = 20
 
 
 def _is_demo_jwt(jwt_token):
     return str(jwt_token or '').startswith('demo-wb-token')
-
-
-def _to_int_list(values, limit=None):
-    result = []
-    for value in values or []:
-        try:
-            int_value = int(value)
-        except (TypeError, ValueError):
-            continue
-        if int_value <= 0:
-            continue
-        result.append(int_value)
-        if limit and len(result) >= limit:
-            break
-    return result
-
-
-def _item_nm_id(item):
-    if not isinstance(item, dict):
-        return None
-    try:
-        return int(item.get('nmId') or item.get('nmID') or 0)
-    except (TypeError, ValueError):
-        return None
 
 
 def _demo_stocks_data():
@@ -116,19 +89,6 @@ def _demo_orders_data(date_from_str):
                 })
     return rows
 
-# Асинхронная версия функции получения токена
-@sync_to_async
-def get_jwt_token_by_cab_num_async(cab_num):
-    """
-    Асинхронно получает JWT токен по ID токена из базы данных
-    """
-    try:
-        token_obj = UserWBToken.objects.select_related('user').get(id=cab_num, is_active=True)
-        return token_obj.wb_api_token
-    except UserWBToken.DoesNotExist:
-        logger.error(f"Токен с ID {cab_num} не найден или не активен")
-        return None
-
 @sync_to_async
 def get_leftovers_token_context_async(cab_num):
     try:
@@ -139,382 +99,70 @@ def get_leftovers_token_context_async(cab_num):
         return None, []
 
 
-def _extract_task_id(response_data):
-    if not isinstance(response_data, dict):
-        return None
-    data = response_data.get('data') or {}
-    return data.get('taskId') or data.get('id') or response_data.get('taskId') or response_data.get('id')
-
-def _extract_task_status(response_data):
-    if not isinstance(response_data, dict):
-        return None
-    data = response_data.get('data') or {}
-    return (data.get('status') or response_data.get('status') or '').lower()
-
-def _normalize_warehouse_remains_rows(report_rows):
-    """
-    Adapts the current warehouse_remains report to the old supplier/stocks row
-    shape used by the existing leftovers tables.
-    """
-    if not isinstance(report_rows, list):
-        return []
-
-    normalized = []
-    for item in report_rows:
-        if not isinstance(item, dict):
-            continue
-
-        warehouses = item.get('warehouses')
-        if not isinstance(warehouses, list):
-            nm_id = item.get('nmId') or item.get('nmID')
-            warehouse_name = (
-                item.get('warehouseName')
-                or item.get('warehouse')
-                or item.get('warehouse_name')
-                or item.get('officeName')
-                or item.get('office')
-                or ''
-            )
-            quantity = (
-                item.get('quantity')
-                or item.get('quantityFull')
-                or item.get('qty')
-                or item.get('stock')
-                or item.get('stocks')
-                or 0
-            )
-            normalized.append({
-                'warehouseName': warehouse_name,
-                'supplierArticle': item.get('supplierArticle') or item.get('vendorCode') or '',
-                'nmId': nm_id,
-                'barcode': item.get('barcode') or '',
-                'quantity': quantity,
-                'quantityFull': quantity,
-                'category': item.get('category') or item.get('subjectName') or item.get('subject') or '',
-                'subject': item.get('subject') or item.get('subjectName') or item.get('category') or '',
-                'brand': item.get('brand') or '',
-                'techSize': item.get('techSize') or item.get('size') or '',
-            })
-            continue
-
-        nm_id = item.get('nmId') or item.get('nmID')
-        supplier_article = item.get('vendorCode') or item.get('supplierArticle') or ''
-        subject = item.get('subjectName') or item.get('subject') or ''
-        category = item.get('category') or subject
-        brand = item.get('brand') or ''
-        barcode = item.get('barcode') or ''
-        tech_size = item.get('techSize') or ''
-
-        for warehouse in warehouses:
-            if not isinstance(warehouse, dict):
-                continue
-            warehouse_name = warehouse.get('warehouseName') or ''
-            quantity = warehouse.get('quantity', 0) or 0
-            normalized.append({
-                'warehouseName': warehouse_name,
-                'supplierArticle': supplier_article,
-                'nmId': nm_id,
-                'barcode': barcode,
-                'quantity': quantity,
-                'quantityFull': quantity,
-                'category': category,
-                'subject': subject,
-                'brand': brand,
-                'techSize': tech_size,
-            })
-
-    return normalized
-
-def _extract_warehouse_report_rows(response_data):
-    if isinstance(response_data, dict):
-        data = response_data.get('data')
-        if isinstance(data, dict):
-            return data.get('items') or data.get('report') or []
-        if isinstance(data, list):
-            return data
-        return response_data.get('items') or response_data.get('report') or []
-    return response_data or []
-
-
-async def _load_warehouse_remains_data(headers, cab_num, date_from_str, nm_ids=None):
-    """
-    Loads the current WB warehouses inventory report and adapts it to the
-    historical row shape consumed by the existing leftovers tables.
-    """
-    nm_ids = _to_int_list(nm_ids, limit=1000)
-    report_rows = []
-
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90)) as session:
-        for page in range(WB_WAREHOUSES_REPORT_MAX_PAGES):
-            offset = page * WB_WAREHOUSES_REPORT_LIMIT
-            payload = {
-                'nmIds': nm_ids,
-                'chrtIds': [],
-                'limit': WB_WAREHOUSES_REPORT_LIMIT,
-                'offset': offset,
-            }
-            logger.info(
-                "WB stocks-report/wb-warehouses POST for cabinet %s, offset %s, nmIds %s",
-                cab_num,
-                offset,
-                len(nm_ids),
-            )
-            response_data = await make_async_request(
-                session,
-                url_wb_warehouses_inventory,
-                method='POST',
-                headers=headers,
-                data=payload,
-                max_retries=3,
-            )
-            if response_data is None:
-                logger.warning(
-                    "WB stocks-report/wb-warehouses POST failed for cabinet %s, falling back to supplier/stocks",
-                    cab_num,
-                )
-                return await _load_supplier_stocks_data(headers, cab_num, date_from_str, nm_ids)
-
-            page_rows = _extract_warehouse_report_rows(response_data)
-            if not isinstance(page_rows, list):
-                logger.warning("WB stocks report response has unexpected shape for cabinet %s, falling back to supplier/stocks", cab_num)
-                return await _load_supplier_stocks_data(headers, cab_num, date_from_str, nm_ids)
-
-            report_rows.extend(page_rows)
-            if len(page_rows) < WB_WAREHOUSES_REPORT_LIMIT:
-                break
-
-            await asyncio.sleep(WB_WAREHOUSES_REPORT_PAGE_DELAY_SECONDS)
-
-    normalized_rows = _normalize_warehouse_remains_rows(report_rows)
-    if not normalized_rows:
-        logger.warning(
-            "WB stocks-report/wb-warehouses returned 0 normalized rows for cabinet %s, falling back to supplier/stocks",
-            cab_num,
-        )
-        return await _load_supplier_stocks_data(headers, cab_num, date_from_str, nm_ids)
-
-    logger.info(f"WB updated stocks report loaded for cabinet {cab_num}: {len(normalized_rows)} normalized rows")
-    return normalized_rows
-
-
-async def _load_supplier_stocks_data(headers, cab_num, date_from_str, nm_ids=None):
-    nm_ids = set(_to_int_list(nm_ids))
-    all_stocks_data = []
-    last_change_date = date_from_str
-    request_count = 0
-    max_requests = 10
-
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90)) as session:
-        while request_count < max_requests:
-            request_count += 1
-            params = {"dateFrom": last_change_date}
-            logger.info("WB supplier/stocks GET for cabinet %s, request %s, dateFrom %s", cab_num, request_count, last_change_date)
-            stocks_batch = await make_async_request(
-                session,
-                url=url_supplier_stocks,
-                method='GET',
-                headers=headers,
-                params=params,
-                max_retries=3,
-            )
-            if stocks_batch is None:
-                logger.warning("WB supplier/stocks failed for cabinet %s on request %s", cab_num, request_count)
-                break
-            if not isinstance(stocks_batch, list) or not stocks_batch:
-                break
-
-            if nm_ids:
-                filtered_batch = [
-                    item for item in stocks_batch
-                    if _item_nm_id(item) in nm_ids
-                ]
-            else:
-                filtered_batch = stocks_batch
-            logger.info(
-                "WB supplier/stocks batch for cabinet %s: %s raw rows, %s rows after nmIds filter",
-                cab_num,
-                len(stocks_batch),
-                len(filtered_batch),
-            )
-            all_stocks_data.extend(filtered_batch)
-
-            if len(stocks_batch) < 100000:
-                break
-
-            last_record = stocks_batch[-1]
-            last_change_date = last_record.get('lastChangeDate', '')
-            if not last_change_date:
-                break
-            await asyncio.sleep(1)
-
-    logger.info("WB supplier/stocks loaded for cabinet %s: %s rows", cab_num, len(all_stocks_data))
-    return all_stocks_data
-    
-@shared_task(bind=True, max_retries=3, default_retry_delay=300)
-def get_cluster_stocks_data_async(self, cab_num):
-    """
-    Асинхронная задача для получения данных об остатках по кластерам
-    """
+@sync_to_async
+def get_stocks_data(cab_num, date_from_str):
+    # The WB warehouse report is a current snapshot, not a time series.
     try:
-        # Автоматически рассчитываем даты: с 14 дней назад по вчера
-        today = datetime.datetime.now().date()
-        date_from = today - datetime.timedelta(days=365)
-        date_from_str = date_from.strftime('%Y-%m-%d')
-        
-        logger.info(f"Асинхронное получение остатков по кластерам для кабинета {cab_num} с {date_from_str}")
-        
-        stocks_data = asyncio.run(get_stocks_data(cab_num, date_from_str))
-        logger.info(f"Успешно получено {len(stocks_data)} записей об остатках для кластеров")
-        return stocks_data
-        
-    except Exception as exc:
-        logger.error(f"Ошибка в асинхронной задаче получения остатков по кластерам: {exc}")
-        if self.request.retries < self.max_retries:
-            raise self.retry(exc=exc)
-        return []
+        token = UserWBToken.objects.select_related("user").get(pk=cab_num, is_active=True)
+    except UserWBToken.DoesNotExist:
+        raise ReportError("Кабинет отключён или недоступен.") from None
+    if _is_demo_jwt(token.wb_api_token):
+        return _demo_stocks_data()
 
-@shared_task(bind=True, max_retries=3, default_retry_delay=300)
-def get_turnover_data_async(self, cab_num):
-    """
-    Асинхронная задача для получения данных об оборачиваемости
-    """
-    try:
-        # Автоматически рассчитываем даты: с 14 дней назад по вчера
-        today = datetime.datetime.now().date()
-        date_from = today - datetime.timedelta(days=14)
-        date_from_str = date_from.strftime('%Y-%m-%d')
-        
-        logger.info(f"Асинхронное получение данных для оборачиваемости кабинета {cab_num}")
-        
-        # Получаем оба типа данных
-        stocks_data = asyncio.run(get_stocks_data(cab_num, date_from_str))
-        orders_data = asyncio.run(get_orders_data(cab_num, date_from_str))
-        
-        logger.info(f"Для оборачиваемости получено: {len(stocks_data)} остатков, {len(orders_data)} заказов")
-        
-        return {
-            'stocks_data': stocks_data,
-            'orders_data': orders_data
-        }
-        
-    except Exception as exc:
-        logger.error(f"Ошибка в асинхронной задаче получения оборачиваемости: {exc}")
-        if self.request.retries < self.max_retries:
-            raise self.retry(exc=exc)
-        return {'stocks_data': [], 'orders_data': []}
-
-@shared_task(bind=True, max_retries=3, default_retry_delay=300)
-def get_stocks_data_async(self, cab_num):
-    """
-    Асинхронная задача для получения данных об остатках
-    """
-    try:
-        # Автоматически рассчитываем даты: с 14 дней назад по вчера
-        today = datetime.datetime.now().date()
-        date_from = today - datetime.timedelta(days=365)
-        date_from_str = date_from.strftime('%Y-%m-%d')
-        
-        logger.info(f"Асинхронное получение остатков для кабинета {cab_num} с {date_from_str}")
-        
-        stocks_data = asyncio.run(get_stocks_data(cab_num, date_from_str))
-        logger.info(f"Успешно получено {len(stocks_data)} записей об остатках")
-        return stocks_data
-        
-    except Exception as exc:
-        logger.error(f"Ошибка в асинхронной задаче получения остатков: {exc}")
-        if self.request.retries < self.max_retries:
-            raise self.retry(exc=exc)
-        return []
-
-@shared_task(bind=True, max_retries=3, default_retry_delay=300)
-def get_orders_data_async(self, cab_num):
-    """
-    Асинхронная задача для получения данных о заказах
-    """
-    try:
-        # Автоматически рассчитываем даты: с 14 дней назад по вчера
-        today = datetime.datetime.now().date()
-        date_from = today - datetime.timedelta(days=14)
-        date_from_str = date_from.strftime('%Y-%m-%d')
-        
-        logger.info(f"Асинхронное получение заказов для кабинета {cab_num} с {date_from_str}")
-        
-        orders_data = asyncio.run(get_orders_data(cab_num, date_from_str))
-        logger.info(f"Успешно получено {len(orders_data)} записей о заказах")
-        return orders_data
-        
-    except Exception as exc:
-        logger.error(f"Ошибка в асинхронной задаче получения заказов: {exc}")
-        if self.request.retries < self.max_retries:
-            raise self.retry(exc=exc)
-        return []
-
-@shared_task(bind=True, max_retries=3, default_retry_delay=300)
-def get_needs_data_async(self, cab_num, min_residual=50, period_multiplier=1):
-    """
-    Асинхронная задача для получения данных о потребностях (остатки + заказы)
-    с поддержкой параметров минимального остатка и периода
-    """
-    try:
-        # Автоматически рассчитываем даты: с 14 дней назад по вчера
-        today = datetime.datetime.now().date()
-        date_from = today - datetime.timedelta(days=14)
-        date_from_str = date_from.strftime('%Y-%m-%d')
-        
-        logger.info(f"Асинхронное получение данных для потребностей кабинета {cab_num}, мин.остаток: {min_residual}, период: {period_multiplier}")
-        
-        # Получаем оба типа данных
-        stocks_data = asyncio.run(get_stocks_data(cab_num, date_from_str))
-        orders_data = asyncio.run(get_orders_data(cab_num, date_from_str))
-        
-        logger.info(f"Для потребностей получено: {len(stocks_data)} остатков, {len(orders_data)} заказов")
-        
-        return {
-            'stocks_data': stocks_data,
-            'orders_data': orders_data,
-            'min_residual': min_residual,
-            'period_multiplier': period_multiplier
-        }
-        
-    except Exception as exc:
-        logger.error(f"Ошибка в асинхронной задаче получения потребностей: {exc}")
-        if self.request.retries < self.max_retries:
-            raise self.retry(exc=exc)
-        return {'stocks_data': [], 'orders_data': [], 'min_residual': min_residual, 'period_multiplier': period_multiplier}
-
-async def get_stocks_data(cab_num, date_from_str):
-    """
-    Асинхронная версия получения остатков
-    """
-    try:
-        logger.info(f"Получение остатков для кабинета {cab_num}")
-        
-        # Получаем JWT токен из базы данных асинхронно
-        jwt_token, nm_ids = await get_leftovers_token_context_async(cab_num)
-        if not jwt_token:
-            logger.error(f"Не удалось получить JWT токен для кабинета {cab_num}")
-            return []
-
-        if _is_demo_jwt(jwt_token):
-            logger.info(f"Возвращаем demo-остатки для кабинета {cab_num}")
-            return _demo_stocks_data()
-        
-        headers = {'Authorization': jwt_token}
-        rows = await _load_warehouse_remains_data(headers, cab_num, date_from_str, nm_ids)
+    def capture(rows, received):
         try:
-            await capture_loaded_stock_snapshots(cab_num, rows)
+            record_stock_snapshots(token, rows, captured_at=received)
         except Exception:
             logger.exception("Could not persist stock snapshots for cabinet %s", cab_num)
-        return rows
-        
-    except Exception as exc:
-        logger.error(f"Ошибка при получении остатков: {exc}")
-        return []
 
-@sync_to_async
-def capture_loaded_stock_snapshots(cab_num, rows):
-    token = UserWBToken.objects.get(pk=cab_num)
-    return record_stock_snapshots(token, rows)
+    return load_report(token.wb_api_token, cab_num, normalized_article_ids(token), on_download=capture)
+
+
+def _stock_report(task, cab_num, *, orders=False):
+    start = (datetime.date.today() - datetime.timedelta(days=14)).isoformat()
+    try:
+        stocks = asyncio.run(get_stocks_data(cab_num, start))
+    except ReportPending as pending:
+        if task.request.retries >= 9:
+            raise ReportError("Отчёт WB ещё не готов. Повторите запрос позже.") from None
+        raise task.retry(countdown=pending.args[0], max_retries=9)
+    if not orders:
+        return stocks
+    from .views import unmapped_stock
+    if unmapped_stock(stocks):
+        raise ReportError("WB объединил часть складов. Для регионального расчёта не хватает разбивки. "
+                          "Откройте «Остатки по складам» или укажите запас в плане закупки.")
+    order_rows = asyncio.run(get_orders_data(cab_num, start))
+    if {str(row.get("nmId")) for row in order_rows} - {str(row["nmId"]) for row in stocks}:
+        raise ReportError("Нет остатков по части заказанных товаров. Сверьте складской отчёт.")
+    return {"stocks_data": stocks, "orders_data": order_rows}
+
+
+@shared_task(bind=True)
+def get_cluster_stocks_data_async(self, cab_num):
+    return _stock_report(self, cab_num)
+
+
+@shared_task(bind=True)
+def get_turnover_data_async(self, cab_num):
+    return _stock_report(self, cab_num, orders=True)
+
+
+@shared_task(bind=True)
+def get_stocks_data_async(self, cab_num):
+    return _stock_report(self, cab_num)
+
+
+@shared_task(bind=True)
+def get_orders_data_async(self, cab_num):
+    start = (datetime.date.today() - datetime.timedelta(days=14)).isoformat()
+    return asyncio.run(get_orders_data(cab_num, start))
+
+
+@shared_task(bind=True)
+def get_needs_data_async(self, cab_num, min_residual=50, period_multiplier=1):
+    return {**_stock_report(self, cab_num, orders=True),
+            "min_residual": min_residual, "period_multiplier": period_multiplier}
 
 
 async def get_orders_data(cab_num, date_from_str):
@@ -525,15 +173,18 @@ async def get_orders_data(cab_num, date_from_str):
         logger.info(f"Получение заказов для кабинета {cab_num}")
 
         # Получаем JWT токен из базы данных асинхронно
-        jwt_token = await get_jwt_token_by_cab_num_async(cab_num)
+        jwt_token, nm_ids = await get_leftovers_token_context_async(cab_num)
         if not jwt_token:
             logger.error(f"Не удалось получить JWT токен для кабинета {cab_num}")
-            return []
+            raise ReportError("Кабинет недоступен.")
 
         if _is_demo_jwt(jwt_token):
             logger.info(f"Возвращаем demo-заказы для кабинета {cab_num}")
             return _demo_orders_data(date_from_str)
         
+        if not wb_access():
+            raise ReportError("Чтение WB отключено.")
+        allowed = set(map(str, nm_ids))
         headers = {'Authorization': jwt_token}
         
         all_orders_data = []
@@ -558,46 +209,21 @@ async def get_orders_data(cab_num, date_from_str):
                     method='GET',
                     headers=headers,
                     params=params,
-                    max_retries=10
+                    max_retries=1
                 )
                 
-                # make_async_request возвращает данные напрямую или None при ошибке
-                if orders_batch is None:
-                    logger.warning(f"Ошибка при получении заказов (запрос {request_count})")
-                    break
-                
-                if not orders_batch or not isinstance(orders_batch, list):
-                    logger.info("Получен пустой ответ или все данные выгружены")
-                    break
-                
-                if len(orders_batch) == 0:
-                    logger.info("Получен пустой массив - все заказы выгружены")
-                    break
-                
-                logger.info(f"Получено {len(orders_batch)} записей о заказах в батче {request_count}")
-                all_orders_data.extend(orders_batch)
-                
-                # Если получено меньше записей, значит это последний батч
+                if not isinstance(orders_batch, list):
+                    raise ReportError("WB не вернул заказы. Проверьте права и лимит категории «Статистика».")
+                all_orders_data.extend(row for row in orders_batch if str(row.get("nmId")) in allowed)
                 if len(orders_batch) < 50000:
-                    logger.info(f"Получен последний батч ({len(orders_batch)} записей)")
-                    break
-                
-                # Получаем последнюю дату изменения для следующего запроса
-                last_record = orders_batch[-1]
-                last_change_date = last_record.get('lastChangeDate', '')
-                
+                    return all_orders_data
+                last_change_date = orders_batch[-1].get("lastChangeDate")
                 if not last_change_date:
-                    logger.warning("Не удалось получить lastChangeDate из последней записи")
                     break
-                
-                logger.info(f"Следующий запрос с lastChangeDate: {last_change_date}")
-                
-                # Задержка между запросами
                 await asyncio.sleep(1)
-        
-        logger.info(f"Всего получено {len(all_orders_data)} записей о заказах для кабинета {cab_num}")
-        return all_orders_data
-        
-    except Exception as exc:
-        logger.error(f"Ошибка при получении заказов: {exc}")
-        return []
+        raise ReportError("Выгрузка заказов неполная. Повторите запрос позже.")
+    except ReportError:
+        raise
+    except Exception:
+        logger.exception("Failed to load orders for cabinet %s", cab_num)
+        raise ReportError("Не удалось получить заказы WB. Попробуйте позже.") from None

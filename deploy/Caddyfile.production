@@ -1,0 +1,11 @@
+# Host-side TLS edge. Apply only after DNS/host approval and commercial gates.
+glado.systems {
+    redir https://www.glado.systems{uri} 308
+}
+www.glado.systems {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:4180 {
+        header_up X-Forwarded-Proto https
+        header_up X-Real-IP {remote_host}
+    }
+}

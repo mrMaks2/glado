@@ -1,4 +1,5 @@
 from decimal import Decimal, InvalidOperation
+from itertools import groupby
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -9,14 +10,14 @@ from rest_framework.decorators import api_view, permission_classes
 
 from common.frontend_api import HasUnitEconomicsAccess, json_safe, parse_payload
 from common.wb_api import get_accessible_wb_tokens, get_user_wb_token, parse_date_pair
-from catalog.services import normalized_article_ids
+from catalog.services import normalized_article_ids, scope_statistics
 from statistics_app.models import Statics
 from workspaces.services import ensure_token_role
 from workspaces.models import AuditEvent
 
 from .models import ProductCost
 from .calculations import aggregate_economics
-from .services import CostResolver, economics_for_stat
+from .services import CostResolver, economics_for_stat, summary_observations
 
 
 COST_FIELDS = {
@@ -187,7 +188,7 @@ def unit_economics_summary_api(request):
     if token_id:
         queryset = queryset.filter(token=token)
     else:
-        queryset = queryset.filter(token__in=get_accessible_wb_tokens(request.user))
+        queryset = scope_statistics(queryset, get_accessible_wb_tokens(request.user))
     if articles:
         queryset = queryset.filter(article_number_WB__in=articles)
     elif token_articles == []:
@@ -195,14 +196,14 @@ def unit_economics_summary_api(request):
 
     tokens = [token] if token_id else list(get_accessible_wb_tokens(request.user))
     resolver = CostResolver(tokens)
-    grouped = {}
-    for stat in queryset.order_by("token_id", "article_number_WB", "date"):
-        key = (stat.token_id, stat.article_number_WB)
-        group = grouped.setdefault(key, {"article": stat.article_number_WB, "token_id": stat.token_id, "product_name": stat.product_name, "days": []})
-        group["days"].append(economics_for_stat(stat, resolver))
+    # Keep only one SKU's days in memory even for an annual report.
+    ordered = summary_observations(queryset, resolver, date_from, date_to)
     rows = []
-    for group in grouped.values():
-        days = group.pop("days")
+    for (owner, article), daily in groupby(ordered, key=lambda s: (s.token_id, s.article_number_WB)):
+        first = next(daily)
+        group = {"article": article, "token_id": owner, "product_name": first.product_name}
+        days = [economics_for_stat(first, resolver)]
+        days.extend(economics_for_stat(stat, resolver) for stat in daily)
         metrics = aggregate_economics(days)
         for field in ("unit_cost", "wb_unit_cost", "full_unit_cost"):
             values = {day[field] for day in days}

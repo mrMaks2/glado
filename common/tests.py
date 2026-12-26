@@ -1,4 +1,5 @@
 from io import StringIO
+from cryptography.fernet import Fernet
 
 from django.contrib import admin
 from django.core.management import call_command
@@ -41,13 +42,17 @@ class AdminLocalizationTests(SimpleTestCase):
 
 
 class ProductionConfigAuditTests(SimpleTestCase):
+    audit_key = Fernet.generate_key().decode()
     secure_settings = {
         "DEBUG": False,
         "SECRET_KEY": "x" * 64,
-        "FIELD_ENCRYPTION_KEYS": ["valid-fernet-key-material-value"],
-        "FIELD_ENCRYPTION_KEY": ["valid-fernet-key-material-value"],
+        "FIELD_ENCRYPTION_KEYS": [audit_key],
+        "FIELD_ENCRYPTION_KEY": [audit_key],
+        "DATABASES": {"default":{"ENGINE":"django.db.backends.postgresql","NAME":"audit_only"}},
+        "CACHES": {"default":{"BACKEND":"django_redis.cache.RedisCache","LOCATION":"redis://localhost:6379/1"}},
         "METRICS_TOKEN": "m" * 32,
         "SENTRY_DSN": "https://public@example.invalid/1",
+        "ERROR_REPORTING_VERIFIED": True,
         "ALLOWED_HOSTS": ["stg.glado.systems"],
         "SECURE_SSL_REDIRECT": True,
         "SESSION_COOKIE_SECURE": True,
@@ -58,6 +63,8 @@ class ProductionConfigAuditTests(SimpleTestCase):
 
     @override_settings(**secure_settings)
     def test_secure_configuration_passes(self):
+        from unittest.mock import patch
+        self.enterContext(patch.dict("os.environ", WB_SIMULATOR_URL=""))
         output = StringIO()
         call_command("audit_production_config", require_sentry=True, stdout=output)
         self.assertIn("passed", output.getvalue())
@@ -89,20 +96,20 @@ class WBBasicCapacityTests(SimpleTestCase):
     def test_capacities_are_derived_from_the_production_basic_limiter(self):
         capacities = basic_daily_capacities()
 
-        self.assertEqual(capacities["statistics:orders"], 720)
-        self.assertEqual(capacities["promotion:fullstats"], 2160)
-        self.assertEqual(capacities["prices"], 72000)
+        self.assertEqual(capacities["statistics:orders"], 8)  # one request per three hours
+        self.assertEqual(capacities["promotion:fullstats"], 24)
+        self.assertEqual(capacities["prices"], 96)
 
-    def test_distinct_seller_tokens_have_headroom_with_local_db_and_cache(self):
+    def test_unregistered_basic_tokens_cannot_sustain_the_old_workload(self):
         result = simulate_basic_capacity(
             BasicCapacityScenario(samples=500, seed=11)
         )
 
-        self.assertEqual(result["critical_probability"], 0)
-        self.assertLess(result["maximum_utilization"]["max"], 0.5)
-        self.assertFalse(result["bounded_retry_stress"]["critical"])
+        self.assertGreater(result["critical_probability"], 0)
+        self.assertGreater(result["maximum_utilization"]["max"], 1)
+        self.assertTrue(result["bounded_retry_stress"]["critical"])
 
-    def test_five_tokens_sharing_one_seller_are_safe_normally_but_not_in_retry_storm(self):
+    def test_tokens_sharing_one_seller_exhaust_reduced_limits(self):
         result = simulate_basic_capacity(
             BasicCapacityScenario(
                 tokens_sharing_seller_limit=5,
@@ -111,8 +118,8 @@ class WBBasicCapacityTests(SimpleTestCase):
             )
         )
 
-        self.assertEqual(result["critical_probability"], 0)
-        self.assertLess(result["maximum_utilization"]["max"], 0.8)
+        self.assertGreater(result["critical_probability"], 0)
+        self.assertGreater(result["maximum_utilization"]["max"], 1)
         self.assertTrue(result["bounded_retry_stress"]["critical"])
         self.assertEqual(
             result["bounded_retry_stress"]["bottleneck"],

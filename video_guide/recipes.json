@@ -1,0 +1,150 @@
+{
+  "01-start":{"views":{
+    "overview":{"actions":[{"op":"pause","ms":600}]},
+    "login":{"actions":[{"op":"login"}]},
+    "navigation":{"actions":[{"op":"wheel","dy":410},{"op":"wheel","dy":-410}]},
+    "registration":{"prepare":[{"op":"anonymous"},{"op":"goto","url":"/register"}],"actions":[{"op":"fill","label":"Email","value":"guide-new@example.test"},{"op":"fill","label":"Пароль","value":"Guide-Demo-123!"},{"op":"check","css":".agreement-row input[type=checkbox]"},{"op":"click","role":"button","name":"Зарегистрироваться"}]},
+    "recovery":{"prepare":[{"op":"goto","url":"/forgot-password"}],"actions":[{"op":"fill","label":"Email","value":"wb-sim@example.test"},{"op":"click","role":"button","name":"Получить ссылку"}]}
+  }},
+  "02-cabinets":{"views":{
+    "overview":{"actions":[{"op":"scroll","role":"heading","name":"Регистрация WB API токена"}]},
+    "permissions":{"actions":[{"op":"scroll","role":"heading","name":"Какой Basic Token создать для GlaDO"}]},
+    "sync":{"actions":[{"op":"scroll","role":"heading","name":"Ваши токены"}]}
+  }},
+  "03-dashboard":{"views":{
+    "overview":{"actions":[{"op":"pause","ms":700}]},
+    "filters":{"actions":[{"op":"select","label":"Глобальный период","value":"30 дней"},{"op":"fill","label":"Глобальный выбор товара","value":"101"},{"op":"pause","ms":700},{"op":"click","role":"option","name":"101","exact":false}]},
+    "table":{"actions":[{"op":"click","role":"button","name":"Сбросить артикул"},{"op":"scroll","role":"heading","name":"Товары"}]}
+  }},
+  "04-product":{"views":{
+    "overview":{"actions":[{"op":"pause","ms":600}]},
+    "details":{"actions":[{"op":"wheel","dy":530}]},
+    "links":{"actions":[{"op":"scroll","role":"heading","name":"История товара"}]}
+  }},
+  "05-funnel":{"views":{
+    "filters":{"actions":[{"op":"select","label":"Глобальный период","value":"30 дней"}]},
+    "result":{"actions":[{"op":"click","role":"button","name":"Показать статистику"},{"op":"pause","ms":1100},{"op":"wheel","dy":390}]},
+    "columns":{"actions":[{"op":"click","role":"button","name":"Настроить видимые столбцы"},{"op":"pause","ms":800},{"op":"click","role":"button","name":"Настроить видимые столбцы"},{"op":"wheel","dy":450}]}
+  }},
+  "06-daily":{"views":{
+    "filters":{"actions":[{"op":"fill","label":"Артикулы товаров","value":"101"},{"op":"click","role":"option","name":"101","exact":false},{"op":"date","label":"Дата начала","offset":-14},{"op":"date","label":"Дата окончания","offset":-1}]},
+    "result":{"actions":[{"op":"click","role":"button","name":"Показать статистику"},{"op":"pause","ms":900},{"op":"wheel","dy":440}]},
+    "comments":{"actions":[{"op":"wheel","dy":560}]}
+  }},
+  "07-costs":{"views":{
+    "costs":{"actions":[{"op":"scroll","role":"heading","name":"Расходы товара"}]},
+    "extended":{"actions":[{"op":"open","css":"summary:has-text('Расширенные расходы')"},{"op":"scroll","css":"summary:has-text('Расширенные расходы')"}]},
+    "history":{"actions":[{"op":"fill","label":"Упаковка, ₽/шт.","value":"20"},{"op":"scroll","role":"button","name":"Сохранить расходы"},{"op":"click","role":"button","name":"Сохранить расходы"}]}
+  }},
+  "08-economics":{"views":{
+    "calculate":{"actions":[{"op":"click","role":"button","name":"Рассчитать"}]},
+    "summary":{"actions":[{"op":"wheel","dy":440}]},
+    "table":{"actions":[{"op":"scroll","role":"heading","name":"Расчет по артикулам"}]}
+  }},
+  "09-finance-import":{"setup":[{"op":"open","css":"summary:has-text('Сверка с финансовым отчётом WB')"}],"views":{
+    "open":{"actions":[{"op":"scroll","css":"summary:has-text('Сверка с финансовым отчётом WB')"},{"op":"upload","label":"Файл финансового отчёта","file":"financial_file"}]},
+    "mapping":{"actions":[{"op":"wheel","dy":350}]},
+    "imported":{"actions":[{"op":"check","label":"Соответствие полей и изменения проверены"},{"op":"click","role":"button","name":"Сохранить финансовые операции"},{"op":"pause","ms":900},{"op":"wheel","dy":390}]}
+  }},
+  "10-reconciliation":{"setup":[{"op":"open","css":"summary:has-text('Сверка с финансовым отчётом WB')"},{"op":"click","role":"button","name":"Показать финансовые операции"}],"views":{
+    "operations":{"actions":[{"op":"scroll","role":"heading","name":"Почему суммы отличаются"}]},
+    "bridge":{"actions":[{"op":"wheel","dy":340}]},
+    "bank":{"actions":[{"op":"open","css":"summary:has-text('Итоги отчёта и банковская выплата')"},{"op":"scroll","css":"summary:has-text('Итоги отчёта и банковская выплата')"}]}
+  }},
+  "11-strategy":{"setup":[{"op":"open","css":"summary:has-text('Общие ограничения цены, рекламы и запаса')"}],"views":{
+    "open":{"actions":[{"op":"scroll","css":"summary:has-text('Общие ограничения цены, рекламы и запаса')"}]},
+    "limits":{"actions":[{"op":"check","label":"Включить общую стратегию"},{"op":"fill","label":"Минимальная прибыль, ₽/выкуп","value":"100"},{"op":"fill","label":"Страховой запас до поставки, дней","value":"2"}]},
+    "save":{"actions":[{"op":"click","role":"button","name":"Сохранить общие ограничения"}]}
+  }},
+  "12-action-plan":{"setup":[{"op":"open","css":"summary:has-text('Общий план цены и рекламы')"}],"views":{
+    "prepare":{"actions":[{"op":"click","role":"button","name":"Подготовить общий план"},{"op":"pause","ms":1600},{"op":"scroll","css":"summary:has-text('Общий план цены и рекламы')"}]},
+    "step":{"actions":[{"op":"check","role":"checkbox","name":"Подтверждаю действия плана","exact":false},{"op":"click","role":"button","name":"Выполнить следующий шаг"},{"op":"pause","ms":1300}]},
+    "confirmation":{"actions":[{"op":"control","action":"scenario","data":{"upload_mode":"pending"}},{"op":"click","role":"button","name":"Сверить результат с WB"},{"op":"pause","ms":800},{"op":"check","role":"checkbox","name":"Подтверждаю действия плана","exact":false},{"op":"click","role":"button","name":"Выполнить следующий шаг"},{"op":"pause","ms":1300}]}
+  }},
+  "13-repricer":{"setup":[{"op":"pause","ms":1200},{"op":"select","label":"Кабинет (токен)","value":"VERA · Основной кабинет"}],"views":{
+    "rules":{"actions":[{"op":"wheel","dy":390}]},
+    "preview":{"actions":[{"op":"click","role":"button","name":"Предпросмотр"},{"op":"settle"},{"op":"scroll","role":"heading","name":"Решения репрайсера"}]},
+    "apply":{"actions":[{"op":"click","role":"button","name":"Применить сейчас"},{"op":"click","role":"button","name":"Применить","exact":true},{"op":"settle"},{"op":"scroll","role":"heading","name":"История"}]}
+  }},
+  "14-autobidder":{"setup":[{"op":"pause","ms":1300},{"op":"select","label":"Кабинет (токен)","value":"VERA · Основной кабинет"}],"views":{
+    "campaigns":{"actions":[{"op":"wheel","dy":260}]},
+    "settings":{"actions":[{"op":"scroll","label":"Целевой CPO"}]},
+    "preview":{"actions":[{"op":"click","role":"button","name":"Предпросмотр"},{"op":"pause","ms":1500},{"op":"scroll","role":"heading","name":"История"}]}
+  }},
+  "15-safety":{"views":{
+    "policies":{"actions":[{"op":"scroll","role":"heading","name":"Безопасность автоматизаций"}]},
+    "kill-switch":{"actions":[{"op":"click","role":"button","name":"Аварийно остановить","nth":0},{"op":"pause","ms":700}]},
+    "audit":{"actions":[{"op":"scroll","role":"heading","name":"Журнал действий"}]}
+  }},
+  "16-search":{"views":{
+    "queries":{"actions":[{"op":"fill","label":"Артикул товара","value":"101"},{"op":"click","role":"button","name":"Показать запросы"},{"op":"pause","ms":900},{"op":"scroll","role":"heading","name":"Запросы"}]},
+    "tracking":{"actions":[{"op":"scroll","role":"heading","name":"SEO-трекинг"}]},
+    "positions":{"actions":[{"op":"scroll","role":"heading","name":"Позиции"}]}
+  }},
+  "17-ab-tests":{"views":{
+    "setup":{"actions":[{"op":"click","role":"button","name":"Новый тест"},{"op":"pause","ms":600}]},
+    "results":{"actions":[{"op":"click","role":"button","name":"VERA · Главное фото · Учебный результат","exact":false,"nth":1},{"op":"scroll","role":"heading","name":"Сравнение фотографий"}]},
+    "comparison":{"actions":[{"op":"scroll","role":"heading","name":"Интервалы"}]}
+  }},
+  "18-reviews":{"setup":[{"op":"pause","ms":900},{"op":"select","label":"Кабинет (токен)","value":"VERA · Основной кабинет"}],"views":{
+    "rules":{"actions":[{"op":"pause","ms":800}]},
+    "pools":{"actions":[{"op":"scroll","role":"heading","name":"Пулы по артикулам"}]},
+    "preview":{"actions":[{"op":"click","role":"button","name":"Предпросмотр"},{"op":"pause","ms":900},{"op":"click","role":"button","name":"Ответить сейчас"},{"op":"pause","ms":900},{"op":"scroll","role":"heading","name":"Последние действия"}]}
+  }},
+  "19-content":{"views":{
+    "search":{"actions":[{"op":"click","role":"button","name":"Найти товар"},{"op":"pause","ms":900}]},
+    "edit":{"actions":[{"op":"click","role":"button","name":"Редактировать"},{"op":"fill","scope":"[role=dialog]","css":"textarea","value":"Мягкий хлопок 100%. Свободная посадка, аккуратные швы и базовые оттенки коллекции VERA Studio."},{"op":"click","scope":"[role=dialog]","role":"button","name":"Сохранить","exact":true},{"op":"pause","ms":900}]},
+    "media":{"actions":[{"op":"wheel","dy":620},{"op":"wheel","dy":480}]}
+  }},
+  "20-stocks":{"views":{
+    "stocks":{"actions":[{"op":"click","role":"button","name":"Сформировать отчет"},{"op":"pause","ms":4500},{"op":"wheel","dy":420}]},
+    "needs":{"actions":[{"op":"select","label":"Тип отчета","value":"Потребности"},{"op":"click","role":"button","name":"Сформировать отчет"},{"op":"pause","ms":4500},{"op":"wheel","dy":300}]},
+    "turnover":{"actions":[{"op":"select","label":"Тип отчета","value":"Оборачиваемость"},{"op":"click","role":"button","name":"Сформировать отчет"},{"op":"pause","ms":4500},{"op":"wheel","dy":350}]}
+  }},
+  "21-procurement":{"setup":[{"op":"open","css":"summary:has-text('План закупки с бюджетом и сроками поставки')"},{"op":"select","label":"Кабинет закупки","value":"VERA · Основной кабинет"},{"op":"open","css":"summary:has-text('Поставщики и заказы в пути')"},{"op":"click","role":"button","name":"Загрузить реестр закупок"}],"views":{
+    "suppliers":{"actions":[{"op":"scroll","role":"heading","name":"Поставщики","exact":true}]},
+    "orders":{"actions":[{"op":"click","scope":"li:has-text('VERA-PO-001')","role":"button","name":"Изменить заказ"},{"op":"scroll","role":"heading","name":"Заказ поставщику"}]},
+    "status":{"actions":[{"op":"scroll","css":".field:has(.field-label-text:text-is('Статус заказа')) select"},{"op":"select","css":".field:has(.field-label-text:text-is('Статус заказа')) select","value":"В пути"}]}
+  }},
+  "22-purchase-plan":{"setup":[{"op":"open","css":"summary:has-text('План закупки с бюджетом и сроками поставки')"},{"op":"select","label":"Кабинет закупки","value":"VERA · Основной кабинет"}],"views":{
+    "inputs":{"actions":[{"op":"fill","label":"Дата оплаты новой закупки","value":"{today}"},{"op":"fill","label":"Артикул закупки","value":"101"},{"op":"click","role":"option","name":"101","exact":false},{"op":"fill","label":"Доступный остаток, шт.","value":"120"},{"op":"fill","label":"Ожидаемый спрос, шт./день","value":"12"},{"op":"fill","label":"Закупочная цена, ₽","value":"250"},{"op":"fill","label":"Изготовление и доставка, дней","value":"14"},{"op":"fill","label":"Запас на период, дней","value":"21"},{"op":"fill","label":"Страховой запас, дней","value":"3"},{"op":"fill","label":"Минимальная партия, шт.","value":"30"},{"op":"fill","label":"Кратность упаковки, шт.","value":"10"},{"op":"scroll","label":"Дата оплаты новой закупки"}]},
+    "scenarios":{"actions":[{"op":"click","role":"button","name":"Добавить товар в план"},{"op":"fill","label":"Бюджет закупки, ₽ (пусто — без ограничения)","value":"120000"},{"op":"click","role":"button","name":"Рассчитать закупку"},{"op":"pause","ms":800},{"op":"scroll","role":"columnheader","name":"Заказать"}]},
+    "cash":{"actions":[{"op":"open","css":"summary:has-text('Деньги и даты поступлений')"},{"op":"fill","label":"Доступные деньги на сегодня, ₽","value":"100000"},{"op":"click","role":"button","name":"Рассчитать закупку"},{"op":"pause","ms":800},{"op":"scroll","role":"columnheader","name":"Остаток денег"}]}
+  }},
+  "23-tasks":{"views":{
+    "overview":{"actions":[{"op":"pause","ms":800}]},
+    "tasks":{"actions":[{"op":"scroll","role":"heading","name":"Задачи","exact":true}]},
+    "notifications":{"actions":[{"op":"scroll","role":"heading","name":"Требует внимания"}]}
+  }},
+  "24-team":{"views":{
+    "members":{"actions":[{"op":"scroll","role":"heading","name":"Команда","exact":true}]},
+    "roles":{"actions":[{"op":"click","role":"button","name":"Роль Елена Смирнова"},{"op":"pause","ms":700}]},
+    "viewer":{"actions":[{"op":"login","user":"wb-sim-viewer"}]}
+  }},
+  "25-account":{"views":{
+    "profile":{"actions":[{"op":"pause","ms":700}]},
+    "password":{"actions":[{"op":"scroll","role":"heading","name":"Смена пароля"}]},
+    "billing":{"actions":[{"op":"goto","url":"/payments"},{"op":"scroll","role":"heading","name":"Сравнение тарифов"}]},
+    "accounts":{"actions":[{"op":"click","role":"button","name":"Переключить аккаунт"},{"op":"click","role":"menuitem","name":"Войти в аккаунт"},{"op":"fill","scope":"[role=dialog]","label":"Логин или email","value":"wb-sim-viewer"},{"op":"fill","scope":"[role=dialog]","label":"Пароль","value":"Glado-Simulator-123!"},{"op":"click","scope":"[role=dialog]","role":"button","name":"Войти"},{"op":"pause","ms":1200},{"op":"click","role":"button","name":"Переключить аккаунт"}]}
+  }},
+  "26-support":{"views":{
+    "overview":{"actions":[{"op":"pause","ms":700}]},
+    "conversation":{"actions":[{"op":"click","css":".support-conversation-card","nth":0},{"op":"pause","ms":700}]},
+    "new":{"actions":[{"op":"click","role":"button","name":"Новое обращение"}]}
+  }},
+  "27-mobile":{"views":{
+    "mobile":{"actions":[{"op":"pause","ms":700}]},
+    "menu":{"actions":[{"op":"click","role":"button","name":"Открыть меню"}]},
+    "theme":{"actions":[{"op":"click","role":"button","name":"Закрыть меню"},{"op":"click","role":"button","name":"Сменить тему"}]}
+  }},
+  "28-operator":{"views":{
+    "traffic":{"actions":[{"op":"pause","ms":800}]},
+    "parser":{"actions":[{"op":"goto","url":"/parser-diagnostics"},{"op":"fill","label":"ID кабинета WB","value":"9001"},{"op":"click","role":"button","name":"Проверить парсер"},{"op":"pause","ms":5000}]},
+    "diagnostic":{"actions":[{"op":"wheel","dy":450}]}
+  }},
+  "30-workflow":{"views":{
+    "morning":{"actions":[{"op":"pause","ms":700}]},
+    "decision":{"actions":[{"op":"goto","url":"/workspace"},{"op":"scroll","role":"heading","name":"Задачи","exact":true}]},
+    "closing":{"actions":[{"op":"goto","url":"/"},{"op":"pause","ms":800}]}
+  }}
+}

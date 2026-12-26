@@ -1,0 +1,517 @@
+{
+  "at": "2026-12-16T12:56:31.527Z",
+  "base": "http://127.0.0.1:4183",
+  "checks": [
+    {
+      "name": "meaningful HTML without JavaScript",
+      "path": "/",
+      "status": 200
+    },
+    {
+      "name": "meaningful HTML without JavaScript",
+      "path": "/polzovatelskoe-soglashenie/",
+      "status": 200
+    },
+    {
+      "name": "meaningful HTML without JavaScript",
+      "path": "/politika-konfidencialnosti/",
+      "status": 200
+    },
+    {
+      "name": "meaningful HTML without JavaScript",
+      "path": "/politika-oplati-i-vozvrata/",
+      "status": 200
+    },
+    {
+      "name": "private shell / genuine HTTP 404",
+      "path": "/does-not-exist-release",
+      "status": 404
+    },
+    {
+      "name": "private shell / genuine HTTP 404",
+      "path": "/login",
+      "status": 200
+    },
+    {
+      "name": "private shell / genuine HTTP 404",
+      "path": "/rabochka",
+      "status": 200
+    },
+    {
+      "name": "private shell / genuine HTTP 404",
+      "path": "/statistics",
+      "status": 200
+    },
+    {
+      "name": "private shell / genuine HTTP 404",
+      "path": "/products/101",
+      "status": 200
+    },
+    {
+      "name": "mobile CTA, keyboard tabs, dialog focus, reduced motion, consent default",
+      "passed": true
+    },
+    {
+      "name": "registration -> real local SMTP -> email verification -> login",
+      "passed": true,
+      "externalDelivery": false
+    }
+  ],
+  "performance": [
+    {
+      "name": "desktop",
+      "width": 1440,
+      "cpu": 1,
+      "latency": 20,
+      "down": 1250000,
+      "run": 1,
+      "vitals": {
+        "LCP": 896,
+        "CLS": 0,
+        "INP": 96
+      },
+      "lcpElement": {
+        "tag": "IMG",
+        "src": "http://127.0.0.1:4183/landing/overview-compact.jpg",
+        "text": "",
+        "load": 645,
+        "render": 896
+      },
+      "resourceTimings": [
+        {
+          "name": "http://127.0.0.1:4183/assets/index-CtTyn1U5.js",
+          "bytes": 1334,
+          "end": 162
+        },
+        {
+          "name": "http://127.0.0.1:4183/assets/index-CnmX00Ds.css",
+          "bytes": 4656,
+          "end": 162.30000000074506
+        },
+        {
+          "name": "http://127.0.0.1:4183/brand/glado-symbol-small.png",
+          "bytes": 7012,
+          "end": 176.60000000149012
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/overview-compact.jpg",
+          "bytes": 46618,
+          "end": 207.30000000074506
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/overview-preview.webp",
+          "bytes": 101680,
+          "end": 1483.6000000014901
+        },
+        {
+          "name": "http://127.0.0.1:4183/assets/entry-runtime-CMEWOQNT.js",
+          "bytes": 120160,
+          "end": 1512.300000000745
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/worksheet-preview.jpg",
+          "bytes": 157038,
+          "end": 1760.300000000745
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/funnel-preview.jpg",
+          "bytes": 189483,
+          "end": 1761.1000000014901
+        },
+        {
+          "name": "http://127.0.0.1:4183/api/frontend/auth/token/refresh/",
+          "bytes": 512,
+          "end": 1801
+        },
+        {
+          "name": "http://127.0.0.1:4183/api/frontend/bootstrap/",
+          "bytes": 1501,
+          "end": 1835.800000000745
+        }
+      ],
+      "resourceBytes": 629994,
+      "resources": 10,
+      "hydrationErrors": []
+    },
+    {
+      "name": "desktop",
+      "width": 1440,
+      "cpu": 1,
+      "latency": 20,
+      "down": 1250000,
+      "run": 2,
+      "vitals": {
+        "LCP": 352,
+        "CLS": 0,
+        "INP": 88
+      },
+      "lcpElement": {
+        "tag": "IMG",
+        "src": "http://127.0.0.1:4183/landing/overview-compact.jpg",
+        "text": "",
+        "load": 306.30000000074506,
+        "render": 352
+      },
+      "resourceTimings": [
+        {
+          "name": "http://127.0.0.1:4183/assets/index-CtTyn1U5.js",
+          "bytes": 1334,
+          "end": 158.39999999850988
+        },
+        {
+          "name": "http://127.0.0.1:4183/assets/index-CnmX00Ds.css",
+          "bytes": 4656,
+          "end": 158.89999999850988
+        },
+        {
+          "name": "http://127.0.0.1:4183/brand/glado-symbol-small.png",
+          "bytes": 7012,
+          "end": 173.69999999925494
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/overview-compact.jpg",
+          "bytes": 46618,
+          "end": 204.80000000074506
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/overview-preview.webp",
+          "bytes": 101680,
+          "end": 471
+        },
+        {
+          "name": "http://127.0.0.1:4183/assets/entry-runtime-CMEWOQNT.js",
+          "bytes": 120160,
+          "end": 518.3000000007451
+        },
+        {
+          "name": "http://127.0.0.1:4183/api/frontend/auth/token/refresh/",
+          "bytes": 512,
+          "end": 757.0999999977648
+        },
+        {
+          "name": "http://127.0.0.1:4183/api/frontend/bootstrap/",
+          "bytes": 1501,
+          "end": 793
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/profit-preview.webp",
+          "bytes": 300,
+          "end": 2529.89999999851
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/worksheet-preview.jpg",
+          "bytes": 157038,
+          "end": 2801.699999999255
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/funnel-preview.jpg",
+          "bytes": 189483,
+          "end": 2892.5
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/advertising-preview.webp",
+          "bytes": 99624,
+          "end": 2942.099999997765
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/overview-detail.jpg",
+          "bytes": 168171,
+          "end": 3018.5
+        }
+      ],
+      "resourceBytes": 898089,
+      "resources": 13,
+      "hydrationErrors": []
+    },
+    {
+      "name": "desktop",
+      "width": 1440,
+      "cpu": 1,
+      "latency": 20,
+      "down": 1250000,
+      "run": 3,
+      "vitals": {
+        "LCP": 356,
+        "CLS": 0,
+        "INP": 56
+      },
+      "lcpElement": {
+        "tag": "IMG",
+        "src": "http://127.0.0.1:4183/landing/overview-compact.jpg",
+        "text": "",
+        "load": 308.5,
+        "render": 356
+      },
+      "resourceTimings": [
+        {
+          "name": "http://127.0.0.1:4183/assets/index-CtTyn1U5.js",
+          "bytes": 1334,
+          "end": 154.80000000074506
+        },
+        {
+          "name": "http://127.0.0.1:4183/assets/index-CnmX00Ds.css",
+          "bytes": 4656,
+          "end": 155.19999999925494
+        },
+        {
+          "name": "http://127.0.0.1:4183/brand/glado-symbol-small.png",
+          "bytes": 7012,
+          "end": 169.30000000074506
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/overview-compact.jpg",
+          "bytes": 46618,
+          "end": 199.30000000074506
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/overview-preview.webp",
+          "bytes": 101680,
+          "end": 496.30000000074506
+        },
+        {
+          "name": "http://127.0.0.1:4183/assets/entry-runtime-CMEWOQNT.js",
+          "bytes": 120160,
+          "end": 528.0999999977648
+        },
+        {
+          "name": "http://127.0.0.1:4183/api/frontend/auth/token/refresh/",
+          "bytes": 512,
+          "end": 652.3000000007451
+        },
+        {
+          "name": "http://127.0.0.1:4183/api/frontend/bootstrap/",
+          "bytes": 1501,
+          "end": 696.6999999992549
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/profit-preview.webp",
+          "bytes": 300,
+          "end": 1349.5999999977648
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/worksheet-preview.jpg",
+          "bytes": 157038,
+          "end": 1747.5
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/funnel-preview.jpg",
+          "bytes": 189483,
+          "end": 1801
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/advertising-preview.webp",
+          "bytes": 99624,
+          "end": 1682
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/overview-detail.jpg",
+          "bytes": 168171,
+          "end": 1832
+        }
+      ],
+      "resourceBytes": 898089,
+      "resources": 13,
+      "hydrationErrors": []
+    },
+    {
+      "name": "mobile-4g",
+      "width": 390,
+      "cpu": 4,
+      "latency": 150,
+      "down": 200000,
+      "run": 1,
+      "vitals": {
+        "LCP": 3588,
+        "CLS": 0,
+        "INP": 88
+      },
+      "lcpElement": {
+        "tag": "IMG",
+        "src": "http://127.0.0.1:4183/landing/overview-compact.jpg",
+        "text": "",
+        "load": 3532.400000002235,
+        "render": 3588
+      },
+      "resourceTimings": [
+        {
+          "name": "http://127.0.0.1:4183/assets/index-CtTyn1U5.js",
+          "bytes": 1334,
+          "end": 463.30000000074506
+        },
+        {
+          "name": "http://127.0.0.1:4183/assets/index-CnmX00Ds.css",
+          "bytes": 4656,
+          "end": 524.6999999992549
+        },
+        {
+          "name": "http://127.0.0.1:4183/brand/glado-symbol-small.png",
+          "bytes": 7012,
+          "end": 587.1999999992549
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/overview-compact.jpg",
+          "bytes": 46618,
+          "end": 774.6999999992549
+        },
+        {
+          "name": "http://127.0.0.1:4183/assets/entry-runtime-CMEWOQNT.js",
+          "bytes": 120160,
+          "end": 4405.699999999255
+        },
+        {
+          "name": "http://127.0.0.1:4183/api/frontend/auth/token/refresh/",
+          "bytes": 512,
+          "end": 5876
+        },
+        {
+          "name": "http://127.0.0.1:4183/api/frontend/bootstrap/",
+          "bytes": 1501,
+          "end": 6135.300000000745
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/overview-preview.webp",
+          "bytes": 101680,
+          "end": 7734.699999999255
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/profit-preview.webp",
+          "bytes": 300,
+          "end": 6721.800000000745
+        }
+      ],
+      "resourceBytes": 283773,
+      "resources": 9,
+      "hydrationErrors": []
+    },
+    {
+      "name": "mobile-4g",
+      "width": 390,
+      "cpu": 4,
+      "latency": 150,
+      "down": 200000,
+      "run": 2,
+      "vitals": {
+        "LCP": 2688,
+        "CLS": 0,
+        "INP": 80
+      },
+      "lcpElement": {
+        "tag": "IMG",
+        "src": "http://127.0.0.1:4183/landing/overview-compact.jpg",
+        "text": "",
+        "load": 1843.1000000014901,
+        "render": 2688
+      },
+      "resourceTimings": [
+        {
+          "name": "http://127.0.0.1:4183/assets/index-CtTyn1U5.js",
+          "bytes": 1334,
+          "end": 1020.3000000007451
+        },
+        {
+          "name": "http://127.0.0.1:4183/assets/index-CnmX00Ds.css",
+          "bytes": 4656,
+          "end": 1078.8999999985099
+        },
+        {
+          "name": "http://127.0.0.1:4183/brand/glado-symbol-small.png",
+          "bytes": 7012,
+          "end": 1126.6000000014901
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/overview-compact.jpg",
+          "bytes": 46618,
+          "end": 1321.3999999985099
+        },
+        {
+          "name": "http://127.0.0.1:4183/assets/entry-runtime-CMEWOQNT.js",
+          "bytes": 120160,
+          "end": 3498.800000000745
+        },
+        {
+          "name": "http://127.0.0.1:4183/api/frontend/auth/token/refresh/",
+          "bytes": 512,
+          "end": 4046.10000000149
+        },
+        {
+          "name": "http://127.0.0.1:4183/api/frontend/bootstrap/",
+          "bytes": 1501,
+          "end": 4260.300000000745
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/profit-preview.webp",
+          "bytes": 300,
+          "end": 5311.89999999851
+        }
+      ],
+      "resourceBytes": 182093,
+      "resources": 8,
+      "hydrationErrors": []
+    },
+    {
+      "name": "mobile-4g",
+      "width": 390,
+      "cpu": 4,
+      "latency": 150,
+      "down": 200000,
+      "run": 3,
+      "vitals": {
+        "LCP": 1484,
+        "CLS": 0,
+        "INP": 96
+      },
+      "lcpElement": {
+        "tag": "IMG",
+        "src": "http://127.0.0.1:4183/landing/overview-compact.jpg",
+        "text": "",
+        "load": 1463.1000000014901,
+        "render": 1484
+      },
+      "resourceTimings": [
+        {
+          "name": "http://127.0.0.1:4183/assets/index-CtTyn1U5.js",
+          "bytes": 1334,
+          "end": 460
+        },
+        {
+          "name": "http://127.0.0.1:4183/assets/index-CnmX00Ds.css",
+          "bytes": 4656,
+          "end": 513.5
+        },
+        {
+          "name": "http://127.0.0.1:4183/brand/glado-symbol-small.png",
+          "bytes": 7012,
+          "end": 575.6000000014901
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/overview-compact.jpg",
+          "bytes": 46618,
+          "end": 747.6999999992549
+        },
+        {
+          "name": "http://127.0.0.1:4183/assets/entry-runtime-CMEWOQNT.js",
+          "bytes": 120160,
+          "end": 2267.300000000745
+        },
+        {
+          "name": "http://127.0.0.1:4183/api/frontend/auth/token/refresh/",
+          "bytes": 512,
+          "end": 2663.400000002235
+        },
+        {
+          "name": "http://127.0.0.1:4183/api/frontend/bootstrap/",
+          "bytes": 1501,
+          "end": 2848.699999999255
+        },
+        {
+          "name": "http://127.0.0.1:4183/landing/profit-preview.webp",
+          "bytes": 0,
+          "end": 3684.699999999255
+        }
+      ],
+      "resourceBytes": 181793,
+      "resources": 8,
+      "hydrationErrors": []
+    }
+  ]
+}

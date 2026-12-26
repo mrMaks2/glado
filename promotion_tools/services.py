@@ -16,7 +16,7 @@ from .models import AutoBidderLog, AutoBidderRule
 
 
 BIDS_UPDATE_URL = "https://advert-api.wildberries.ru/api/advert/v1/bids"
-CAMPAIGNS_URL = "https://advert-api.wildberries.ru/api/advert/v2/adverts"
+CAMPAIGNS_URL = "https://advert-api.wildberries.ru/api/advert/v3/adverts"
 CAMPAIGN_COUNT_URL = "https://advert-api.wildberries.ru/adv/v1/promotion/count"
 CAMPAIGN_STATS_URL = "https://advert-api.wildberries.ru/adv/v3/fullstats"
 BIDS_MIN_URL = "https://advert-api.wildberries.ru/api/advert/v1/bids/min"
@@ -165,7 +165,7 @@ def validate_autobidder_rule(rule, *, require_operational=False):
             raise ValueError("Для активного автобиддера задайте дневной бюджет больше 0 ₽")
 
 
-def update_autobidder_rule(rule, data):
+def update_autobidder_rule(rule, data, *, persist=True):
     rule.name = str(data.get("name") or rule.name).strip()[:120]
     rule.is_enabled = _boolean(data.get("is_enabled"), rule.is_enabled)
     rule.strategy = data.get("strategy") or rule.strategy
@@ -173,7 +173,7 @@ def update_autobidder_rule(rule, data):
 
     campaign_ids = normalize_ids(data.get("campaign_ids", rule.campaign_ids))
     article_ids = normalize_ids(data.get("article_ids", rule.article_ids))
-    campaign_limit = plan_limit(rule.user, "autobidder_campaigns", default=0)
+    campaign_limit = plan_limit(rule.user, "autobidder_campaigns", default=0, token=rule.token)
     if campaign_limit is not None and len(campaign_ids) > campaign_limit:
         raise ValueError(f"Тариф разрешает управлять максимум {campaign_limit} рекламными кампаниями")
     rule.campaign_ids = campaign_ids
@@ -203,7 +203,10 @@ def update_autobidder_rule(rule, data):
     rule.min_spend = max(Decimal("0"), _decimal(data.get("min_spend"), "Минимальный расход", default=rule.min_spend))
     validate_autobidder_rule(rule)
     rule.full_clean(validate_unique=False)
-    rule.save()
+    if persist:
+        rule.save()
+    else:
+        rule._preview_only = True
     return rule
 
 
@@ -458,8 +461,8 @@ def calculate_bid(row, rule, *, current_bid, official_min_bid=None, recommendati
     cost = number(row.get("cost"))
     views = number(row.get("views"))
     ctr = clicks / views * 100 if views else 0
-    cpc = cost / clicks if clicks else 0
-    cpo = cost / orders if orders else 0
+    cpc = cost / clicks if clicks else None
+    cpo = cost / orders if orders else None
     old_bid = Decimal(str(current_bid)).quantize(MONEY_STEP, rounding=ROUND_HALF_UP)
     new_bid = old_bid
     decision = "hold"
@@ -470,13 +473,22 @@ def calculate_bid(row, rule, *, current_bid, official_min_bid=None, recommendati
         "orders": orders,
         "cost": cost,
         "ctr": round(ctr, 2),
-        "cpc": round(cpc, 2),
-        "cpo": round(cpo, 2),
+        "cpc": round(cpc, 2) if cpc is not None else None,
+        "cpo": round(cpo, 2) if cpo is not None else None,
         "bid_source": "wb_campaign_sku",
         "official_min_bid": float(official_min_bid) if official_min_bid is not None else None,
         "recommendation": recommendation or {},
     }
-    if views < rule.min_views:
+    if official_min_bid is not None and (
+        Decimal(str(official_min_bid)) > rule.max_bid
+        or Decimal(str(official_min_bid)) <= 0
+    ):
+        return {
+            "old_bid": old_bid, "new_bid": old_bid, "actionable": False,
+            "placement": rule.placement, "metrics": metrics,
+            "decision": "blocked: минимум WB несовместим с разрешённым диапазоном ставки",
+        }
+    if views <= 0 or views < rule.min_views:
         return {
             "old_bid": old_bid,
             "new_bid": old_bid,
@@ -608,7 +620,7 @@ def fetch_campaign_states(rule, *, fresh=False):
             article_id = str(item.get("nm_id") or "")
             bid_values = item.get("bids_kopecks") or {}
             if rule.placement == "combined":
-                bid_kopecks = bid_values.get("search") or bid_values.get("recommendations")
+                bid_kopecks = bid_values.get("combined")
             else:
                 bid_kopecks = bid_values.get(rule.placement)
             if bid_kopecks is not None:
@@ -618,7 +630,7 @@ def fetch_campaign_states(rule, *, fresh=False):
             "bids": bids,
             "bid_type": advert.get("bid_type"),
             "name": (advert.get("settings") or {}).get("name") or f"Кампания {campaign_id}",
-            "payment_type": (advert.get("settings") or {}).get("payment_type") or "cpm",
+            "payment_type": (advert.get("settings") or {}).get("payment_type") or "unknown",
             "placements": (advert.get("settings") or {}).get("placements") or {},
             "article_ids": [str(item.get("nm_id")) for item in advert.get("nm_settings") or []],
         }
@@ -677,6 +689,10 @@ def prepare_autobidder_run(rule):
             if state is None:
                 decisions.append(_missing_bid_decision(row, campaign_id, article_id, "blocked: кампания не найдена в WB"))
                 continue
+            if state.get("payment_type") != "cpm":
+                decisions.append(_missing_bid_decision(row, campaign_id, article_id,
+                    "blocked: автоматический режим настроен для CPM; CPC или неизвестная единица требуют отдельной настройки"))
+                continue
             current_bid = state["bids"].get(article_id)
             if current_bid is None or current_bid <= 0:
                 decisions.append(
@@ -689,6 +705,7 @@ def prepare_autobidder_run(rule):
                 "campaign_name": state.get("name") or f"Кампания {campaign_id}",
                 **calculate_bid(row, rule, current_bid=current_bid),
             }
+            decision["metrics"].update(payment_type="cpm", bid_unit="RUB_per_1000_impressions")
             if cooldown_active:
                 decision["actionable"] = False
                 decision["new_bid"] = decision["old_bid"]
@@ -714,13 +731,25 @@ def prepare_autobidder_run(rule):
                     item["new_bid"] = item["old_bid"]
                     item["decision"] = "hold: не удалось подтвердить минимальную ставку WB"
                     item["metrics"]["minimum_bid_error"] = str(exc)
+    if downward and not is_demo_token(rule.token):
+        for item in decisions:
+            key = (item.get("campaign_id"), item.get("article_id"))
+            if (item.get("actionable") is not False and item["new_bid"] < item["old_bid"]
+                    and (key not in minimum_bids or minimum_bids[key] <= 0)):
+                item["actionable"] = False
+                item["new_bid"] = item["old_bid"]
+                item["decision"] = "hold: WB не подтвердил минимум для этой кампании и артикула"
     if minimum_bids:
         for item in decisions:
             minimum = minimum_bids.get((item.get("campaign_id"), item.get("article_id")))
             if minimum is None:
                 continue
             item["metrics"]["official_min_bid"] = float(minimum)
-            if item.get("actionable") is not False and item["new_bid"] < minimum:
+            if item.get("actionable") is not False and minimum > rule.max_bid:
+                item["actionable"] = False
+                item["new_bid"] = item["old_bid"]
+                item["decision"] = "blocked: минимум WB выше максимальной ставки продавца"
+            elif item.get("actionable") is not False and item["new_bid"] < minimum:
                 item["new_bid"] = minimum
                 item["decision"] += " · ограничено минимальной ставкой WB"
                 item["actionable"] = item["new_bid"] != item["old_bid"]
@@ -760,6 +789,12 @@ def build_bid_payload(rule, decisions):
     for item in decisions:
         if item.get("actionable") is False:
             continue
+        bid = Decimal(str(item["new_bid"]))
+        if not bid.is_finite() or not rule.min_bid <= bid <= rule.max_bid:
+            raise AutobidderSafetyError(
+                "Ставка вне пользовательского диапазона. Обновите предпросмотр.",
+                code="bid_outside_seller_limits",
+            )
         campaign_id = str(item.get("campaign_id") or "")
         article_id = str(item.get("article_id") or "")
         if not campaign_id.isdigit() or not article_id.isdigit():
@@ -883,7 +918,8 @@ def check_daily_budget(rule):
     }
     rule.last_budget_spend = spent
     rule.last_budget_checked_at = timezone.now()
-    rule.save(update_fields=["last_budget_spend", "last_budget_checked_at", "updated_at"])
+    if not getattr(rule, "_preview_only", False):
+        rule.save(update_fields=["last_budget_spend", "last_budget_checked_at", "updated_at"])
     return snapshot
 
 
@@ -1095,6 +1131,8 @@ def run_autobidder_rule(rule, *, dry_run=True, prepared=None):
                 status = "error"
                 external_error = str(exc)
 
+    if dry_run and getattr(rule, "_preview_only", False):
+        return {"decisions": decisions, "status": status, "budget": budget, "external_error": "", "log_ids": []}
     log_ids = _create_run_logs(rule, decisions, status, external_error)
     rule.last_run_at = timezone.now()
     update_fields = ["last_run_at", "updated_at"]

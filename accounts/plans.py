@@ -6,6 +6,7 @@ frontend bootstrap all import the same catalogue so plan names cannot drift.
 
 from copy import deepcopy
 
+CATALOG_VERSION = "2026-12-24"
 
 FEATURES = {
     "dashboard",
@@ -28,7 +29,7 @@ PLAN_DEFINITIONS = {
         "name": "Пробный",
         "amount": 0.0,
         "duration_days": 14,
-        "description": "14 дней для знакомства с основными отчётами",
+        "description": "Пробный доступ для знакомства с основными отчётами",
         "features": {
             "dashboard",
             "sales_funnel",
@@ -97,6 +98,27 @@ PLAN_CHOICES = (
     ("advanced", "Премиум"),
     ("expired", "Истекший"),
 )
+
+# Preserve obligations of already-paid accounts through their recorded end date.
+LEGACY_PLAN_DEFINITIONS = deepcopy(PLAN_DEFINITIONS)
+PLAN_DEFINITIONS["beginner"]["amount"] = 1290.0
+PLAN_DEFINITIONS["advanced"]["amount"] = 2490.0
+PLAN_DEFINITIONS["trial"]["limits"].update(parser_runs=2)
+PLAN_DEFINITIONS["beginner"]["limits"].update(parser_runs=10, autobidder_campaigns=10, ab_tests=6)
+PLAN_DEFINITIONS["advanced"]["limits"].update(
+    products=2000, auto_reply_skus=1500, autobidder_campaigns=30,
+    ab_tests=50, team_members=10, parser_runs=30,
+)
+for _plan in PLAN_DEFINITIONS.values():
+    _plan["catalog_version"] = CATALOG_VERSION
+    _plan["support"] = "Письменно, по рабочим дням, ответ в течение 2 рабочих дней"
+    _plan["parser_policy"] = "Проверка цен на витрине и позиций в поиске WB. Одна загрузка публичной витрины продавца либо один HTTP-запрос поиска расходует одну общую попытку. Учитываются повторы и ошибки после начала. Автоматических доплат нет."
+
+
+def subscription_plan_definition(subscription, *, at):
+    until = getattr(subscription, "legacy_limits_until", None)
+    catalog = LEGACY_PLAN_DEFINITIONS if until and at < until else PLAN_DEFINITIONS
+    return catalog.get(subscription.plan)
 
 
 def public_plan_catalog():

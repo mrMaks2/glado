@@ -30,6 +30,10 @@ def reconcile_stale_token_sync(token, *, now=None):
         return False
 
     now = now or timezone.now()
+    from statistics_app.models import HistorySync
+    if HistorySync.objects.filter(token=token, credential=token.token_hash,
+                                  due__gte=now - TOKEN_SYNC_STALE_AFTER).exists():
+        return False
     started_at = token.initial_sync_started_at or token.updated_at or token.created_at
     if not started_at or now - started_at < TOKEN_SYNC_STALE_AFTER:
         return False
@@ -154,6 +158,33 @@ def schedule_token_missing_sync(token_id, *, now=None):
         token,
         gap.missing_days,
         error_prefix="Не удалось поставить синхронизацию пропущенного периода в очередь",
+        date_from=gap.date_from,
+        date_to=gap.date_to,
+    )
+    return token, task, gap
+
+
+def schedule_token_restore_sync(token_id, deleted_at, *, now=None):
+    """Backfill only the full WB days missed while the token was disabled."""
+
+    now = now or timezone.now()
+    gap = calculate_sync_gap(deleted_at, now=now)
+    if not gap.missing_days or not gap.date_from or not gap.date_to:
+        token = UserWBToken.objects.get(pk=token_id, is_active=True, deleted_at__isnull=True)
+        return token, None, gap
+
+    with transaction.atomic():
+        token = UserWBToken.objects.select_for_update().get(
+            pk=token_id,
+            is_active=True,
+            deleted_at__isnull=True,
+        )
+        _prepare_token_sync(token, refresh_catalog=False)
+
+    task = _enqueue_token_sync(
+        token,
+        gap.missing_days,
+        error_prefix="Не удалось поставить восстановление пропущенных данных в очередь",
         date_from=gap.date_from,
         date_to=gap.date_to,
     )

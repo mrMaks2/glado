@@ -1,6 +1,7 @@
 """Persisted sequential execution. A response to a write is not its confirmation."""
 
 import hashlib
+from common.wb_transport import wb_operation, require_effect
 import json
 from copy import deepcopy
 from datetime import datetime, timedelta
@@ -168,6 +169,19 @@ def fingerprint(snapshot):
 
 
 def validate_joint_actions(token, article, steps):
+    growing_demand = any(
+        Decimal(str(item["new_price"])) < Decimal(str(item["old_price"]))
+        if step["kind"] == "repricer" else Decimal(str(item["new_bid"])) > Decimal(str(item["old_bid"]))
+        for step in steps for item in step["prepared"]["decisions"]
+    )
+    if growing_demand:
+        stock = ProductSnapshot.objects.filter(
+            cabinet_product__cabinet__token=token, cabinet_product__product__external_id=article,
+            data_quality="actual", stock__isnull=False,
+            captured_at__range=(timezone.now() - timedelta(hours=48), timezone.now()),
+        ).order_by("-captured_at").first()
+        if stock is None or stock.stock <= 0:
+            raise ValidationError("Рост рекламы или снижение цены требуют подтверждённого положительного остатка не старше 48 часов.")
     price_step = next((step for step in steps if step["kind"] == "repricer"), None)
     ad_step = next((step for step in steps if step["kind"] == "autobidder"), None)
     if (
@@ -387,6 +401,7 @@ def _audit(plan, actor, action):
     )
 
 
+@wb_operation("joint_plan")
 def advance_plan(
     plan_id, actor, *, revision, confirmed=False, reconcile_only=False, cancel=False
 ):
@@ -456,6 +471,8 @@ def advance_plan(
             # Reserve the plan state while the network read is outside the transaction.
             plan.status = "reconciling"
         else:
+            require_effect("joint_plan")
+            require_effect("price" if step["kind"] == "repricer" else "bid")
             assert_fresh(plan)
             plan.status = "executing"
             step["status"] = "sending"

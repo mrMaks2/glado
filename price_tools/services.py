@@ -1,21 +1,18 @@
 import logging
 import os
 import uuid
-from collections import Counter
 from datetime import timedelta
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 
-import requests
-from common.wb_transport import simulator_url, wb_transport_url
 from django.core.exceptions import ValidationError
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, OuterRef, Q, Subquery, Sum
 from django.utils import timezone
 
+from common.wb_transport import seller_page_url
 from common.wb_api import WBAPIError, get_accessible_wb_tokens, is_demo_token, number, resolve_wb_seller_id, wb_request
-from common.wb_dom_parser import (
-    DEFAULT_USER_AGENT,
+from common.wb_dom_access import (
     WBDOMParserError,
     parse_wb_dom_prices,
     parse_wb_dom_prices_batch,
@@ -28,13 +25,13 @@ from unit_economics.services import CostResolver
 from unit_economics.strategies import CommercialGuard
 from unit_economics.execution_locks import locked_write
 
+from . import market
 from .models import RepricerArticleRule, RepricerLog, RepricerRule, RepricerUpload
 
 
 logger = logging.getLogger("price_tools")
 
 GOODS_PRICES_URL = "https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter"
-PUBLIC_CARD_DETAIL_URL = "https://card.wb.ru/cards/v4/detail"
 UPLOAD_PRICES_URL = "https://discounts-prices-api.wildberries.ru/api/v2/upload/task"
 UPLOAD_HISTORY_URL = "https://discounts-prices-api.wildberries.ru/api/v2/history/tasks"
 UPLOAD_GOODS_URL = "https://discounts-prices-api.wildberries.ru/api/v2/history/goods/task"
@@ -138,17 +135,11 @@ def known_articles(user, token, payload=None, *, max_articles=None):
 
 
 def product_names(user, token):
-    rows = (
-        Statics.objects.filter(token=token)
-        .exclude(product_name="")
-        .order_by("-date")
-        .values("article_number_WB", "product_name")
-    )
-    names = {}
-    for row in rows:
-        article = str(row["article_number_WB"])
-        names.setdefault(article, row.get("product_name") or "")
-    return names
+    source = Statics.objects.filter(token=token).exclude(product_name="")
+    latest = source.filter(article_number_WB=OuterRef("article_number_WB")).order_by("-date", "-pk")
+    return dict(source.order_by().values("article_number_WB").distinct().annotate(
+        latest_title=Subquery(latest.values("product_name")[:1])
+    ).values_list("article_number_WB", "latest_title"))
 
 
 def resolve_cabinet_dom_seller_id(token):
@@ -161,36 +152,8 @@ def resolve_cabinet_dom_seller_id(token):
     if saved_seller_id.isdigit():
         return saved_seller_id
 
-    article_ids = [str(article).strip() for article in normalized_article_ids(token)[:10] if str(article).strip()]
-    if not article_ids:
-        return ""
-    try:
-        response = requests.get(
-            wb_transport_url(PUBLIC_CARD_DETAIL_URL),
-            params={
-                "appType": 1,
-                "curr": "rub",
-                "dest": -1257786,
-                "spp": 30,
-                "lang": "ru",
-                "nm": ";".join(article_ids),
-            },
-            headers={"User-Agent": DEFAULT_USER_AGENT},
-            timeout=15,
-            **({"allow_redirects": False} if simulator_url() else {}),
-        )
-        response.raise_for_status()
-        products = response.json().get("products") or []
-    except (requests.RequestException, ValueError, AttributeError) as exc:
-        logger.warning("Could not resolve public WB seller for token %s: %s", token.id, exc)
-        return ""
-
-    seller_ids = [
-        str(product.get("supplierId") or "").strip()
-        for product in products
-        if str(product.get("supplierId") or "").strip().isdigit()
-    ]
-    return Counter(seller_ids).most_common(1)[0][0] if seller_ids else ""
+    # Never infer the seller from an undocumented public endpoint.
+    return ""
 
 
 def serialize_dom_price_rows(user, token, parsed_rows):
@@ -213,11 +176,14 @@ def serialize_dom_price_rows(user, token, parsed_rows):
 
 
 def fetch_dom_price_rows(user, token):
+    from accounts.usage import public_data_authorized
+    if not public_data_authorized():
+        raise WBDOMParserError("Цена на витрине WB недоступна")
     seller_id = resolve_cabinet_dom_seller_id(token)
     if not seller_id:
         raise WBDOMParserError("cabinet_seller_not_found")
 
-    parsed_rows = parse_wb_dom_prices(seller_id=seller_id)
+    parsed_rows = parse_wb_dom_prices(seller_id=seller_id, billing_token=token)
     return serialize_dom_price_rows(user, token, parsed_rows)
 
 
@@ -242,7 +208,7 @@ def fetch_dom_price_rows_with_retry(user, token, *, max_attempts=None):
     return []
 
 
-def retry_transient_dom_batch(batch):
+def retry_transient_dom_batch(batch, *, billing_tokens=None):
     """Repeat transient seller pages once after the main sequential batch."""
 
     results = list(batch.get("results") or [])
@@ -257,7 +223,7 @@ def retry_transient_dom_batch(batch):
         return batch
 
     try:
-        retry_batch = parse_wb_dom_prices_batch(retry_seller_ids)
+        retry_batch = parse_wb_dom_prices_batch(retry_seller_ids, **({"billing_tokens": billing_tokens} if billing_tokens else {}))
     except Exception as exc:
         logger.warning("Transient WB DOM batch retry failed: %s", exc)
         return {
@@ -356,6 +322,11 @@ def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None, fres
             price = number(first_size.get("price") or good.get("price"))
             discounted_price = number(first_size.get("discountedPrice") or good.get("discountedPrice"))
             discount = number(good.get("discount"))
+            size_prices = {
+                (decimal_number(size.get("price")), decimal_number(size.get("discountedPrice")))
+                for size in sizes if isinstance(size, dict)
+            }
+            heterogeneous_sizes = len(size_prices) > 1
             seen.add(article)
             rows.append(
                 {
@@ -368,7 +339,9 @@ def fetch_wb_prices_api_rows(token, article_ids=None, *, max_articles=None, fres
                     "seller_base_price": price,
                     "seller_discount": discount,
                     "seller_discounted_price": discounted_price,
-                    "seller_price_verified": bool(price or discounted_price),
+                    "seller_price_verified": bool(price or discounted_price) and not heterogeneous_sizes,
+                    "size_prices_differ": heterogeneous_sizes,
+                    "price_scope": "first_size_observation" if heterogeneous_sizes else "uniform_sizes",
                 }
             )
             if max_articles and len(rows) >= int(max_articles):
@@ -398,8 +371,14 @@ def fetch_price_rows(
     max_articles=None,
     dom_rows_override=_DOM_ROWS_UNSET,
     dom_error_override=None,
+    fresh=False,
 ):
     article_ids = known_articles(user, token, payload, max_articles=max_articles)
+    if payload is not None and "article_ids" in payload:
+        selected = set(split_articles(payload["article_ids"]))
+        article_ids = [a for a in article_ids if str(a) in selected]
+        if not article_ids:
+            return [], "wb_prices_api", "Нет выбранных товаров в кабинете"
     names = product_names(user, token)
     dom_rows = [] if dom_rows_override is _DOM_ROWS_UNSET else list(dom_rows_override or [])
     dom_error = dom_error_override
@@ -423,6 +402,7 @@ def fetch_price_rows(
                 token,
                 article_ids or missing_articles,
                 max_articles=max_articles,
+                **({"fresh": True} if fresh else {}),
             )
         except WBAPIError:
             if not dom_rows:
@@ -440,6 +420,7 @@ def fetch_price_rows(
                     "seller_discounted_price": api_row.get("seller_discounted_price") or api_row.get("discounted_price"),
                     "seller_price_verified": api_row.get("seller_price_verified", True),
                     "seller_price_source": "WB Prices API",
+                    "size_prices_differ": api_row.get("size_prices_differ", False),
                 }
             )
         else:
@@ -499,11 +480,51 @@ def release_hourly_repricer_lock(lock_id):
         cache.delete(REPRICER_LOCK_KEY)
 
 
+def fetch_rule_quotes(token, articles, *, scheduled=False):
+    """Fetch only enabled IDs, sharing the seller-price request and each storefront."""
+    selected = [item.article_id for item in articles]
+    if not selected:
+        return [], "wb_prices_api", ""
+    started = timezone.now()
+    rows, _, error = fetch_price_rows(
+        token.user, token, {"article_ids": selected}, dom_rows_override=[], fresh=True,
+    )
+    for row in rows:
+        row["seller_checked_at"] = started.isoformat()
+    eligible = {str(r["article"]) for r in rows if r.get("seller_price_verified")}
+    market_rules = [item for item in articles if item.strategy in market.STRATEGIES and item.article_id in eligible]
+    if not market_rules:
+        return rows, "wb_prices_api", error
+    if scheduled:
+        for parent in {item.rule for item in market_rules}:
+            RepricerRule.objects.filter(pk=parent.pk).update(market_last_check_at=started)
+    seller = resolve_cabinet_dom_seller_id(token) if token.seller_id else ""
+    if not seller:
+        ids = {item.rule.storefront_id for item in market_rules if item.rule.storefront_id}
+        if len(ids) > 1:
+            raise ValidationError("У правил одного кабинета разные ID витрин. Проверьте настройки.")
+        seller = next(iter(ids), "") or resolve_cabinet_dom_seller_id(token)
+    rows = market.collect(token, seller, market_rules, rows)
+    return rows, "wb_market", error
+
+
+def scheduled_articles(token):
+    now = timezone.now()
+    articles = []
+    for rule in token.repricer_rules.filter(is_enabled=True).prefetch_related("article_rules"):
+        due = rule.market_interval and (
+            not rule.market_last_check_at
+            or rule.market_last_check_at + timedelta(hours=rule.market_interval) <= now + timedelta(minutes=1)
+        )
+        articles.extend(item for item in rule.article_rules.all()
+                        if item.is_enabled and (item.strategy not in market.STRATEGIES or due))
+    return articles
+
+
 def hourly_reprice_active_tokens(token_ids=None):
     from api_tokens.models import UserWBToken
 
     max_tokens = _int_env("WB_REPRICER_MAX_TOKENS", 0)
-    max_articles = _int_env("WB_REPRICER_MAX_ARTICLES", 120)
 
     tokens = (
         UserWBToken.objects.get_active_tokens()
@@ -518,28 +539,6 @@ def hourly_reprice_active_tokens(token_ids=None):
         tokens = tokens[:max_tokens]
 
     tokens = list(tokens)
-    token_sellers = {}
-    seller_ids = []
-    for token in tokens:
-        if is_demo_token(token):
-            continue
-        seller_id = resolve_cabinet_dom_seller_id(token)
-        token_sellers[token.id] = seller_id
-        if seller_id and seller_id not in seller_ids:
-            seller_ids.append(seller_id)
-
-    batch_by_seller = {}
-    if seller_ids:
-        try:
-            batch = retry_transient_dom_batch(parse_wb_dom_prices_batch(seller_ids))
-            batch_by_seller = {item["seller_id"]: item for item in batch.get("results", [])}
-        except Exception as exc:
-            logger.exception("WB DOM cabinet batch failed; using Prices API fallback")
-            batch_by_seller = {
-                seller_id: {"status": "error", "error": str(exc), "rows": {}}
-                for seller_id in seller_ids
-            }
-
     results = []
     deferred_token_ids = []
     for token in tokens:
@@ -548,25 +547,11 @@ def hourly_reprice_active_tokens(token_ids=None):
             continue
 
         try:
-            seller_id = token_sellers.get(token.id, "")
-            batch_entry = batch_by_seller.get(seller_id, {})
-            raw_dom_rows = batch_entry.get("rows") or {}
-            dom_rows = serialize_dom_price_rows(token.user, token, raw_dom_rows)
-            dom_error = None
-            if not seller_id:
-                dom_error = WBDOMParserError("cabinet_seller_not_found")
-            elif batch_entry.get("status") in {"deferred", "error"}:
-                dom_error = WBDOMParserError(batch_entry.get("error") or batch_entry.get("state") or "wb_dom_failed")
-            if batch_entry.get("status") == "deferred":
-                deferred_token_ids.append(token.id)
-
-            rows, source, api_error = fetch_price_rows(
-                token.user,
-                token,
-                max_articles=max_articles,
-                dom_rows_override=dom_rows,
-                dom_error_override=dom_error,
-            )
+            active_articles = scheduled_articles(token)
+            if not active_articles:
+                results.append({"token_id": token.id, "skipped": "not_due"})
+                continue
+            rows, source, api_error = fetch_rule_quotes(token, active_articles, scheduled=True)
             cache_repricer_rows(token, rows, source=source)
             result = {"token_id": token.id, "rows": len(rows), "source": source}
             if api_error:
@@ -588,11 +573,12 @@ def hourly_reprice_active_tokens(token_ids=None):
 
 def decimal_number(value, default="0"):
     try:
-        if value in ("", None):
-            return Decimal(str(default))
-        return Decimal(str(value))
+        result = Decimal(str(default if value in ("", None) else value))
     except Exception:
-        return Decimal(str(default))
+        raise ValidationError("Цена, расход и ограничение должны быть числом")
+    if not result.is_finite():
+        raise ValidationError("Цена, расход и ограничение должны быть конечным числом")
+    return result
 
 
 def sync_repricer_article_rules(rule):
@@ -606,8 +592,9 @@ def sync_repricer_article_rules(rule):
         for article_id in article_ids
         if article_id not in existing
     ]
-    if missing:
-        RepricerArticleRule.objects.bulk_create(missing, ignore_conflicts=True)
+    if not missing:
+        return [existing[article_id] for article_id in article_ids]
+    RepricerArticleRule.objects.bulk_create(missing, ignore_conflicts=True, batch_size=400)
 
     # Preserve rules for temporarily missing articles. WB may omit a card during
     # synchronization; deleting it here would silently erase the seller's limits.
@@ -626,6 +613,7 @@ def serialize_repricer_article_rule(article_rule, names=None):
         "product_name": names.get(article_rule.article_id, ""),
         "is_enabled": article_rule.is_enabled,
         "strategy": article_rule.strategy,
+        "market": article_rule.market,
         "min_price": float(article_rule.min_price),
         "max_price": float(article_rule.max_price),
         "target_margin": float(article_rule.target_margin),
@@ -649,6 +637,10 @@ def serialize_repricer_rule(rule):
         "is_enabled": rule.is_enabled,
         "articles": [serialize_repricer_article_rule(item, names) for item in article_rules],
         "last_run_at": rule.last_run_at,
+        "storefront_id": rule.storefront_id or (rule.token.seller_id if rule.token.seller_id.isdigit() else ""),
+        "storefront_fixed": rule.token.seller_id.isdigit(),
+        "market_interval": rule.market_interval,
+        "market_last_check_at": rule.market_last_check_at,
         "updated_at": rule.updated_at,
         "pending_uploads": rule.uploads.filter(status__in=("pending", "processing")).count(),
     }
@@ -673,9 +665,10 @@ def serialize_repricer_log(log):
     }
 
 
-def get_or_create_repricer_rule(user, token):
+def get_or_create_repricer_rule(user, token, *, sync=True):
     rule, _ = RepricerRule.objects.get_or_create(user=token.user, token=token, name="Репрайсер WB")
-    sync_repricer_article_rules(rule)
+    if sync:
+        sync_repricer_article_rules(rule)
     return rule
 
 
@@ -687,7 +680,7 @@ def boolean_value(value, default=False):
     return bool(value)
 
 
-def update_repricer_rule(rule, data):
+def update_repricer_rule(rule, data, *, persist=True):
     requested_articles = data.get("articles") or []
     if not isinstance(requested_articles, list):
         raise ValidationError("Список настроек товаров имеет неверный формат")
@@ -695,8 +688,22 @@ def update_repricer_rule(rule, data):
     valid_strategies = {choice[0] for choice in RepricerArticleRule.STRATEGY_CHOICES}
     with transaction.atomic():
         rule = RepricerRule.objects.select_for_update().select_related("user", "token").get(pk=rule.pk)
-        article_rules = {item.article_id: item for item in sync_repricer_article_rules(rule)}
+        if persist:
+            article_rules = {item.article_id: item for item in sync_repricer_article_rules(rule)}
+        else:
+            existing = {item.article_id: item for item in rule.article_rules.all()}
+            article_rules = {sku: existing.get(sku) or RepricerArticleRule(rule=rule, article_id=sku)
+                             for sku in known_articles(rule.user, rule.token)}
+            rule._preview_articles = list(article_rules.values())
         projected_enabled = {item.article_id for item in article_rules.values() if item.is_enabled}
+        fixed_seller = rule.token.seller_id if rule.token.seller_id.isdigit() else ""
+        storefront = str(data.get("storefront_id", rule.storefront_id) or "").strip()
+        if storefront:
+            seller_page_url(storefront)
+            if fixed_seller and fixed_seller != storefront:
+                raise ValidationError("ID витрины не соответствует выбранному кабинету")
+        rule.storefront_id = "" if fixed_seller else storefront
+        own_seller = fixed_seller or storefront
         prepared = []
         for item in requested_articles:
             if not isinstance(item, dict):
@@ -718,21 +725,29 @@ def update_repricer_rule(rule, data):
             max_price = max(Decimal("0"), decimal_number(item.get("max_price"), article_rule.max_price))
             if min_price and max_price and max_price < min_price:
                 raise ValidationError(f"У артикула {article_id} максимальная цена меньше минимальной")
+            step = decimal_number(item.get("price_step"), article_rule.price_step)
+            if min_price >= 10**10 or max_price >= 10**10:
+                raise ValidationError("Границы цены должны быть меньше 10 млрд ₽")
+            if step < Decimal("0.01") or step >= 10**10 or step != step.quantize(Decimal("0.01")):
+                raise ValidationError("Проверьте шаг цены")
+            config = market.normalize(
+                strategy, item.get("market", article_rule.market), article=article_id,
+                own_seller=own_seller, step=step, floor=min_price, ceiling=max_price, enabled=enabled,
+            )
             prepared.append(
                 (
                     article_rule,
                     {
                         "is_enabled": enabled,
                         "strategy": strategy,
+                        "market": config,
                         "min_price": min_price,
                         "max_price": max_price,
                         "target_margin": max(
                             Decimal("0"),
                             min(Decimal("95"), decimal_number(item.get("target_margin"), article_rule.target_margin)),
                         ),
-                        "price_step": max(
-                            Decimal("0.01"), decimal_number(item.get("price_step"), article_rule.price_step)
-                        ),
+                        "price_step": step,
                         "max_change_percent": max(
                             Decimal("0.01"),
                             min(
@@ -749,19 +764,25 @@ def update_repricer_rule(rule, data):
                 )
             )
 
-        enabled_limit = plan_limit(rule.user, "repricer_skus", default=0)
+        enabled_limit = plan_limit(rule.user, "repricer_skus", default=0, token=rule.token)
         if enabled_limit is not None and len(projected_enabled) > enabled_limit:
             raise ValidationError(f"Тариф разрешает включить репрайсер максимум для {enabled_limit} товаров")
 
+        interval = str(data.get("market_interval", rule.market_interval))
+        if interval not in {str(n) for n in market.INTERVALS}:
+            raise ValidationError("Выберите интервал проверки витрин")
+        rule.market_interval = int(interval)
         rule.name = str(data.get("name") or rule.name).strip()[:120]
         rule.is_enabled = boolean_value(data.get("is_enabled"), rule.is_enabled)
         if rule.is_enabled and not projected_enabled:
             raise ValidationError("Перед включением репрайсера выберите хотя бы один товар")
-        rule.save(update_fields=["name", "is_enabled", "updated_at"])
+        if persist:
+            rule.save(update_fields=["name", "is_enabled", "storefront_id", "market_interval", "updated_at"])
 
         update_fields = [
             "is_enabled",
             "strategy",
+            "market",
             "min_price",
             "max_price",
             "target_margin",
@@ -773,16 +794,20 @@ def update_repricer_rule(rule, data):
             "updated_at",
         ]
         for article_rule, values in prepared:
+            if all(getattr(article_rule, field) == value for field, value in values.items()):
+                continue
             for field, value in values.items():
                 setattr(article_rule, field, value)
-            article_rule.save(update_fields=update_fields)
+            if persist:
+                article_rule.save(update_fields=update_fields)
     return rule
 
 
-def latest_repricer_logs(user, limit=30):
+def latest_repricer_logs(user, limit=30, *, token=None):
+    tokens = [token] if token else get_accessible_wb_tokens(user)
     return [
         serialize_repricer_log(log)
-        for log in RepricerLog.objects.filter(token__in=get_accessible_wb_tokens(user)).select_related("token", "rule", "upload").order_by("-created_at")[:limit]
+        for log in RepricerLog.objects.filter(token__in=tokens).select_related("token", "rule", "upload").order_by("-created_at")[:limit]
     ]
 
 
@@ -810,13 +835,15 @@ def cost_map_for_articles(user, article_ids, token=None):
         Statics.objects.filter(token=token, article_number_WB__in=article_ids, date__gte=date_from)
         .values("article_number_WB")
         .annotate(ad_spend=Sum("adv_expenses"), buyouts=Sum("buyouts_num"),
-                  row_count=Count("id"), ad_count=Count("adv_expenses"), buyout_count=Count("buyouts_num"))
+                  row_count=Count("id"), ad_count=Count("adv_expenses"), buyout_count=Count("buyouts_num"),
+                  verified_count=Count("id", filter=Q(ad_spend_source="wb_campaign_sku")))
     )
     for row in ad_rows:
         article = str(row["article_number_WB"])
         if article not in result:
             continue
-        if row["ad_count"] != row["row_count"] or row["buyout_count"] != row["row_count"]:
+        if (row["ad_count"] != row["row_count"] or row["buyout_count"] != row["row_count"]
+                or row["verified_count"] != row["row_count"]):
             continue
         buyouts = row.get("buyouts")
         if buyouts:
@@ -879,7 +906,7 @@ def decide_reprice(row, rule, costs):
             "old_base_price": old_base_price,
             "new_base_price": old_base_price,
             "discount": discount,
-            "decision": "skip: current price not found",
+            "decision": "Не найдена текущая цена продавца" if rule.strategy in market.STRATEGIES else "skip: current price not found",
             "metrics": {"fixed_cost": float(fixed_cost), "seller_price_verified": seller_verified},
             "status": "skipped",
         }
@@ -892,7 +919,8 @@ def decide_reprice(row, rule, costs):
             "old_base_price": old_base_price.quantize(Decimal("0.01")),
             "new_base_price": old_base_price.quantize(Decimal("0.01")),
             "discount": discount.quantize(Decimal("0.01")),
-            "decision": "blocked: цена продавца не подтверждена Prices API",
+            "decision": ("blocked: у размеров разные цены; требуется отдельное управление размерами"
+                         if row.get("size_prices_differ") else "blocked: цена продавца не подтверждена Prices API"),
             "metrics": {
                 "dom_price": float(dom_price),
                 "seller_price_verified": False,
@@ -910,7 +938,22 @@ def decide_reprice(row, rule, costs):
             "decision": "blocked: недостаточно данных для рекламных расходов на выкуп", "status": "skipped",
             "metrics": {"seller_price_verified": seller_verified, "ad_cost": None},
         }
-    if rule.strategy == "corridor":
+    market_metrics = {}
+    if rule.strategy in market.STRATEGIES:
+        goal, reason, market_metrics = market.target(row, rule, old_price)
+        if (not row.get("seller_discounted_price") or not row.get("seller_base_price")
+                or row.get("size_prices_differ") or not 0 <= discount <= 95
+                or abs(old_base_price * (1 - discount / 100) - old_price) > 1):
+            goal, reason = None, "Проверьте цену, скидку и размеры в кабинете WB"
+        if goal is None:
+            return {
+                "article_id": article, "old_price": old_price, "new_price": old_price,
+                "old_base_price": old_base_price, "new_base_price": old_base_price,
+                "old_discount": old_discount, "discount": old_discount, "status": "skipped",
+                "decision": reason, "metrics": {**market_metrics, "seller_price_verified": True},
+            }
+        target_price, decision = goal, reason
+    elif rule.strategy == "corridor":
         if rule.min_price and old_price < rule.min_price:
             target_price = rule.min_price
             decision = "increase to min corridor"
@@ -973,7 +1016,7 @@ def decide_reprice(row, rule, costs):
             blocked = "blocked: tax and commission reach 100%"
         else:
             lower = max(lower, (fixed_cost + minimum_profit) / (1 - (tax_rate + commission_rate) / 100))
-    if rule.keep_discount and 0 < discount < 95:
+    if rule.keep_discount and 0 < discount <= 95:
         discount = discount.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     else:
         discount = Decimal("0")
@@ -990,16 +1033,35 @@ def decide_reprice(row, rule, costs):
             "old_base_price": old_base_price, "new_base_price": old_base_price,
             "old_discount": old_discount, "discount": old_discount,
             "decision": blocked, "status": "skipped",
-            "metrics": {"seller_price_verified": seller_verified, "projected_profit": float(projected_profit),
+            "metrics": {**market_metrics, "seller_price_verified": seller_verified, "projected_profit": float(projected_profit),
                         "minimum_profit": float(minimum_profit), "constraint_violated": True},
         }
-    new_base_price = (target_price / discount_factor).quantize(Decimal("1"), rounding=ROUND_CEILING)
-    new_base_price = max(minimum_base, min(maximum_base, new_base_price))
+    ideal = (target_price / discount_factor).quantize(
+        Decimal("1"), rounding=ROUND_HALF_UP if market_metrics else ROUND_CEILING)
+    new_base_price = max(minimum_base, min(maximum_base, ideal))
     target_price = new_base_price * discount_factor
     changed = new_base_price != old_base_price or discount != old_discount
-    if not changed:
+    if market_metrics:
+        forecast = decimal_number(market_metrics["wallet_current"]) * target_price / old_price
+        market_metrics.update(
+            wallet_estimate=float(forecast.quantize(Decimal(".01"), rounding=ROUND_HALF_UP)),
+            constrained=ideal != new_base_price,
+            costs_available=article in costs,
+        )
+        if not changed:
+            decision = "Цена остаётся прежней с учётом округления и границ"
+        elif ideal != new_base_price:
+            decision += " · ограничено коридором, прибылью или пределом изменения"
+    elif not changed:
         decision = "hold: inside limits"
     projected_profit = unit_profit(target_price, fixed_cost, tax_rate, commission_rate)
+    margin_percent = (projected_profit / target_price * 100) if target_price else Decimal("0")
+    target_margin_achieved = None
+    if rule.strategy == "target_margin":
+        target_margin_achieved = margin_percent >= rule.target_margin
+        if not target_margin_achieved:
+            decision = ("step toward target margin: target not reached within limits" if changed
+                        else "hold: target margin cannot be reached within limits")
     return {
         "article_id": article,
         "old_price": old_price.quantize(Decimal("0.01")),
@@ -1010,6 +1072,7 @@ def decide_reprice(row, rule, costs):
         "discount": discount.quantize(Decimal("0.01")),
         "decision": decision,
         "metrics": {
+            "costs_available": article in costs,
             "direct_cost": float(direct_cost),
             "wb_cost": float(wb_cost),
             "ad_cost": float(ad_cost),
@@ -1017,8 +1080,12 @@ def decide_reprice(row, rule, costs):
             "tax_rate": float(tax_rate),
             "commission_rate": float(commission_rate),
             "projected_profit": float(projected_profit),
-            "margin_percent": float((projected_profit / target_price * 100) if target_price else 0),
-            "dom_price": float(dom_price),
+            "margin_percent": float(margin_percent),
+            "target_margin_achieved": target_margin_achieved,
+            **market_metrics,
+            "dom_price": market_metrics.get("wallet_current") if market_metrics else (
+                float(dom_price) if row.get("status") != "WB Prices API" else None
+            ),
             "seller_price_verified": seller_verified,
             "source": row.get("status") or "WB DOM",
         },
@@ -1107,6 +1174,14 @@ def upload_reprice_task(rule, decisions):
     return {"response": response, "upload": upload}
 
 
+def _price_retry_after(exc):
+    payload = exc.payload if isinstance(exc.payload, dict) else {}
+    try:
+        return max(1, int(payload.get("retry_after") or 900)) + 1
+    except (ValueError, TypeError):
+        return 901
+
+
 def fetch_reprice_upload_history(upload):
     if not upload.external_id:
         return {}
@@ -1123,6 +1198,8 @@ def fetch_reprice_upload_history(upload):
         )
     except WBAPIError as exc:
         logger.info("WB upload history is not ready for upload %s: %s", upload.id, exc)
+        if exc.status_code == 429:
+            return {"error": str(exc), "retry_after": _price_retry_after(exc)}
         return {"error": str(exc)}
 
 
@@ -1142,6 +1219,8 @@ def fetch_reprice_upload_goods(upload):
         )
     except WBAPIError as exc:
         logger.info("WB upload goods are not ready for upload %s: %s", upload.id, exc)
+        if exc.status_code == 429:
+            return {"error": str(exc), "retry_after": _price_retry_after(exc)}
         return {"error": str(exc)}
 
 
@@ -1172,8 +1251,21 @@ def verify_reprice_upload(upload):
     if not expected:
         return {"complete": True, "status": "failed", "verified": [], "failed": [], "error": "Нет товаров"}
 
-    history = fetch_reprice_upload_history(upload)
-    goods_history = fetch_reprice_upload_goods(upload)
+    # All Prices methods share one Basic slot. Keep completed read stages
+    # only while a later request is rate-limited. Never cache the final price.
+    previous = (getattr(upload, "response", None) or {}).get("verification") or {}
+    resume = previous.get("resume")
+    history = previous.get("history", {}) if resume in {"goods", "prices"} else fetch_reprice_upload_history(upload)
+    goods_history = previous.get("goods_history", {}) if resume == "prices" else {}
+    if isinstance(history, dict) and history.get("retry_after"):
+        return {"complete": False, "status": "processing", "verified": [],
+                "error": history["error"], "retry_after": history["retry_after"]}
+    if resume != "prices":
+        goods_history = fetch_reprice_upload_goods(upload)
+    if isinstance(goods_history, dict) and goods_history.get("retry_after"):
+        return {"complete": False, "status": "processing", "verified": [],
+                "error": goods_history["error"], "retry_after": goods_history["retry_after"],
+                "history": history, "resume": "goods"}
     rejected = []
     quarantined = []
     for item in _history_goods(goods_history):
@@ -1193,7 +1285,9 @@ def verify_reprice_upload(upload):
         elif error_text:
             rejected.append({"article_id": article, "error": error_text})
     try:
-        rows = fetch_wb_prices_api_rows(upload.token, expected.keys())
+        # dict_keys is not an article list for split_articles. Verification must
+        # query concrete IDs and bypass a cached snapshot from before the write.
+        rows = fetch_wb_prices_api_rows(upload.token, list(expected), fresh=True)
     except WBAPIError as exc:
         return {
             "complete": False,
@@ -1202,6 +1296,7 @@ def verify_reprice_upload(upload):
             "failed": [],
             "history": history,
             "goods_history": goods_history,
+            **({"resume": "prices", "retry_after": _price_retry_after(exc)} if exc.status_code == 429 else {}),
             "error": str(exc),
         }
 
@@ -1267,7 +1362,11 @@ def verify_reprice_upload(upload):
 
 
 def run_repricer_rule(rule, *, dry_run=True, prepared=None, use_cached_prices=False):
-    article_rules = [item for item in sync_repricer_article_rules(rule) if item.is_enabled]
+    preview_rules = getattr(rule, "_preview_articles", None)
+    if preview_rules is not None and not dry_run:
+        raise ValidationError("Нельзя применять черновик")
+    source = sync_repricer_article_rules(rule) if preview_rules is None else preview_rules
+    article_rules = [item for item in source if item.is_enabled]
     article_ids = [item.article_id for item in article_rules]
     if not article_rules:
         return {
@@ -1303,20 +1402,39 @@ def run_repricer_rule(rule, *, dry_run=True, prepared=None, use_cached_prices=Fa
                 "price_source_error": "scheduled_price_cache_missing",
             }
         else:
-            rows, price_source, price_source_error = fetch_price_rows(
-                rule.user,
-                rule.token,
-                {"article_ids": article_ids},
-            )
+            rows, price_source, price_source_error = fetch_rule_quotes(rule.token, article_rules)
         row_map = {str(row.get("article")): row for row in rows}
         costs = cost_map_for_articles(rule.user, article_ids, token=rule.token)
         decisions = []
         for article_rule in article_rules:
             article = article_rule.article_id
             row = row_map.get(article) or {"article": article, "status": "not_found"}
+            if use_cached_prices and article_rule.strategy in market.STRATEGIES and not row.get("market"):
+                continue
             decisions.append(decide_reprice(row, article_rule, costs))
 
     decisions = CommercialGuard(rule.token).apply(decisions, "repricer")
+    for item in decisions:
+        metrics = item.get("metrics") or {}
+        if item.get("status") == "skipped" and "wallet_current" in metrics:
+            metrics["wallet_estimate"] = metrics["wallet_current"]
+    if not dry_run:
+        if prepared and prepared.get("rule_version") and prepared["rule_version"] != rule.updated_at.isoformat():
+            raise ValidationError("Правило изменилось. Обновите предпросмотр.")
+        if not RepricerRule.objects.filter(pk=rule.pk, updated_at=rule.updated_at).exists():
+            raise ValidationError("Правило изменилось. Обновите предпросмотр.")
+        if rule.uploads.filter(status__in=("pending", "processing")).exists():
+            raise ValidationError("WB ещё проверяет предыдущую отправку. Дождитесь подтверждения.")
+        for item in decisions:
+            if item.get("status") == "skipped":
+                continue
+            metrics = item.get("metrics") or {}
+            if metrics.get("strategy") in market.STRATEGIES:
+                measured = metrics.get("storefront") or {}
+                times = [metrics.get("seller_checked_at"), (measured.get("wallet") or {}).get("observed_at")]
+                times.extend(peer.get("observed_at") for peer in measured.get("peers", []))
+                if not all(market.fresh(value, timezone.now()) for value in times):
+                    raise ValidationError("Цены устарели. Обновите предпросмотр.")
     status = "preview" if dry_run else "processing"
     external_error = ""
     upload = None
@@ -1340,7 +1458,7 @@ def run_repricer_rule(rule, *, dry_run=True, prepared=None, use_cached_prices=Fa
         status = "skipped"
         external_error = "Rule is disabled"
 
-    for item in decisions:
+    for item in decisions if preview_rules is None else []:
         item_status = item.get("status") if item.get("status") == "skipped" else status
         RepricerLog.objects.create(
             user=rule.user,
@@ -1360,7 +1478,11 @@ def run_repricer_rule(rule, *, dry_run=True, prepared=None, use_cached_prices=Fa
         )
 
     rule.last_run_at = timezone.now()
-    rule.save(update_fields=["last_run_at", "updated_at"])
+    # Do not let a long measurement overwrite a newer settings revision.
+    version = RepricerRule.objects.filter(pk=rule.pk, updated_at=rule.updated_at)
+    unchanged = version.exists() if dry_run else version.update(last_run_at=rule.last_run_at)
+    if dry_run and not unchanged:
+        raise ValidationError("Пока шёл расчёт, настройки изменились. Обновите предпросмотр.")
     return {
         "decisions": [
             {
@@ -1377,6 +1499,7 @@ def run_repricer_rule(rule, *, dry_run=True, prepared=None, use_cached_prices=Fa
         "external_error": external_error,
         "price_source": price_source,
         "price_source_error": price_source_error,
+        "rule_version": rule.updated_at.isoformat(),
         "upload_id": upload.id if upload else None,
         "wb_upload_id": upload.external_id if upload else "",
         "confirmation_pending": status == "processing",

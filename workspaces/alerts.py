@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 
 from catalog.models import MarketplaceCabinet, SyncState
@@ -108,11 +108,11 @@ def collect_operational_alert_specs(*, workspace=None, cabinets=None, include_pa
 
     policies = AutomationPolicy.objects.filter(kill_switch=False).select_related(
         "workspace__organization__owner"
-    ).annotate(last_run_at=Max("runs__created_at"))
+    ).annotate(last_run_at=Max("runs__created_at", filter=Q(runs__status="applied")))
     if workspace is not None:
         policies = policies.filter(workspace=workspace)
     for policy in policies:
-        if policy.last_run_at is None or policy.last_run_at < automation_cutoff:
+        if (policy.last_run_at or policy.created_at) < automation_cutoff:
             specs.append(
                 {
                     "workspace": policy.workspace,

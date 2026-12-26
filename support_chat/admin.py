@@ -11,7 +11,7 @@ from .models import (
 
 @admin.register(SupportConversation)
 class SupportConversationAdmin(admin.ModelAdmin):
-    list_display = ("id", "subject", "requester", "status", "last_message_at")
+    list_display = ("id", "subject", "requester", "status", "legal_hold", "last_message_at")
     list_filter = ("status",)
     search_fields = ("subject", "requester__username", "requester__email")
     readonly_fields = ("created_at", "updated_at", "last_message_at")

@@ -1,0 +1,7 @@
+# Use only with docker-compose.wb-sim.yml and project glado-commercial-acceptance.
+services:
+  db:
+    volumes:
+      - acceptance-backups:/backups
+volumes:
+  acceptance-backups:

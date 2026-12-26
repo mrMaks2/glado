@@ -1,4 +1,5 @@
 from datetime import timedelta
+from heapq import nsmallest, nlargest
 from decimal import Decimal
 from urllib.parse import urlencode
 
@@ -6,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
+from django.db.models import Count, OuterRef, Q, Subquery, Sum
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -15,6 +17,7 @@ from rest_framework.permissions import IsAuthenticated
 from accounts.entitlements import has_entitlement
 from accounts.identity import user_avatar_initial, user_display_name
 from catalog.models import CabinetProduct, MarketplaceCabinet, ProductSnapshot
+from catalog.services import normalized_article_ids
 from common.frontend_api import (
     HasAlertManagementAccess,
     HasDashboardAccess,
@@ -24,9 +27,10 @@ from common.frontend_api import (
 )
 from statistics_app.models import Statics
 from common.wb_api import get_accessible_wb_tokens
-from unit_economics.calculations import aggregate_economics
-from unit_economics.services import CostResolver, economics_for_stat
+from unit_economics.calculations import EconomicsTotals
+from unit_economics.services import CostResolver, summary_observations
 
+from .dashboard import daily_report, period_summary, product_page, product_rows, with_ad_spend
 from .alerts import (
     MANAGED_OPERATIONAL_ALERT_PREFIXES,
     collect_operational_alert_specs,
@@ -48,10 +52,11 @@ from .services import (
 User = get_user_model()
 
 
-def _product_action_url(path, article_id, token_id=None):
+def _product_action_url(path, article_id, token_id=None, **context):
     params = {"article": str(article_id)}
     if token_id is not None:
         params["cabinet"] = str(token_id)
+    params.update(context)
     return f"{path}?{urlencode(params)}"
 
 
@@ -74,25 +79,10 @@ def _metric(value, *, quality="actual", previous=None, unit=""):
     }
 
 
-def _sum_present(rows, field):
-    values = [getattr(row, field) for row in rows if getattr(row, field) is not None]
-    return sum((_number(value) for value in values), Decimal("0")) if values else None
-
-
 def _add_present(target, key, value):
     if value is None:
         return
     target[key] = (target[key] or 0) + value
-
-
-def _summary(rows, costs):
-    summary = aggregate_economics(economics_for_stat(row, costs) for row in rows)
-    revenue = summary["revenue"]
-    ad_spend = summary["ad_cost"]
-    return {
-        **summary, "ad_spend": ad_spend,
-        "drr": ad_spend / revenue * 100 if ad_spend is not None and revenue not in (None, 0) else None,
-    }
 
 
 def _costs_for_user(user):
@@ -193,7 +183,7 @@ def _workspace_payload(workspace, membership):
         .order_by("created_at", "id")
     )
     billing_user = workspace.organization.owner
-    team_roles_enabled = has_entitlement(billing_user, "team_roles")
+    team_roles_enabled = has_entitlement(billing_user, "team_roles", own_subscription=True)
     can_manage_team = membership.role in {"owner", "admin"} and team_roles_enabled
     members_limit = workspace_team_limit(workspace)
     stored_alerts = Notification.objects.filter(workspace=workspace).exclude(status="resolved")
@@ -332,133 +322,153 @@ def dashboard_api(request):
         period_days = min(max(int(request.GET.get("period", 7)), 1), 90)
     except (TypeError, ValueError):
         period_days = 7
-    end_date = timezone.localdate()
-    start_date = end_date - timedelta(days=period_days - 1)
+    today = timezone.localdate()
+    try:
+        end_date = parse_date(request.GET.get("date_to", "")) or today - timedelta(days=1)
+        start_date = parse_date(request.GET.get("date_from", "")) or end_date - timedelta(days=period_days - 1)
+        period_days = (end_date - start_date).days + 1
+        if not 1 <= period_days <= 90 or end_date > today:
+            raise ValueError
+        page = max(1, int(request.GET.get("page", 1)))
+        page_size = 100 if int(request.GET.get("page_size", 50)) == 100 else 50
+    except (ValueError, OverflowError):
+        return JsonResponse({"success": False, "error": "Проверьте даты и номер страницы"}, status=400)
     previous_end = start_date - timedelta(days=1)
     previous_start = previous_end - timedelta(days=period_days - 1)
     cabinet_id = str(request.GET.get("cabinet_id") or "").strip()
     article_id = str(request.GET.get("article_id") or "").strip()
 
-    cabinets = list(_cabinet_queryset(request.user).order_by("name"))
-    token_ids = [cabinet.token_id for cabinet in cabinets]
-    if cabinet_id:
-        token_ids = [
-            cabinet.token_id
-            for cabinet in cabinets
-            if str(cabinet.id) == cabinet_id or str(cabinet.token_id) == cabinet_id
-        ]
-
-    base = Statics.objects.filter(token_id__in=token_ids)
-    if article_id:
-        base = base.filter(article_number_WB=article_id)
-    current_rows = list(base.filter(date__range=(start_date, end_date)))
-    previous_rows = list(base.filter(date__range=(previous_start, previous_end)))
+    cabinets = list(_cabinet_queryset(request.user).select_related(
+        "token__user__subscription", "workspace__organization__owner__subscription"
+    ).order_by("name"))
+    cabinets = [item for item in cabinets if item.workspace_id == workspace.id and item.token.is_active
+                and not item.token.deleted_at]
+    token_id = request.GET.get("token_id")
+    if request.GET.get("workspace") and str(workspace.pk) != request.GET["workspace"]:
+        return JsonResponse({"success": False, "code": "workspace_changed"}, status=409)
+    selected = cabinets
+    if token_id:
+        selected = [item for item in cabinets if str(item.token_id) == token_id]
+    elif cabinet_id:
+        selected = [item for item in cabinets if cabinet_id in {str(item.pk), str(item.token_id)}]
+        if len(selected) > 1:
+            return JsonResponse({"success": False, "error": "Уточните кабинет WB", "code": "cabinet_required"}, status=409)
+    if (cabinet_id or token_id) and not selected:
+        return JsonResponse({"success": False, "error": "Кабинет недоступен", "code": "forbidden"}, status=403)
+    available = {item.pk: normalized_article_ids(item.token) for item in cabinets}
+    names = {item.token_id: item.name for item in selected}
+    allowed = Q(pk__in=[])
+    count = 0
+    for cabinet in selected:
+        ids = available[cabinet.pk]
+        if article_id:
+            ids = [article_id] if article_id in ids else []
+        count += len(ids)
+        if not ids:
+            continue
+        if len(ids) > 500 and cabinet.cabinet_products.filter(is_active=True).count() == len(ids):
+            ids = cabinet.cabinet_products.filter(is_active=True).values("product__external_id")
+        allowed |= Q(token_id=cabinet.token_id, article_number_WB__in=ids)
+    base = Statics.objects.filter(allowed, date__range=(previous_start, end_date))
+    current_rows = base.filter(date__gte=start_date)
     costs = _costs_for_user(request.user)
-    current = _summary(current_rows, costs)
-    previous = _summary(previous_rows, costs)
-
-    daily = {}
-    daily_stats = {}
-    for row in current_rows:
-        daily_stats.setdefault(row.date.isoformat(), []).append(row)
-        bucket = daily.setdefault(row.date.isoformat(), {"date": row.date, "revenue": None, "orders": None, "ad_spend": None})
-        _add_present(bucket, "revenue", row.total_sum_orders)
-        _add_present(bucket, "orders", row.total_num_orders)
-        _add_present(bucket, "ad_spend", row.adv_expenses)
-    for day, rows in daily_stats.items():
-        for target, source in (("revenue", "total_sum_orders"), ("orders", "total_num_orders"), ("ad_spend", "adv_expenses")):
-            values = [getattr(row, source) for row in rows]
-            daily[day][target] = sum(values) if None not in values else None
-
-    product_rows = {}
-    product_stats = {}
-    for row in current_rows:
-        product_key = (row.token_id, str(row.article_number_WB))
-        product_stats.setdefault(product_key, []).append(row)
-        item = product_rows.setdefault(
-            product_key,
-            {
-                "article_id": str(row.article_number_WB),
-                "token_id": row.token_id,
-                "vendor_code": row.article_number_seller or "",
-                "name": row.product_name or "",
-                "image": row.img_url or "",
-                "revenue": None,
-                "orders": None,
-                "ad_spend": None,
-                "views": None,
-                "clicks": None,
-                "baskets": None,
-            },
+    coverage, chart, daily_totals = daily_report(
+        base, start_date, end_date, count, include_economics=not costs.versions,
+    )
+    if daily_totals is None:
+        # Products with recorded costs need their own dated observations.
+        current_totals = EconomicsTotals()
+        comparison = summary_observations(
+            base.filter(date__lt=start_date), costs, previous_start, previous_end
         )
-        _add_present(item, "revenue", row.total_sum_orders)
-        _add_present(item, "orders", row.total_num_orders)
-        _add_present(item, "ad_spend", row.adv_expenses)
-        _add_present(item, "views", row.total_views)
-        _add_present(item, "clicks", row.total_clicks)
-        _add_present(item, "baskets", row.total_basket)
+    else:
+        current_totals = None
+        current_days, comparison = daily_totals
+        current = period_summary(current_days, costs)
+    previous = period_summary(comparison, costs)
+    complete = all(part["complete"] for part in coverage.values())
+    attention = operational_attention_items(workspace=workspace, cabinets=selected)
+    context = dict(workspace=workspace.pk, date_from=start_date, date_to=end_date, period=period_days)
+    query = request.GET.get("q", "").strip().casefold()
+    sort_key = request.GET.get("sort", "revenue")
+    if sort_key not in {"orders","name","profit","drr","ctr","cr","revenue"}:
+        sort_key = "revenue"
+    ascending = request.GET.get("direction") == "asc"
+    matched, lowest = 0, None
+    can_profit = user_has_workspace_capability(request.user, "unit_economics")
+    can_bid = user_has_workspace_capability(request.user, "autobidder")
 
-    attention = operational_attention_items(workspace=workspace, cabinets=cabinets)
-    for item in product_rows.values():
-        economics = _summary(product_stats[(item["token_id"], item["article_id"])], costs)
-        item.update(revenue=economics["revenue"], orders=economics["orders"], ad_spend=economics["ad_spend"])
-        item["drr"] = item["ad_spend"] / item["revenue"] * 100 if item["ad_spend"] is not None and item["revenue"] else None
-        item["ctr"] = item["clicks"] / item["views"] * 100 if item["clicks"] is not None and item["views"] else None
-        item["cr"] = item["orders"] / item["baskets"] * 100 if item["orders"] is not None and item["baskets"] else None
-        item["profit"] = economics["profit"]
-        item["buyouts_sum"] = economics["buyouts_sum"]
-        item["order_profit"] = economics["order_profit"]
-        item["profit_basis"] = "buyouts"
-        item["missing_inputs"] = economics["missing_inputs"]
-        if item["drr"] is not None and item["drr"] >= 20:
-            attention.append(
-                {
-                    "id": f"drr-{item['article_id']}",
-                    "severity": "warning",
-                    "kind": "advertising",
-                    "title": f"ДРР {item['drr']:.1f}% у SKU {item['article_id']}",
-                    "reason": "Расход рекламы превысил 20% выручки за выбранный период.",
-                    "confidence": "high",
-                    "article_id": item["article_id"],
-                    "actions": [
-                        {"label": "Открыть товар", "url": f"/products/{item['article_id']}"},
-                        {"label": "Настроить автобиддер", "url": f"/autobidder?article={item['article_id']}"},
-                    ],
-                }
-            )
-        if item["profit"] is not None and item["profit"] < 0:
-            attention.append(
-                {
-                    "id": f"profit-{item['article_id']}",
-                    "severity": "critical",
-                    "kind": "profit",
-                    "title": f"SKU {item['article_id']} работает в минус",
-                    "reason": "Расчётная прибыль отрицательная с учётом себестоимости, налога и рекламы.",
-                    "confidence": "medium",
-                    "article_id": item["article_id"],
-                    "actions": [{"label": "Проверить юнит-экономику", "url": f"/unit-economics?article={item['article_id']}"}],
-                }
-            )
+    def products():
+        nonlocal matched, lowest
+        entries = product_rows(current_rows, costs, start_date, end_date, current_totals)
+        for item, deferred in entries:
+            sku, token_pk = item["article_id"], item["token_id"]
+            def link(path):
+                return _product_action_url(path, sku, token_pk, **context)
+            if complete and can_profit and item["profit"] is not None:
+                if lowest is None or item["profit"] < lowest["profit"]:
+                    lowest = item
+                if item["profit"] < 0 and len(attention) < 60:
+                    attention.append({"id": f"profit-{token_pk}-{sku}", "kind": "profit", "severity": "critical",
+                        "title": f"SKU {sku} работает в минус", "reason": f"{names[token_pk]} · Расчётная прибыль по выкупам ниже нуля.",
+                        "article_id": sku, "token_id": token_pk, "confidence": "medium",
+                        "actions": [{"label": f"Рассчитать для {sku}", "url": link("/unit-economics")}]})
+            if complete and item["drr"] is not None and item["drr"] >= 20 and len(attention) < 60:
+                actions = [{"label": "Открыть товар", "url": link(f"/products/{sku}")}]
+                if can_bid:
+                    actions.append({"label": "Настроить автобиддер", "url": link("/autobidder")})
+                attention.append({"id": f"drr-{token_pk}-{sku}", "kind": "advertising","severity":"warning",
+                    "title": f"ДРР {item['drr']:.1f}% у SKU {sku}", "reason": f"{names[token_pk]} · Реклама от 20% оборота заказов.",
+                    "confidence": "high" if item.get("ad_spend_verified") else "medium",
+                    "article_id": sku, "token_id": token_pk, "actions": actions})
+            if query and query not in " ".join((sku, item["name"], item["vendor_code"], names[token_pk])).casefold():
+                continue
+            matched += 1
+            yield item, deferred
 
-    cabinet_products = CabinetProduct.objects.filter(cabinet__in=cabinets, is_active=True).select_related("product", "cabinet")
-    latest_snapshot_ids = []
-    for cabinet_product in cabinet_products:
-        snapshot = cabinet_product.snapshots.order_by("-captured_at").first()
-        if snapshot:
-            latest_snapshot_ids.append(snapshot.id)
-            if snapshot.stock is not None and snapshot.stock <= 10:
-                attention.append(
-                    {
-                        "id": f"stock-{cabinet_product.product.external_id}",
-                        "severity": "critical" if snapshot.stock <= 3 else "warning",
-                        "kind": "stock",
-                        "title": f"Остаток SKU {cabinet_product.product.external_id}: {snapshot.stock} шт.",
-                        "reason": "Остаток ниже безопасного уровня.",
-                        "confidence": "high",
-                        "article_id": cabinet_product.product.external_id,
-                        "actions": [{"label": "Рассчитать поставку", "url": f"/leftovers?article={cabinet_product.product.external_id}"}],
-                    }
-                )
+    def order(entry):
+        item, _ = entry
+        value = item[sort_key]
+        return (value is None if ascending else value is not None, value, item["token_id"], item["article_id"])
+    window = (nsmallest if ascending else nlargest)(page * page_size, products(), key=order)
+    if current_totals is not None:
+        current = with_ad_spend(current_totals.summary())
+    pages = max(1, (matched + page_size - 1) // page_size)
+    page = min(page, pages)
+    visible = product_page(window[(page - 1) * page_size:page * page_size], costs)
+    # Resolve the latest observation in one query even with five full catalogs.
+    latest = ProductSnapshot.objects.filter(cabinet_product=OuterRef("cabinet_product_id")).order_by(
+        "-captured_at", "-pk"
+    )
+    observed_at = timezone.now()
+    low_stock = ProductSnapshot.objects.filter(
+        pk=Subquery(latest.values("pk")[:1]), cabinet_product__cabinet__in=selected,
+        cabinet_product__is_active=True, stock__lte=10, data_quality="actual",
+        captured_at__range=(observed_at - timedelta(hours=48), observed_at),
+    ).select_related("cabinet_product__product", "cabinet_product__cabinet")
+    for snapshot in low_stock[:50]:
+        if article_id and snapshot.cabinet_product.product.external_id != article_id:
+            continue
+        cabinet_product = snapshot.cabinet_product
+        if cabinet_product.product.external_id not in available[cabinet_product.cabinet_id]:
+            continue
+        attention.append(
+            {
+                "id": f"stock-{cabinet_product.cabinet_id}-{cabinet_product.product.external_id}",
+                "severity": "critical" if snapshot.stock <= 3 else "warning",
+                "kind": "stock",
+                "title": f"Остаток SKU {cabinet_product.product.external_id}: {snapshot.stock} шт.",
+                "reason": "Остаток не выше контрольного порога 10 шт. Проверьте спрос и срок поставки: порог сам по себе не доказывает дефицит.",
+                "observed_at": snapshot.captured_at,
+                "source": "actual_product_snapshot",
+                "threshold_units": 10,
+                "confidence": "high",
+                "article_id": cabinet_product.product.external_id,
+                "token_id": cabinet_product.cabinet.token_id,
+                "actions": [{"label": "Рассчитать поставку", "url": _product_action_url(
+                    "/leftovers", cabinet_product.product.external_id, cabinet_product.cabinet.token_id)}],
+            }
+        )
 
     stored_notifications = Notification.objects.filter(workspace=workspace, status="new")
     for prefix in MANAGED_OPERATIONAL_ALERT_PREFIXES:
@@ -477,13 +487,14 @@ def dashboard_api(request):
         for item in stored_notifications
     )
 
-    quality = "actual" if current_rows else "missing"
+    quality = "actual" if complete else "partial" if coverage["current"]["observed"] else "missing"
     payload = {
         "success": True,
         "economics": {"profit_basis": "buyouts", "order_profit": current["order_profit"], "buyouts_sum": current["buyouts_sum"], "missing_inputs": current["missing_inputs"]},
         "filters": {
             "workspace_id": workspace.id,
-            "cabinet_id": cabinet_id,
+            "cabinet_id": cabinet_id, "token_id": token_id, "as_of": today,
+            "previous_start": previous_start, "previous_end": previous_end,
             "article_id": article_id,
             "period_days": period_days,
             "start_date": start_date,
@@ -495,24 +506,30 @@ def dashboard_api(request):
                 "name": item.name,
                 "status": item.status,
                 "last_synced_at": item.last_synced_at,
-                "products_count": item.cabinet_products.filter(is_active=True).count(),
+                "products_count": len(available[item.pk]), "token_id": item.token_id,
             }
             for item in cabinets
         ],
-        "products": sorted(product_rows.values(), key=lambda item: item["revenue"] if item["revenue"] is not None else Decimal("-1"), reverse=True),
+        "products": visible, "lowest": lowest, "coverage": coverage,
+        "pagination": {"page": page, "pages": pages, "page_size": page_size, "total": matched},
         "kpis": {
             "revenue": _metric(current["revenue"], quality=quality, previous=previous["revenue"], unit="₽"),
             "profit": _metric(current["profit"], quality="estimated" if current["profit"] is not None else "missing", previous=previous["profit"], unit="₽"),
             "margin": _metric(current["margin"], quality="estimated" if current["margin"] is not None else "missing", previous=previous["margin"], unit="%"),
-            "drr": _metric(current["drr"], quality=quality, previous=previous["drr"], unit="%"),
+            "drr": _metric(current["drr"], quality=quality if current.get("ad_spend_verified") else "estimated", previous=previous["drr"], unit="%"),
             "orders": _metric(current["orders"], quality=quality, previous=previous["orders"]),
-            "ad_spend": _metric(current["ad_spend"], quality=quality, previous=previous["ad_spend"], unit="₽"),
+            "ad_spend": _metric(current["ad_spend"], quality=quality if current.get("ad_spend_verified") else "estimated", previous=previous["ad_spend"], unit="₽"),
         },
         "attention": sorted(attention, key=lambda item: 0 if item["severity"] == "critical" else 1)[:20],
-        "chart": [daily[key] for key in sorted(daily)],
+        "chart": chart,
         "updated_at": max((item.last_synced_at for item in cabinets if item.last_synced_at), default=None),
         "data_quality": quality,
     }
+    if not complete:
+        for metric in payload["kpis"].values():
+            metric["change"] = None
+            if metric["value"] is not None:
+                metric["quality"] = quality
     return JsonResponse(json_safe(payload))
 
 
@@ -520,6 +537,24 @@ def dashboard_api(request):
 @permission_classes([HasDashboardAccess])
 def product_detail_api(request, article_id):
     cabinets = _cabinet_queryset(request.user)
+    workspace = get_or_create_personal_workspace(request.user)
+    if request.GET.get("workspace") and request.GET["workspace"] != str(workspace.pk):
+        return JsonResponse({"success": False, "code": "workspace_changed"}, status=409)
+    cabinets = cabinets.filter(workspace=workspace)
+    selected_token = request.GET.get("token_id")
+    try:
+        end = parse_date(request.GET.get("date_to", "")) or timezone.localdate()-timedelta(days=1)
+        start = parse_date(request.GET.get("date_from", "")) or end-timedelta(days=6)
+        if end < start or (end-start).days >= 90 or end > timezone.localdate():
+            raise ValueError
+    except (ValueError, OverflowError):
+        return JsonResponse({"success": False, "error":"Проверьте даты"},status=400)
+    if selected_token:
+        if not str(selected_token).isdigit():
+            return JsonResponse({"success": False, "error": "Выберите кабинет"}, status=400)
+        cabinets = cabinets.filter(token_id=selected_token)
+    cabinets = cabinets.filter(pk__in=[item.pk for item in cabinets.select_related("token")
+        if str(article_id) in normalized_article_ids(item.token)])
     cabinet_products = list(
         CabinetProduct.objects.filter(
             cabinet__in=cabinets,
@@ -555,13 +590,25 @@ def product_detail_api(request, article_id):
         }
         for event in events
     )
-    snapshots = ProductSnapshot.objects.filter(cabinet_product__in=cabinet_products).order_by("-captured_at")[:30]
-    product_token_ids = sorted({item.cabinet.token_id for item in cabinet_products})
+    snapshots = ProductSnapshot.objects.filter(cabinet_product__in=cabinet_products).select_related("cabinet_product__cabinet").order_by("-captured_at")[:30]
+    product_token_ids = sorted({item.cabinet.token_id for item in cabinet_products} | {row.token_id for row in stat_rows})
     action_token_id = product_token_ids[0] if len(product_token_ids) == 1 else None
+    period = {}
+    if action_token_id:
+        observed = Statics.objects.filter(token_id=action_token_id,article_number_WB=str(article_id),
+                                          date__range=(start,end)).aggregate(
+            orders=Sum("total_num_orders"), observed=Count("total_num_orders"))
+        period = dict(observed, date_from=start, date_to=end, expected=(end-start).days+1)
+    def action_link(path):
+        return _product_action_url(path,article_id,action_token_id,workspace=workspace.pk,date_from=start,date_to=end,period=(end-start).days+1)
+
     return JsonResponse(
         json_safe(
             {
                 "success": True,
+                "period": period,
+                "scope": {"token_id": selected_token, "ambiguous": len(product_token_ids) > 1,
+                          "timeline_audit_scope": "workspace_unattributed"},
                 "product": {
                     "article_id": str(article_id),
                     "name": (product.title if product else "") or (newest_stat.product_name if newest_stat else ""),
@@ -581,6 +628,7 @@ def product_detail_api(request, article_id):
                 "snapshots": [
                     {
                         "captured_at": item.captured_at,
+                        "token_id": item.cabinet_product.cabinet.token_id,
                         "price": item.price,
                         "sale_price": item.sale_price,
                         "stock": item.stock,
@@ -596,43 +644,46 @@ def product_detail_api(request, article_id):
                 "actions": [
                     action
                     for capability, action in (
+                        ("unit_economics", {"label":"Экономика","url":action_link("/unit-economics")}),
+                        ("daily_analytics", {"label":"Заметки","url":action_link("/rabochka")}),
+                        ("leftovers", {"label":"Остатки","url":action_link("/leftovers")}),
                         (
                             "sales_funnel",
-                            {"label": "Воронка", "url": _product_action_url("/statistics", article_id)},
+                            {"label": "Воронка", "url": action_link("/statistics")},
                         ),
                         (
                             "search_seo",
                             {
                                 "label": "SEO",
-                                "url": _product_action_url("/search-seo", article_id, action_token_id),
+                                "url": action_link("/search-seo"),
                             },
                         ),
                         (
                             "ab_tests",
                             {
                                 "label": "A/B-тест",
-                                "url": _product_action_url("/ab-tests", article_id, action_token_id),
+                                "url": action_link("/ab-tests"),
                             },
                         ),
                         (
                             "product_cards",
                             {
                                 "label": "Карточка",
-                                "url": _product_action_url("/product-cards", article_id, action_token_id),
+                                "url": action_link("/product-cards"),
                             },
                         ),
                         (
                             "repricer",
                             {
                                 "label": "Репрайсер",
-                                "url": _product_action_url("/repricer", article_id, action_token_id),
+                                "url": action_link("/repricer"),
                             },
                         ),
                         (
                             "autobidder",
                             {
                                 "label": "Автобиддер",
-                                "url": _product_action_url("/autobidder", article_id, action_token_id),
+                                "url": action_link("/autobidder"),
                             },
                         ),
                     )
@@ -653,7 +704,7 @@ def workspace_api(request):
         if membership.role not in {"owner", "admin"}:
             return JsonResponse({"success": False, "error": "Недостаточно прав", "code": "forbidden"}, status=403)
         billing_user = workspace.organization.owner
-        if not has_entitlement(billing_user, "team_roles"):
+        if not has_entitlement(billing_user, "team_roles", own_subscription=True):
             return JsonResponse({"success": False, "error": "Командные роли доступны начиная с тарифа Базовый", "code": "plan_limit"}, status=403)
         data = parse_payload(request)
         email = str(data.get("email") or "").strip().lower()
@@ -787,7 +838,7 @@ def workspace_member_detail_api(request, membership_id):
     actor_membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)
     if actor_membership.role not in {"owner", "admin"}:
         return JsonResponse({"success": False, "error": "Недостаточно прав", "code": "forbidden"}, status=403)
-    if not has_entitlement(workspace.organization.owner, "team_roles"):
+    if not has_entitlement(workspace.organization.owner, "team_roles", own_subscription=True):
         return JsonResponse({"success": False, "error": "Командные роли доступны начиная с тарифа Базовый", "code": "plan_limit"}, status=403)
     target = Membership.objects.filter(pk=membership_id, workspace=workspace, is_active=True).select_related("user").first()
     if not target:
@@ -832,7 +883,7 @@ def workspace_invitation_detail_api(request, invitation_id):
     actor_membership = Membership.objects.get(workspace=workspace, user=request.user, is_active=True)
     if actor_membership.role not in {"owner", "admin"}:
         return JsonResponse({"success": False, "error": "Недостаточно прав", "code": "forbidden"}, status=403)
-    if not has_entitlement(workspace.organization.owner, "team_roles"):
+    if not has_entitlement(workspace.organization.owner, "team_roles", own_subscription=True):
         return JsonResponse({"success": False, "error": "Командные роли доступны начиная с тарифа Базовый", "code": "plan_limit"}, status=403)
     invitation = WorkspaceInvitation.objects.filter(
         pk=invitation_id,

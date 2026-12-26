@@ -16,10 +16,16 @@ from leftovers import procurement_api
 from unit_economics import action_plan_api
 
 from . import frontend_api
+from accounts.cost_api import resource_cost_report
+from accounts.journey_api import journey_event, web_vital
 
 app_name = "frontend_api"
 
 urlpatterns = [
+    path("legal/", frontend_api.legal_documents_api, name="legal_documents"),
+    path("journey/events/", journey_event, name="journey_event"),
+    path("journey/vitals/", web_vital, name="web_vital"),
+    path("admin/resource-costs/", resource_cost_report, name="resource_costs"),
     path("tools/commercial-plans/", action_plan_api.action_plans_api, name="commercial_plans"),
     path("leftovers/procurement/", procurement_api.procurement_api, name="procurement"),
     path("tools/unit-economics/financial-reports/", financial_api.financial_report_api, name="financial_reports"),
@@ -68,8 +74,10 @@ urlpatterns = [
         name="profile_email_verification",
     ),
     path("profile/password/", frontend_api.profile_password_api, name="profile_password"),
+    path("tokens/check/", frontend_api.token_check_api, name="token_check"),
     path("tokens/", frontend_api.tokens_api, name="tokens"),
     path("tokens/<int:token_id>/", frontend_api.token_detail_api, name="token_detail"),
+    path("tokens/<int:token_id>/restore/", frontend_api.token_restore_api, name="token_restore"),
     path("tokens/<int:token_id>/sync-missing/", frontend_api.token_sync_missing_api, name="token_sync_missing"),
     path("articles/", frontend_api.articles_api, name="articles"),
     path("statistics/", frontend_api.statistics_api, name="statistics"),
@@ -102,9 +110,9 @@ urlpatterns = [
     path("tools/repricer/run/", price_views.repricer_run_api, name="repricer_run"),
     path("tools/repricer/rollback/<int:run_id>/", price_views.repricer_rollback_api, name="repricer_rollback"),
     path("tools/repricer/tasks/<str:task_id>/", price_views.repricer_task_api, name="repricer_task"),
-    path("tools/parser-diagnostics/run/", price_views.wb_dom_diagnostic_run_api, name="wb_dom_diagnostic_run"),
+    path("tools/public-data-check/run/", price_views.wb_dom_diagnostic_run_api, name="wb_dom_diagnostic_run"),
     path(
-        "tools/parser-diagnostics/tasks/<str:task_id>/",
+        "tools/public-data-check/tasks/<str:task_id>/",
         price_views.wb_dom_diagnostic_task_api,
         name="wb_dom_diagnostic_task",
     ),
