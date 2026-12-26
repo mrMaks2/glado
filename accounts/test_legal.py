@@ -47,7 +47,13 @@ class LegalBundleTests(TestCase):
         self.assertEqual(cleaned, {"event_id": "safe-id", "exception": {"values": [
             {"type": "ValueError", "stacktrace": {"frames": [{"function": "process", "lineno": 5}]}}]}})
 
-    @override_settings(DEBUG=False, WB_SIMULATOR_URL="", EXTERNAL_MONTHLY_BUDGET_KOPECKS=999999)
+    @override_settings(DEBUG=True, REGISTRATION_ENABLED=False)
+    def test_owner_can_close_registration_independently(self):
+        client = APIClient()
+        self.assertIs(client.get("/api/frontend/bootstrap/").json()["registration_available"], False)
+        self.assertEqual(client.post("/api/frontend/auth/register/", {}, format="json").status_code,503)
+
+    @override_settings(DEBUG=False, WB_SIMULATOR_URL="", WB_ISOLATED_PUBLIC_FIXTURES=False, PUBLIC_DATA_ACCESS_VERIFIED=False, EXTERNAL_MONTHLY_BUDGET_KOPECKS=999999)
     def test_budget_does_not_replace_permission_for_the_public_data_source(self):
         from accounts.usage import ResourceLimitExceeded, reserve_operator_parser_run, reserve_parser_run
         from types import SimpleNamespace

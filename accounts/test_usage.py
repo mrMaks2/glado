@@ -72,7 +72,7 @@ class ParserAllowanceTests(TestCase):
             reserve_parser_run(self.token, "disabled")
 
     def test_startup_error_releases_and_redelivery_cannot_charge(self):
-        from common.wb_dom_parser import parser_allowance, WBDOMParserError
+        from common.wb_dom_access import parser_allowance, WBDOMParserError
         from unittest.mock import patch
         with self.assertRaises(RuntimeError), parser_allowance(self.token):
             raise RuntimeError("no browser")

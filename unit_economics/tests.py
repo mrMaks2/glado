@@ -184,7 +184,7 @@ class UnitEconomicsDataQualityTests(TestCase):
         ProductCost.objects.create(user=self.user, token=self.token, article_number="1001", cost_price=500,
                                    tax_rate=6, wb_commission_rate=20, logistics_cost=50)
         unit = self.client.post("/api/frontend/tools/unit-economics/summary/", {"token_id": self.token.id, "date_from": timezone.localdate().isoformat(), "date_to": timezone.localdate().isoformat()}, format="json")
-        dashboard = self.client.get("/api/frontend/dashboard/?period=14")
+        dashboard = self.client.get("/api/frontend/dashboard/", {"period": 14, "date_to": timezone.localdate().isoformat()})
         self.assertEqual(unit.status_code, 200)
         self.assertEqual(dashboard.status_code, 200)
         self.assertEqual(unit.json()["summary"]["profit"], 900)
@@ -206,6 +206,32 @@ class UnitEconomicsDataQualityTests(TestCase):
         response = self.client.get("/api/frontend/tools/unit-economics/costs/")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["costs"][0]["cost_price"], 500)
+
+    def test_summary_handles_cost_changes_and_nulls_in_the_selected_period(self):
+        day = timezone.localdate() - timedelta(days=2)
+        end = day + timedelta(days=1)
+        for d in (day, end):
+            Statics.objects.create(user=self.user, token=self.token, date=d, article_number_WB="1001",
+                                   product_name="Test", total_num_orders=1, total_sum_orders=150,
+                                   buyouts_num=1, buyouts_sum=150, adv_expenses=5)
+        ProductCost.objects.create(user=self.user, token=self.token, article_number="1001",
+                                   effective_from=day, cost_price=10)
+        def totals():
+            result = self.client.post("/api/frontend/tools/unit-economics/summary/",
+                                      {"token_id": self.token.pk, "date_from": str(day), "date_to": str(end)},
+                                      format="json")
+            self.assertEqual(result.status_code, 200)
+            return result.json()["summary"]
+        original = totals()
+        self.assertEqual(float(original["cogs"]), 20)
+        Statics.objects.filter(token=self.token, date=day).update(adv_expenses=None)
+        self.assertIsNone(totals()["profit"])
+        Statics.objects.filter(token=self.token, date=day).update(adv_expenses=5)
+        ProductCost.objects.create(user=self.user, token=self.token, article_number="1001",
+                                   effective_from=end, cost_price=25)
+        changed = totals()
+        self.assertEqual(float(changed["cogs"]), 35)
+        self.assertAlmostEqual(float(original["profit"]) - float(changed["profit"]), 15)
 
     def test_new_cost_versions_do_not_rewrite_past_periods(self):
         for effective_from, price in ((date(2026, 9, 1), 100), (date(2026, 10, 1), 200)):

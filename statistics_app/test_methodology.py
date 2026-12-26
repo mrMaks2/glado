@@ -81,6 +81,36 @@ class CoreModulesMethodologyTests(TestCase):
         self.assertEqual(response.status_code,200,response.content)
         self.assertEqual(response.json()['result']['stats_data']['totals']['all']['orders_count'],2)
 
+    def test_funnel_all_cabinets_includes_only_accessible_articles(self):
+        self.row()
+        other = self.second_cabinet()
+        Statics.objects.filter(token=other).update(article_number_WB="987654")
+        other.articul_numbers = ["987654"]
+        other.save(update_fields=["articul_numbers"])
+        from catalog.services import sync_token_catalog
+        sync_token_catalog(other)
+        outsider = User.objects.create_user(username="other-seller")
+        private = UserWBToken.objects.create(user=outsider, wb_api_token="demo-wb-token-private")
+        self.row(user=outsider, token=private, article_number_WB="789", total_num_orders=90)
+        day = str(self.today)
+        payload = dict(scope="all", date_start=day, date_end=day, date_start_2=day)
+        response = self.client.post("/api/frontend/statistics/", payload, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        result = response.json()["result"]
+        self.assertEqual(result["articles_count"], 2)
+        for key in ("stats_data", "stats_data_2"):
+            self.assertEqual(result[key]["totals"]["all"]["orders_count"], 9)
+
+    def test_funnel_all_cabinets_refuses_ambiguous_comparison(self):
+        self.row()
+        other = self.second_cabinet()
+        yesterday = self.today - timedelta(days=1)
+        Statics.objects.filter(token=other).update(date=yesterday)
+        payload = dict(scope="all", date_start=str(self.today), date_end=str(self.today), date_start_2=str(yesterday))
+        response = self.client.post("/api/frontend/statistics/", payload, format="json")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["code"], "cabinet_required")
+
     def test_ambiguous_sku_is_explicit_in_both_core_modules(self):
         self.row(); self.second_cabinet()
         for path in ('statistics','rabochka'):

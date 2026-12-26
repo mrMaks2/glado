@@ -24,9 +24,10 @@ CONTRACTS = [
     ("GET", "advert-api.wildberries.ru", "/adv/v0/start", 6, True),
     ("GET", "statistics-api.wildberries.ru", "/api/v1/supplier/orders", 5, False),
     ("GET", "statistics-api.wildberries.ru", "/api/v1/supplier/sales", 5, False),
-    ("GET", "statistics-api.wildberries.ru", "/api/v1/supplier/stocks", 5, False),
-    ("POST", "seller-analytics-api.wildberries.ru", "/api/analytics/v1/stocks-report/wb-warehouses", 2, False),
-    ("POST", "seller-analytics-api.wildberries.ru", "/api/analytics/v3/sales-funnel/products/history", 2, False),
+    ("GET", "seller-analytics-api.wildberries.ru", "/api/v1/warehouse_remains", 2, False),
+    ("GET", "seller-analytics-api.wildberries.ru", "/api/v1/warehouse_remains/tasks/{id}/status", 2, False),
+    ("GET", "seller-analytics-api.wildberries.ru", "/api/v1/warehouse_remains/tasks/{id}/download", 2, False),
+    ("POST", "seller-analytics-api.wildberries.ru", "/api/analytics/v3/sales-funnel/products", 2, False),
     ("POST", "seller-analytics-api.wildberries.ru", "/api/v2/search-report/product/search-texts", 2, False),
     ("GET", "seller-analytics-api.wildberries.ru", "/api/v2/nm-report/downloads", 2, False),
     ("POST", "seller-analytics-api.wildberries.ru", "/api/v2/nm-report/downloads", 2, False),
@@ -43,7 +44,12 @@ def match_contract(method, host, path):
     for contract in CONTRACTS:
         verb, domain, pattern, _, _ = contract
         if verb == method and domain == host:
-            if path == pattern or (pattern.endswith("{id}") and path.startswith(pattern[:-4])
-                                   and path[len(pattern) - 4:] and "/" not in path[len(pattern) - 4:]):
+            if path == pattern:
                 return contract
+            if "{id}" in pattern:
+                prefix, suffix = pattern.split("{id}")
+                if path.startswith(prefix) and path.endswith(suffix):
+                    value = path[len(prefix):len(path) - len(suffix)]
+                    if value and "/" not in value:
+                        return contract
     return None

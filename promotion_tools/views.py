@@ -1,3 +1,4 @@
+from common.wb_transport import wb_access
 from django.core.exceptions import ValidationError
 from django.core.cache import cache
 from django.http import JsonResponse
@@ -85,9 +86,20 @@ def autobidder_run_api(request):
     try:
         token = get_user_wb_token(request.user, data.get("token_id"))
         ensure_token_role(request.user, token, "autobidder")
-        rule = get_or_create_autobidder_rule(request.user, token)
         dry_run_value = data.get("dry_run", True)
         dry_run = dry_run_value if isinstance(dry_run_value, bool) else str(dry_run_value).lower() not in {"0", "false", "no", "off"}
+        if not dry_run and not wb_access(effect="bid"):
+            return JsonResponse({"success": False, "error": "Запись в WB отключена", "code": "write_disabled"}, status=403)
+        if "draft" in data:
+            if not dry_run or not isinstance(data["draft"],dict):
+                raise ValueError("Черновик доступен только для проверки")
+            rule = AutoBidderRule.objects.filter(user=token.user, token=token, name="Автобиддер WB").first()
+            if rule is None:
+                raise ValueError("Сначала откройте настройки кабинета")
+            update_autobidder_rule(rule, data["draft"], persist=False)
+            result = run_autobidder_rule(rule, dry_run=True)
+            return JsonResponse(json_safe({"success": True, **result, "rule": serialize_autobidder_rule(rule)}))
+        rule = get_or_create_autobidder_rule(request.user, token)
         policy = policy_for_token(token, "autobidder", actor=request.user)
         preview = run_autobidder_rule(rule, dry_run=True)
         entity_changes = [

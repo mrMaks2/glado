@@ -5,6 +5,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 from api_tokens.models import UserWBToken
+from api_tokens.security import token_fingerprint
 from payments.models import Payment
 from django.db.models import Sum
 
@@ -25,7 +26,7 @@ class Command(BaseCommand):
                 rows=cursor.fetchall()
                 manifest['tables'][table]={'rows':len(rows),'sha256':hashlib.sha256(json.dumps(rows,ensure_ascii=True).encode()).hexdigest()}
         for token in UserWBToken.objects.order_by('pk'):
-            manifest['decrypted_tokens'].append(hashlib.sha256(token.wb_api_token.encode()).hexdigest())
+            manifest['decrypted_tokens'].append(token_fingerprint(token.wb_api_token))
         path=Path(options['manifest'])
         if options['snapshot']:
             if name != 'glado_sim': raise CommandError('Snapshot requires the source simulator database')

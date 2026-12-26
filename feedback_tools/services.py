@@ -178,7 +178,7 @@ def process_rule(rule, *, dry_run=False, limit=None, prepared=None):
 
         reason = manual_review_reason(feedback, response_text)
         if reason:
-            if not FeedbackReplyLog.objects.filter(token=rule.token, feedback_id=feedback_id,
+            if not getattr(rule, "_preview_only", False) and not FeedbackReplyLog.objects.filter(token=rule.token, feedback_id=feedback_id,
                     status="manual_review", source_fingerprint=source_fingerprint).exists():
                 FeedbackReplyLog.objects.create(user=rule.user, token=rule.token, rule=rule,
                     feedback_id=feedback_id, nm_id=nm_id, rating=rating, status="manual_review",
@@ -216,7 +216,7 @@ def process_rule(rule, *, dry_run=False, limit=None, prepared=None):
         if attempt is not None:
             attempt.status, attempt.error = status, error
             attempt.save(update_fields=["status", "error"])
-        else:
+        elif not getattr(rule, "_preview_only", False):
             FeedbackReplyLog.objects.create(
             user=rule.user,
             token=rule.token,
@@ -234,8 +234,9 @@ def process_rule(rule, *, dry_run=False, limit=None, prepared=None):
         if status in {"sent", "preview"}:
             processed += 1
 
-    rule.last_run_at = timezone.now()
-    rule.save(update_fields=["last_run_at", "updated_at"])
+    if not dry_run:
+        rule.last_run_at = timezone.now()
+        rule.save(update_fields=["last_run_at", "updated_at"])
     return {
         "processed": processed,
         "sent_today": sent_today,

@@ -121,6 +121,14 @@ def plan_limit(user, limit_name, default=0, *, token=None, own_subscription=Fals
     context = get_entitlement_context(user, own_subscription=own_subscription)
     if context.privileged:
         return None
+    if limit_name == "products":
+        # Only an explicit unlimited grant on active Premium is unbounded.
+        if not context.active or "products" not in context.limits:
+            return 0
+        limit = context.limits["products"]
+        if limit is None:
+            return None if context.plan == "advanced" else 0
+        return limit if type(limit) is int and limit > 0 else 0
     if not context.active:
         return default
     return context.limits.get(limit_name, default)

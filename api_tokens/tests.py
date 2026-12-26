@@ -21,10 +21,12 @@ from common.wb_api import (
     wb_authorization_headers,
     wb_rate_limit_context,
     wb_token_access_profile,
+    wb_request,
 )
 from glado_project.frontend_api import build_article_suggestions, get_all_wb_articles, get_base_options
 
 from .models import UserWBToken
+from .security import token_fingerprint
 from .services import (
     TokenSyncAlreadyRunning,
     reconcile_stale_token_sync,
@@ -177,6 +179,160 @@ class WBTokenPermissionTests(TestCase):
         token_value_resolver_mock.assert_not_called()
 
 
+class TokenCheckApiTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_superuser(username="token-check-user", password="test-password")
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    @patch("glado_project.frontend_api.get_wb_seller_info", return_value={"sid": "seller-check"})
+    def test_checks_token_without_saving_it_and_returns_resource_rights(self, seller_info_mock):
+        response = self.client.post(
+            "/api/frontend/tokens/check/",
+            {"api_token_wb": make_wb_token(categories=["Аналитика", "Статистика"], read_only=True)},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        self.assertEqual(payload["status"], "limited")
+        self.assertEqual(payload["token"]["type"], "basic")
+        self.assertEqual(payload["live_check"]["status"], "verified")
+        self.assertTrue(next(item for item in payload["categories"] if item["name"] == "Аналитика")["read"])
+        self.assertFalse(next(item for item in payload["categories"] if item["name"] == "Аналитика")["write"])
+        resources = {item["key"]: item for item in payload["resources"]}
+        self.assertTrue(resources["sales_funnel"]["read"])
+        self.assertFalse(resources["repricer"]["read"])
+        self.assertFalse(UserWBToken.objects.filter(user=self.user).exists())
+        seller_info_mock.assert_called_once()
+
+
+class TokenSoftDeleteSecurityTests(TestCase):
+    def test_delete_keeps_credential_and_data_for_the_retention_window(self):
+        user = User.objects.create_user(username="revoke-token-user")
+        raw_token = make_wb_token()
+        token = UserWBToken.objects.create(
+            user=user,
+            token_name="Основной",
+            wb_api_token=raw_token,
+            articul_numbers=["101"],
+        )
+
+        token.delete()
+        token.refresh_from_db()
+
+        self.assertFalse(token.is_active)
+        self.assertIsNotNone(token.deleted_at)
+        self.assertEqual(token.wb_api_token, raw_token)
+        self.assertEqual(token.token_hash, token_fingerprint(raw_token))
+        self.assertEqual(token.articul_numbers, ["101"])
+        token.restore()
+        token.refresh_from_db()
+
+        self.assertTrue(token.is_active)
+        self.assertIsNone(token.deleted_at)
+        self.assertEqual(token.wb_api_token, raw_token)
+        self.assertEqual(token.articul_numbers, ["101"])
+
+    def test_restore_expires_after_the_retention_window(self):
+        user = User.objects.create_user(username="expired-restore-user")
+        token = UserWBToken.objects.create(user=user, wb_api_token=make_wb_token())
+        token.delete()
+        UserWBToken.objects.filter(pk=token.pk).update(
+            deleted_at=timezone.now() - timedelta(days=7, seconds=1),
+            is_active=False,
+        )
+        token.refresh_from_db()
+
+        with self.assertRaisesMessage(ValidationError, "Срок восстановления токена истёк"):
+            token.restore()
+
+    def test_cleanup_physically_removes_data_after_the_retention_window(self):
+        from api_tokens.tasks import cleanup_expired_tokens
+
+        user = User.objects.create_user(username="cleanup-expired-token-user")
+        token = UserWBToken.objects.create(user=user, wb_api_token=make_wb_token())
+        token.delete()
+        UserWBToken.objects.filter(pk=token.pk).update(
+            deleted_at=timezone.now() - timedelta(days=7, seconds=1),
+            is_active=False,
+        )
+
+        result = cleanup_expired_tokens()
+
+        self.assertIn("Удалено 1", result)
+        self.assertFalse(UserWBToken.objects.filter(pk=token.pk).exists())
+
+    @patch("glado_project.frontend_api.sync_token_catalog")
+    def test_restore_api_reactivates_the_same_record(self, sync_catalog_mock):
+        user = User.objects.create_superuser(username="restore-api-user", password="test-password")
+        raw_token = make_wb_token()
+        token = UserWBToken.objects.create(
+            user=user,
+            token_name="Временный кабинет",
+            wb_api_token=raw_token,
+            articul_numbers=["202"],
+        )
+        token.delete()
+        client = APIClient()
+        client.force_authenticate(user)
+
+        response = client.post(f"/api/frontend/tokens/{token.id}/restore/")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        token.refresh_from_db()
+        self.assertTrue(token.is_active)
+        self.assertIsNone(token.deleted_at)
+        self.assertEqual(token.articul_numbers, ["202"])
+        self.assertEqual(response.json()["token"]["id"], token.id)
+        sync_catalog_mock.assert_called_once()
+
+    @patch("common.wb_api.requests.request")
+    def test_soft_deleted_token_cannot_reach_wb_api(self, request_mock):
+        user = User.objects.create_user(username="blocked-wb-request-user")
+        raw_token = make_wb_token()
+        token = UserWBToken.objects.create(user=user, wb_api_token=raw_token)
+        token.delete()
+
+        with self.assertRaisesMessage(ValueError, "токен отключён"):
+            wb_request("GET", "https://common-api.wildberries.ru/api/v1/seller-info", raw_token)
+
+        request_mock.assert_not_called()
+
+    @patch("api_tokens.services.process_single_user_token.apply_async")
+    def test_restore_backfill_is_limited_to_the_soft_delete_period(self, sync_task_mock):
+        from api_tokens.services import schedule_token_restore_sync
+
+        sync_task_mock.return_value = SimpleNamespace(id="restore-backfill")
+
+        user = User.objects.create_user(username="restore-backfill-user")
+        token = UserWBToken.objects.create(user=user, wb_api_token=make_wb_token())
+        token.delete()
+        deleted_at = timezone.now() - timedelta(days=2, hours=2)
+        UserWBToken.objects.filter(pk=token.pk).update(deleted_at=deleted_at, is_active=False)
+        token.restore()
+
+        _, task, gap = schedule_token_restore_sync(token.id, deleted_at, now=timezone.now())
+
+        self.assertIsNotNone(task)
+        self.assertGreaterEqual(gap.missing_days, 2)
+        options = sync_task_mock.call_args.kwargs
+        self.assertEqual(options["kwargs"]["date_from"], gap.date_from.isoformat())
+        self.assertEqual(options["kwargs"]["date_to"], gap.date_to.isoformat())
+
+    def test_new_active_token_can_use_the_same_name_after_soft_delete(self):
+        user = User.objects.create_user(username="replace-token-user")
+        raw_token = make_wb_token()
+        old = UserWBToken.objects.create(user=user, token_name="Основной", wb_api_token=raw_token)
+        old.delete()
+
+        replacement = UserWBToken.objects.create(user=user, token_name="Основной", wb_api_token=raw_token)
+
+        self.assertNotEqual(old.id, replacement.id)
+        self.assertIsNone(replacement.deleted_at)
+        self.assertTrue(replacement.is_active)
+
+
 class InitialTokenDataTests(TestCase):
     @patch("catalog.wb_catalog.wb_request")
     def test_all_articles_are_paginated_deduplicated_and_cleaned(self, request_mock):
@@ -200,6 +356,7 @@ class InitialTokenDataTests(TestCase):
 
     def test_article_dropdown_contains_token_articles_before_stats_finish(self):
         user = User.objects.create_user(username="initial-sync-user")
+        Subscription.objects.create(user=user, plan="trial", end_date=timezone.now()+timedelta(days=1))
         UserWBToken.objects.create(
             user=user,
             token_name="Основной",
@@ -261,7 +418,7 @@ class PerTokenProductLimitTests(TestCase):
     def test_limit_is_independent_for_every_token_before_first_sync(self):
         from statistics_app.history_sync import eligible
 
-        for plan, cabinets, limit in (("trial", 1, 100), ("beginner", 2, 500), ("advanced", 5, 1500)):
+        for plan, cabinets, limit in (("trial", 1, 100), ("beginner", 2, 500), ("advanced", 5, 2000)):
             with self.subTest(plan=plan):
                 user = self.account(plan)
                 expected = set()
@@ -272,14 +429,42 @@ class PerTokenProductLimitTests(TestCase):
                         user=user, token_name=f"Shop {index}", wb_api_token=f"synthetic-{plan}-{index}",
                         articul_numbers=[start, *articles], has_jem=bool(index % 2),
                     )
-                    expected.update(map(str, articles[:-1]))
-                    self.assertEqual(eligible(token, token.articul_numbers), articles[:-1])
+                    expected.update(map(str, articles[:limit]))
+                    self.assertEqual(eligible(token, token.articul_numbers), articles[:limit])
                 options = get_base_options(user)["tokens"]
-                self.assertEqual([len(t["articul_numbers"]) for t in options], [limit] * cabinets)
+                self.assertEqual([t["articles_count"] for t in options], [limit] * cabinets)
+                self.assertTrue(all(len(t["articul_numbers"]) <= 100 for t in options))
                 self.assertEqual({row["article"] for row in self.suggestions()}, expected)
                 self.assertEqual(len(self.suggestions(token_id=token.id)), limit)
                 self.assertEqual(self.suggestions(q=articles[-1]), [])
+                self.assertEqual(self.suggestions(q=articles[-2], token_id=token.id)[0]["article"], str(articles[-2]))
                 self.assertEqual(len(self.suggestions(limit=3)), 3)
+
+    def test_upgrade_recovers_only_confirmed_catalogue(self):
+        from catalog.services import normalized_article_ids, sync_token_catalog
+        from accounts.entitlements import plan_limit
+        user = self.account("trial")
+        token = UserWBToken.objects.create(user=user, token_name="Upgrade", wb_api_token="synthetic-upgrade",
+                                           articul_numbers=list(range(1, 1502)))
+        cabinet = sync_token_catalog(token)
+        self.assertEqual(len(normalized_article_ids(token)), 100)
+        sub = user.subscription
+        sub.plan = "advanced"
+        sub.save(update_fields=["plan"])
+        token.refresh_from_db()
+        self.assertEqual(normalized_article_ids(token), list(map(str, range(1,1502))))
+        self.assertEqual(plan_limit(user, "auto_reply_skus"), 1500)
+        sub.legacy_limits_until = timezone.now() + timedelta(hours=1)
+        sub.save(update_fields=["legacy_limits_until"])
+        token.refresh_from_db()
+        self.assertEqual(len(normalized_article_ids(token)), 1501)
+        cabinet.sync_states.update(status="partial")
+        token.refresh_from_db()
+        self.assertEqual(len(normalized_article_ids(token)), 100)
+        sub.is_active = False
+        sub.save(update_fields=["is_active"])
+        token.refresh_from_db()
+        self.assertEqual(normalized_article_ids(token), [])
 
     def test_synced_products_respect_downgrade_and_do_not_lose_saved_source(self):
         from catalog.services import sync_token_catalog

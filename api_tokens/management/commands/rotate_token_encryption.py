@@ -1,6 +1,5 @@
 """Rotate stored ciphertext directly; never let a field silently accept plaintext."""
 
-import hashlib
 import hmac
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
@@ -9,6 +8,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connections, transaction
 
 from api_tokens.models import UserWBToken
+from api_tokens.security import token_fingerprint
 
 
 class Command(BaseCommand):
@@ -76,7 +76,7 @@ class Command(BaseCommand):
                         encoded = ciphertext.encode("ascii")
                         plaintext = ring.decrypt(encoded)
                         if not expected_digest or not hmac.compare_digest(
-                            hashlib.sha256(plaintext).hexdigest(), expected_digest
+                            token_fingerprint(plaintext.decode("utf-8")), expected_digest
                         ):
                             raise InvalidToken
                         try:

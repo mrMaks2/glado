@@ -1,4 +1,3 @@
-import hashlib
 from io import StringIO
 
 from cryptography.fernet import Fernet
@@ -9,6 +8,7 @@ from django.db import connection
 from django.test import TestCase, override_settings
 
 from api_tokens.models import UserWBToken
+from api_tokens.security import token_fingerprint
 
 
 class EncryptionRotationTests(TestCase):
@@ -62,7 +62,7 @@ class EncryptionRotationTests(TestCase):
         self.assertEqual(Fernet(self.new).decrypt(self.read_raw().encode()), b"synthetic-test-token")
         self.assertEqual(
             UserWBToken.objects.values_list("token_hash", flat=True).get(pk=self.token.pk),
-            hashlib.sha256(b"synthetic-test-token").hexdigest(),
+            token_fingerprint("synthetic-test-token"),
         )
         with override_settings(FIELD_ENCRYPTION_KEY=self.new):
             call_command("rotate_token_encryption", "--verify-primary", stdout=StringIO())

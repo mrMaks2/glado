@@ -117,26 +117,50 @@ def sum_complete(rows, field):
     return sum(values, Decimal("0")) if values and None not in values else None
 
 
+class EconomicsTotals:
+    """Combine observations as they stream past, without retaining all products."""
+
+    fields = (*MONEY_FIELDS, "orders", "buyouts_num")
+
+    def __init__(self):
+        self.totals = dict.fromkeys(self.fields, Decimal("0"))
+        self.sources = set()
+        self.missing = set()
+
+    def add(self, row):
+        self.sources.add(row.get("ad_spend_source", "unspecified"))
+        self.missing.update(row.get("missing_inputs", []))
+        totals = self.totals
+        for field in self.fields:
+            value = row.get(field)
+            if value is None:
+                totals[field] = None
+            elif totals[field] is not None:
+                totals[field] += value
+
+    def summary(self):
+        sources, missing = self.sources, self.missing
+        totals = self.totals.copy() if sources else dict.fromkeys(self.fields)
+        totals["margin"] = (
+            totals["profit"] / totals["buyouts_sum"] * 100
+            if totals["profit"] is not None and totals["buyouts_sum"] not in (None, 0)
+            else None
+        )
+        totals["break_even_drr"] = (
+            totals["gross_profit"] / totals["buyouts_sum"] * 100
+            if totals["gross_profit"] is not None and totals["buyouts_sum"] not in (None, 0)
+            else None
+        )
+        totals["data_quality"] = "estimated" if totals["profit"] is not None else "missing"
+        totals["profit_basis"] = "buyouts"
+        totals["ad_spend_sources"] = sorted(sources)
+        totals["ad_spend_verified"] = sources == {"wb_campaign_sku"}
+        totals["missing_inputs"] = sorted(missing)
+        return totals
+
+
 def aggregate_economics(rows):
-    rows = list(rows)
-    totals = {field: sum_complete(rows, field) for field in MONEY_FIELDS}
-    for field in ("orders", "buyouts_num"):
-        totals[field] = sum_complete(rows, field)
-    totals["margin"] = (
-        totals["profit"] / totals["buyouts_sum"] * 100
-        if totals["profit"] is not None and totals["buyouts_sum"] not in (None, 0)
-        else None
-    )
-    totals["break_even_drr"] = (
-        totals["gross_profit"] / totals["buyouts_sum"] * 100
-        if totals["gross_profit"] is not None and totals["buyouts_sum"] not in (None, 0)
-        else None
-    )
-    totals["data_quality"] = "estimated" if totals["profit"] is not None else "missing"
-    totals["profit_basis"] = "buyouts"
-    totals["ad_spend_sources"] = sorted({row.get("ad_spend_source", "unspecified") for row in rows})
-    totals["ad_spend_verified"] = bool(rows) and all(row.get("ad_spend_source") == "wb_campaign_sku" for row in rows)
-    totals["missing_inputs"] = sorted(
-        {key for row in rows for key in row.get("missing_inputs", [])}
-    )
-    return totals
+    accumulator = EconomicsTotals()
+    for row in rows:
+        accumulator.add(row)
+    return accumulator.summary()

@@ -17,6 +17,7 @@ import time
 import traceback
 import zipfile
 import zlib
+from uuid import uuid4
 from contextlib import closing
 from email import policy
 from email.parser import BytesParser
@@ -24,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from . import scale
 from .contracts import CONTRACTS, match_contract
 from .fixtures import days, finance_rows, initial_state
 from .tokens import decode_simulator_token
@@ -45,6 +47,11 @@ PNG = mock_png()
 TEMPLATE = Path(__file__).with_name("templates").joinpath("seller.html")
 
 
+def fresh_store():
+    state = initial_state()
+    return scale.populate_state(state) if os.environ.get("WB_SIM_SCALE") == "1" else state
+
+
 class StateStore:
     def __init__(self, path):
         self.path = str(path)
@@ -54,7 +61,11 @@ class StateStore:
             with db:
                 db.execute("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
                 row = db.execute("SELECT value FROM state WHERE id=1").fetchone()
-        self.value = json.loads(row[0]) if row else initial_state()
+        self.value = json.loads(row[0]) if row else fresh_store()
+        if bool(self.value["cabinets"]["9001"].get("scale")) != (os.environ.get("WB_SIM_SCALE") == "1"):
+            raise ValueError("Use a separate run directory for the large store")
+        if os.environ.get("WB_SIM_SCALE") == "1":
+            self.value["today"] = initial_state()["today"]
         self.save()
 
     def save(self):
@@ -96,7 +107,7 @@ def seller_html(cabinet, seller):
             rows.append(f'<article class="product-card j-card-item" data-nm-id="{p["nmID"]}">'
                         f'<a class="product-card__name">{html.escape(p["title"])}</a>'
                         f'<p class="product-card__price"><ins class="price__lower-price wallet-price">{price:,} ₽</ins> '
-                        f'<del>{p["price"]:,} ₽</del> <span>-{p["discount"]}%</span></p></article>'.replace(",", "\u00a0"))
+                        f'<del>{p["price"]:,} ₽</del> <span>-{p["discount"]}%</span> с WB Кошельком</p></article>'.replace(",", "\u00a0"))
         cards, script = "".join(rows), ""
         if mode == "delayed":
             script = '<script>setTimeout(()=>{document.getElementById("catalog").innerHTML=' + json.dumps(cards) + ';},250);</script>'
@@ -253,6 +264,9 @@ def dispatch(state, cabinet, method, path, query, body, headers):
         return 204, None
     if path == "/adv/v3/fullstats":
         dates = days(state, q("beginDate", None), q("endDate", None))
+        if cabinet.get("scale"):
+            campaigns = [a for a in cabinet["adverts"] if not selected() or str(a["id"]) in selected()]
+            return 200, list(scale.campaign_report(products, campaigns, dates))
         return 200, [{"advertId": a["id"], "views": 1000 * len(dates), "clicks": 40 * len(dates),
                       "orders": 4 * len(dates), "sum": 400 * len(dates),
                       "days": [{"date": d + "T00:00:00Z", "apps": [{"appType": 1, "nms": [
@@ -261,16 +275,20 @@ def dispatch(state, cabinet, method, path, query, body, headers):
                           for n in a["nm_settings"]]}]} for d in dates]}
                      for a in cabinet["adverts"] if not selected() or str(a["id"]) in selected()]
     if path == "/adv/v1/upd":
+        if cabinet.get("scale"):
+            dates = days(state, q("from", None), q("to", None))
+            return 200, [{"updNum": i, "updTime": d["date"], "updSum": sum(x["sum"] for x in d["apps"][0]["nms"]),
+                          "advertId": a["advertId"], "advertType": 9, "advertStatus": 9}
+                         for a in scale.campaign_report(products, cabinet["adverts"], dates)
+                         for i, d in enumerate(a["days"])]
         return 200, [{"updNum": i, "updTime": d + "T12:00:00Z", "updSum": 400, "advertId": a["id"],
                       "advertType": 9, "advertStatus": a["status"], "campName": a["settings"]["name"]}
                      for a in cabinet["adverts"] for i, d in enumerate(days(state, q("from", None), q("to", None)))]
-    if path.endswith("/supplier/stocks"):
-        return 200, [{"nmId": p["nmID"], "supplierArticle": p["vendorCode"], "barcode": s["skus"][0],
-                      "techSize": s["techSize"], "warehouseName": "Коледино", "quantity": p["stock"] // 2,
-                      "quantityFull": p["stock"] // 2, "inWayToClient": 2, "inWayFromClient": 1,
-                      "lastChangeDate": state["today"] + "T00:00:00Z", "Price": p["price"], "Discount": p["discount"]}
-                     for p in products for s in p["sizes"]]
     if path.endswith("/supplier/orders") or path.endswith("/supplier/sales"):
+        if cabinet.get("scale"):
+            start = q("dateFrom", None)
+            dates = days(state, start, start if q("flag") == "1" else None)
+            return 200, scale.events(products, dates, path.endswith("/sales"), since=start or "")
         rows = []
         for d in days(state, q("dateFrom", None)):
             for p in products:
@@ -283,29 +301,66 @@ def dispatch(state, cabinet, method, path, query, body, headers):
                                  "forPay": 720, "isCancel": False, "saleID": f"S{p['nmID']}{d}{i}",
                                  "srid": f"{p['nmID']}-{d}-{i}", "gNumber": f"{p['nmID']}-{i}"})
         return 200, rows
-    if path == "/api/analytics/v1/stocks-report/wb-warehouses":
-        ids = set(body.get("nmIDs") or [])
-        items = [{"nmID": p["nmID"], "brand": p["brand"], "subjectName": p["subjectName"], "vendorCode": p["vendorCode"],
-                  "chrtID": s["chrtID"], "techSize": s["techSize"], "barcode": s["skus"][0],
-                  "warehouses": [{"warehouseName": "Коледино", "quantity": p["stock"] // 2}],
-                  "quantity": p["stock"] // 2} for p in products if not ids or p["nmID"] in ids for s in p["sizes"]]
-        offset, limit = int(body.get("offset", 0)), int(body.get("limit", 1000))
-        return 200, {"data": {"items": items[offset:offset + limit]}}
-    if path == "/api/analytics/v3/sales-funnel/products/history":
-        period = body.get("selectedPeriod", {})
-        ids = set(body.get("nmIds") or body.get("nmIDs") or [])
+    if path == "/api/v1/warehouse_remains":
+        cabinet["warehouse_task"] = str(uuid4())
+        return 200, {"data": {"taskId": cabinet["warehouse_task"]}}
+    if path.startswith("/api/v1/warehouse_remains/tasks/"):
+        task_id = path.split("/")[-2]
+        if task_id != cabinet.get("warehouse_task"):
+            return 404, {"detail": "Report missing"}
+        if path.endswith("/status"):
+            return 200, {"data": {"id": task_id, "status": "done"}}
+        return 200, [
+            {"nmId": p["nmID"], "brand": p["brand"], "subjectName": p["subjectName"],
+             "vendorCode": p["vendorCode"], "techSize": size["techSize"], "barcode": size["skus"][0],
+             "warehouses": [
+                 {"warehouseName": "В пути до получателей", "quantity": 2},
+                 {"warehouseName": "В пути возвраты на склад WB", "quantity": 1},
+                 {"warehouseName": "Всего находится на складах", "quantity": units},
+                 *(scale.distribution(units, p["nmID"]) if cabinet.get("scale")
+                   else [{"warehouseName": "Коледино", "quantity": units}])]}
+            for p in products for i, size in enumerate(p["sizes"])
+            for units in [p["stock"] // len(p["sizes"]) + int(i < p["stock"] % len(p["sizes"]))]]
+    if path == "/api/analytics/v3/sales-funnel/products":
+        # GlaDO requests a single completed day and its comparison day.
         try:
+            period = body["selectedPeriod"]
+            day = date.fromisoformat(period["start"])
             today = date.fromisoformat(state["today"])
-            start, end = date.fromisoformat(period["start"]), date.fromisoformat(period["end"])
-            if not 1 <= len(ids) <= 20 or not today - timedelta(days=6) <= start <= end <= today:
-                raise ValueError("History bounds")
+            previous = (day - timedelta(days=1)).isoformat()
+            ids = body["nmIds"]
+            if (not isinstance(ids, list) or not 1 <= len(ids) <= 1000
+                    or any(type(n) is not int or n <= 0 for n in ids)
+                    or len(set(ids)) != len(ids) or body.get("limit") != len(ids)
+                    or body.get("offset") != 0 or period["end"] != day.isoformat()
+                    or ("pastPeriod" in body and body["pastPeriod"] != {"start": previous, "end": previous})
+                    or not today - timedelta(days=365) <= day < today
+                    or ("pastPeriod" in body and day == today - timedelta(days=365))):
+                raise ValueError("Invalid daily period or list")
         except (KeyError, TypeError, ValueError):
-            return 400, {"detail": "History requires 1..20 nmIds and a period within the last week"}
-        return 200, [{"product": {"nmId": p["nmID"], "vendorCode": p["vendorCode"], "title": p["title"]},
-                      "history": [{"date": d, "openCount": 100, "cartCount": 20, "orderCount": 4,
-                                   "orderSum": 3600, "buyoutCount": 4, "buyoutSum": 3422}
-                                  for d in days(state, period.get("start"), period.get("end"))]}
-                     for p in products if not ids or p["nmID"] in ids]
+            return 400, {"detail": "Expected a daily funnel request for 1..1000 products"}
+        if cabinet.get("scale"):
+            def funnel(p, for_day, span):
+                f = scale.daily(p, for_day)
+                return {"period": span, "openCount": f.opens, "cartCount": f.carts,
+                        "orderCount": f.orders, "orderSum": f.orders * f.final}
+            rows = []
+            requested = set(ids)
+            for p in products:
+                if p["nmID"] in requested:
+                    stats = {"selected": funnel(p, day, period)}
+                    if "pastPeriod" in body:
+                        stats["past"] = funnel(p, day - timedelta(days=1), body["pastPeriod"])
+                    rows.append({"product": {"nmId": p["nmID"], "vendorCode": p["vendorCode"]}, "statistic": stats})
+            return 200, {"data": {"products": rows}}
+        return 200, {"data": {"products": [
+            {"product": {"nmId": p["nmID"], "vendorCode": p["vendorCode"]},
+             "statistic": {
+                 "selected": {"period": period, "openCount": 100, "cartCount": 20,
+                              "orderCount": 4, "orderSum": 3600},
+                 **({"past": {"period": body["pastPeriod"], "openCount": 94, "cartCount": 19,
+                              "orderCount": 3, "orderSum": 2700}} if "pastPeriod" in body else {})}}
+            for p in products if p["nmID"] in ids]}}
     if path == "/api/v2/search-report/product/search-texts":
         return 200, {"data": {"items": [{"text": "футболка хлопок", "nmId": p["nmID"], "frequency": 1000,
                                         "avgPosition": {"current": 3, "dynamics": -1},
@@ -326,7 +381,11 @@ def dispatch(state, cabinet, method, path, query, body, headers):
         writer.writerow(["dt", "nmID", "openCardCount", "addToCartCount", "ordersCount", "ordersSumRub"])
         for p in products:
             for d in days(state, report.get("params", {}).get("startDate"), report.get("params", {}).get("endDate")):
-                writer.writerow([d, p["nmID"], 100, 20, 4, 3600])
+                if cabinet.get("scale"):
+                    f = scale.daily(p, date.fromisoformat(d))
+                    writer.writerow([d, p["nmID"], f.opens, f.carts, f.orders, f.orders * f.final])
+                else:
+                    writer.writerow([d, p["nmID"], 100, 20, 4, 3600])
         zipped = io.BytesIO()
         with zipfile.ZipFile(zipped, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("report.csv", content.getvalue().encode("utf-8-sig"))
@@ -421,7 +480,7 @@ class Handler(BaseHTTPRequestHandler):
                 if self.command != "POST" or not isinstance(body, dict):
                     return self.respond(400, {"error": "Invalid control operation"})
                 if action == "reset":
-                    store.value = state = initial_state()
+                    store.value = state = fresh_store()
                 elif action == "fault":
                     status = body.get("status", 500)
                     if status not in {400, 401, 403, 429, 500, 503, 200} or int(body.get("count", 1)) not in range(1, 11):

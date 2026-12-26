@@ -93,10 +93,10 @@ from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 from api_tokens.models import UserWBToken
-import hashlib
+from api_tokens.security import token_fingerprint
 user=get_user_model().objects.get(username='wb-sim')
 assert user.check_password('Glado-Simulator-123!')
-for token in UserWBToken.objects.all(): assert hashlib.sha256(token.wb_api_token.encode()).hexdigest()==token.token_hash
+for token in UserWBToken.objects.all(): assert token_fingerprint(token.wb_api_token)==token.token_hash
 client=APIClient(); client.credentials(HTTP_AUTHORIZATION='Bearer '+str(RefreshToken.for_user(user).access_token))
 assert client.get('/api/frontend/bootstrap/',HTTP_HOST='localhost').status_code==200
 print('Restored authentication, bootstrap and token decryption passed in a new process')

@@ -22,7 +22,11 @@ x-app: &app
     CELERY_TASK_ALWAYS_EAGER: "False"
     CELERY_TASK_STORE_EAGER_RESULT: "False"
     WB_SIMULATOR_URL: http://wb-simulator:8099
-    WB_SIMULATOR_PUBLIC_URL: http://127.0.0.1:8099
+    # The backend and its contract tests run inside the sandbox.  Leaving the
+    # public origin empty makes an in-process test server publish its actual
+    # ephemeral host/port, while WB_SIMULATOR_URL remains the internal service
+    # address used by the application transport.
+    WB_SIMULATOR_PUBLIC_URL: ""
     WB_SIMULATOR_CONTROL_KEY: ${WB_SIMULATOR_CONTROL_KEY:?Set a test control key of at least 16 characters}
     SECRET_KEY: glado-wb-simulator-docker-isolated-secret
     FIELD_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=

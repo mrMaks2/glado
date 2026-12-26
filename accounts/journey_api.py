@@ -14,6 +14,28 @@ import re
 EVENTS=CLIENT_EVENTS
 
 
+def _rate_count(key, timeout):
+    """Return a bounded cache counter, or None when the cache is unavailable.
+
+    Analytics must never turn a cache outage into a 500.  The event itself is
+    already deduplicated by the database, and the caller can keep the primary
+    request useful while the optional rate limiter is unavailable.
+    """
+    from django.core.cache import cache
+
+    try:
+        added = cache.add(key, 1, timeout=timeout)
+        if added is True:
+            return 1
+        count = cache.incr(key)
+        if isinstance(count, int) and not isinstance(count, bool):
+            return count
+        # django-redis with IGNORE_EXCEPTIONS may return None for an outage.
+        return None
+    except Exception:
+        return None
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def journey_event(request):
@@ -33,12 +55,8 @@ def journey_event(request):
         address=salted_hmac('journey-rate',request.META.get('REMOTE_ADDR',''),algorithm='sha256').hexdigest()
         key='journey-public-rate:'+address
         from django.core.cache import cache
-        if cache.add(key,1,timeout=60):
-            count=1
-        else:
-            try: count=cache.incr(key)
-            except ValueError: count=1; cache.set(key,1,60)
-        if count>30:
+        count = _rate_count(key, 60)
+        if count is not None and count > 30:
             return JsonResponse({'code':'rate_limited'},status=429)
         ProductJourneyEvent.objects.get_or_create(user=None,visit_hash=visitor,event=name,day=timezone.localdate(),defaults={'source':'client','is_demo':bool(simulator_url())})
         return JsonResponse({'success':True,'recorded':True})
@@ -68,12 +86,10 @@ def web_vital(request):
         or not 0 <= value <= (1000 if metric=='CLS' else 600000)):
         return JsonResponse({'code':'invalid_metric'},status=400)
     # Bounded per consenting visit, no URL, IP, user or report content stored.
-    from django.core.cache import cache
     key='vitals-rate:'+visit_hash(request)
-    if not cache.add(key,1,timeout=60):
-        try: count=cache.incr(key)
-        except ValueError: count=1
-        if count>30: return JsonResponse({'code':'rate_limited'},status=429)
+    count = _rate_count(key, 60)
+    if count is not None and count > 30:
+        return JsonResponse({'code':'rate_limited'},status=429)
     from accounts.models import WebVitalSample
     WebVitalSample.objects.update_or_create(sample_id=sample,metric=metric,defaults={'value':value,'device':payload['device'],'day':timezone.localdate()})
     return JsonResponse({'success':True,'recorded':True})

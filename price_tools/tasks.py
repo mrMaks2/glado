@@ -1,17 +1,26 @@
+from uuid import uuid4
+
+from common.wb_transport import wb_operation, wb_access
 from celery import shared_task
+from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from accounts.usage import usage_summary
+from workspaces.access import workspace_billing_user
 from common.frontend_api import json_safe
-from common.wb_api import get_user_wb_token, is_demo_token
+from common.wb_api import WBAPIError, get_user_wb_token, is_demo_token
 from common.wb_dom_diagnostics import diagnose_wb_dom
+from common.wb_transport import MANUAL_STOREFRONT_QUEUE, manual_storefront_enabled, seller_page_url
 from workspaces.automation import AutomationBlocked, ensure_automation_allowed, policy_for_token, record_automation_run
 from workspaces.models import AutomationRun, Membership
 from workspaces.services import ensure_token_role
 
+from . import market
 from .models import RepricerLog, RepricerRule, RepricerUpload
 from .services import (
     acquire_hourly_repricer_lock,
@@ -135,7 +144,7 @@ def _successful_refresh_token_ids(report):
 
 
 @shared_task
-def run_wb_dom_diagnostic(actor_id, *, token_id=None, seller_id="", request_id=""):
+def run_wb_dom_diagnostic(actor_id, *, token_id=None, seller_id="", request_id="", public_url=None):
     actor = get_user_model().objects.get(pk=actor_id)
     if not actor.is_superuser:
         raise PermissionError("WB DOM diagnostics are available only to superusers")
@@ -144,13 +153,19 @@ def run_wb_dom_diagnostic(actor_id, *, token_id=None, seller_id="", request_id="
     has_token = token_id not in (None, "")
     if has_token == bool(seller_id):
         raise ValueError("Specify exactly one WB token or seller ID")
-    if seller_id and (not seller_id.isdigit() or len(seller_id) > 30):
-        raise ValueError("Seller ID must contain no more than 30 digits")
+    target = seller_page_url(seller_id) if seller_id else None
+    options = {}
+    if public_url is not None:
+        delivery = run_wb_dom_diagnostic.request.delivery_info or {}
+        if (has_token or not manual_storefront_enabled() or public_url != target
+                or delivery.get("routing_key") != MANUAL_STOREFRONT_QUEUE):
+            raise ValueError("Недопустимый маршрут публичной проверки WB")
+        options["public_url"] = target
 
     token = get_user_wb_token(actor, token_id) if has_token else None
     resolved_seller_id = resolve_cabinet_dom_seller_id(token) if token else seller_id
     if resolved_seller_id:
-        report = diagnose_wb_dom(seller_id=resolved_seller_id, billing_actor=actor)
+        report = diagnose_wb_dom(seller_id=resolved_seller_id, billing_actor=actor, **options)
     else:
         report = {
             "success": False,
@@ -225,13 +240,33 @@ def run_hourly_repricer():
 
 
 @shared_task
-def execute_repricer_run(rule_id, actor_id, *, dry_run=True, confirmed=False, request_id=""):
+def execute_repricer_run(rule_id, actor_id, *, dry_run=True, confirmed=False, request_id="", preview_id="", draft=None):
+    if not dry_run and not wb_access(effect="price"):
+        return {"success": False, "error": "Изменение цены отключено", "code": "write_disabled"}
     actor = get_user_model().objects.get(pk=actor_id)
     rule = RepricerRule.objects.select_related("user", "token").get(pk=rule_id)
     ensure_token_role(actor, rule.token, "repricer")
     policy = policy_for_token(rule.token, "repricer", actor=actor)
     try:
-        preview = run_repricer_rule(rule, dry_run=True)
+        if draft is not None:
+            if not dry_run or not isinstance(draft, dict):
+                raise ValidationError("Черновик доступен только для проверки")
+            from .services import update_repricer_rule
+            temporary = update_repricer_rule(rule, draft, persist=False)
+            ensure_automation_allowed(policy, dry_run=True)
+            return json_safe({"success": True, **run_repricer_rule(temporary,dry_run=True),
+                              "remaining": (usage_summary(workspace_billing_user(actor)) or {}).get("remaining")})
+        use_market = rule.article_rules.filter(is_enabled=True, strategy__in=market.STRATEGIES).exists()
+        prefix = f"repricer:confirmed-preview:{actor.pk}:{rule.pk}:"
+        if not dry_run and (use_market or preview_id):
+            if not confirmed or not preview_id:
+                raise ValidationError("Сначала проверьте расчёт и подтвердите изменение цен.")
+            saved = cache.get(prefix + preview_id)
+            if not saved or saved["version"] != rule.updated_at.isoformat():
+                raise ValidationError("Расчёт устарел или настройки изменились. Обновите предпросмотр.")
+            preview = saved["preview"]
+        else:
+            preview = run_repricer_rule(rule, dry_run=True)
         entity_changes = [
             {
                 "entity_id": item.get("article_id"),
@@ -252,7 +287,15 @@ def execute_repricer_run(rule_id, actor_id, *, dry_run=True, confirmed=False, re
                 if item.get("status") != "skipped"
             ],
         )
+        if not dry_run and preview_id:
+            if not cache.add(prefix + preview_id + ":used", True, timeout=600):
+                raise ValidationError("Этот расчёт уже был отправлен. Обновите предпросмотр.")
+            cache.delete(prefix + preview_id)
         result = preview if dry_run else run_repricer_rule(rule, dry_run=False, prepared=preview)
+        if dry_run and use_market and result["status"] == "preview":
+            key = uuid4().hex
+            cache.set(prefix + key, {"version": rule.updated_at.isoformat(), "preview": result}, timeout=600)
+            result = {**result, "preview_id": key}
         confirmed = not dry_run and result.get("status") == "applied"
         pending = not dry_run and result.get("status") == "processing"
         automation_run_ids = []
@@ -299,9 +342,14 @@ def execute_repricer_run(rule_id, actor_id, *, dry_run=True, confirmed=False, re
                 "success": True,
                 **result,
                 "rule": serialize_repricer_rule(rule),
-                "logs": latest_repricer_logs(actor),
+                "logs": latest_repricer_logs(actor, token=rule.token),
+                "remaining": (usage_summary(workspace_billing_user(actor)) or {}).get("remaining"),
             }
         )
+    except ValidationError as exc:
+        return {"success": False, "error": " ".join(exc.messages), "code": "invalid_preview"}
+    except WBAPIError:
+        return {"success": False, "error": "Не удалось получить свежие цены продавца. Проверьте доступ и лимит WB.", "code": "price_unavailable"}
     except AutomationBlocked as exc:
         record_automation_run(
             policy,
@@ -314,7 +362,10 @@ def execute_repricer_run(rule_id, actor_id, *, dry_run=True, confirmed=False, re
 
 
 @shared_task
+@wb_operation("price_rollback")
 def execute_repricer_rollback(run_id, actor_id, *, request_id=""):
+    if not wb_access(effect="price_rollback"):
+        return {"success": False, "error": "Откат цены отключён", "code": "write_disabled"}
     actor = get_user_model().objects.get(pk=actor_id)
     with transaction.atomic():
         run = (

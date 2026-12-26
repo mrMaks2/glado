@@ -6,7 +6,7 @@ frontend bootstrap all import the same catalogue so plan names cannot drift.
 
 from copy import deepcopy
 
-CATALOG_VERSION = "2026-12-17"
+CATALOG_VERSION = "2026-12-24"
 
 FEATURES = {
     "dashboard",
@@ -106,7 +106,7 @@ PLAN_DEFINITIONS["advanced"]["amount"] = 2490.0
 PLAN_DEFINITIONS["trial"]["limits"].update(parser_runs=2)
 PLAN_DEFINITIONS["beginner"]["limits"].update(parser_runs=10, autobidder_campaigns=10, ab_tests=6)
 PLAN_DEFINITIONS["advanced"]["limits"].update(
-    products=1500, auto_reply_skus=1500, autobidder_campaigns=30,
+    products=2000, auto_reply_skus=1500, autobidder_campaigns=30,
     ab_tests=50, team_members=10, parser_runs=30,
 )
 for _plan in PLAN_DEFINITIONS.values():

@@ -1,6 +1,6 @@
 from django.core.management.base import BaseCommand
 from api_tokens.models import UserWBToken
-import hashlib
+from api_tokens.security import token_fingerprint
 
 class Command(BaseCommand):
     help = 'Populate token_hash for existing UserWBToken records'
@@ -12,7 +12,7 @@ class Command(BaseCommand):
         for token in tokens:
             if token.wb_api_token:
                 try:
-                    token.token_hash = hashlib.sha256(token.wb_api_token.encode()).hexdigest()
+                    token.token_hash = token_fingerprint(token.wb_api_token)
                     token.save()
                     count += 1
                 except Exception as e:

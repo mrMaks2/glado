@@ -7,7 +7,6 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
-import aiohttp
 import requests
 from django.conf import settings
 from django.core.cache import cache
@@ -23,14 +22,15 @@ class Command(BaseCommand):
             raise CommandError("Only isolated simulator settings are supported")
         from api_tokens.models import UserWBToken
         from common.wb_api import WBAPIError, resolve_wb_seller_id, wb_request
-        from common.wb_dom_parser import WBDOMPageStateError, parse_wb_dom_prices
-        from leftovers.tasks import _load_warehouse_remains_data, get_stocks_data
+        from common.wb_dom_parser import WBDOMPageStateError
+        from common.wb_dom_access import parse_wb_dom_prices
+        from leftovers.tasks import get_stocks_data
         from price_tools.services import fetch_wb_prices_api_rows
         from promotion_tools.models import AutoBidderRule
         from promotion_tools.services import (fetch_campaign_states, fetch_campaign_article_metrics,
             fetch_minimum_bids, fetch_bid_recommendation, fetch_daily_spend)
         from search_tools.services import find_article_rank
-        from statistics_app.tasks import process_user_advertising_data_async, make_async_request
+        from statistics_app.tasks import process_user_advertising_data_async
         from statistics_app.models import Statics
         from ab_tests.models import ABTest
         from ab_tests.services import fetch_card, inspect_image, wb_request_logged
@@ -77,14 +77,10 @@ class Command(BaseCommand):
         async def verify_async():
             start = (timezone.localdate() - timedelta(days=2)).isoformat()
             end = (timezone.localdate() - timedelta(days=1)).isoformat()
-            headers = {"Authorization": token.wb_api_token}
-            async with aiohttp.ClientSession() as session:
-                stocks = await make_async_request(session, "https://statistics-api.wildberries.ru/api/v1/supplier/stocks", headers)
-                check("aiohttp supplier stocks with sizes", len(stocks) == 4)
-            warehouses = await _load_warehouse_remains_data(headers, token.id, start, [101, 102])
-            check("analytics warehouse inventory adaptation", len(warehouses) >= 2)
-            supplier = await get_stocks_data(token.id, start)
-            check("leftovers supplier inventory transport", len(supplier) >= 2)
+            warehouses = await get_stocks_data(token.id, start)
+            check("warehouse export with sizes", len(warehouses) == 4)
+            check("no transit or subtotal rows", {w["warehouseName"] for w in warehouses} == {"Коледино"})
+            check("warehouse snapshot reuse", await get_stocks_data(token.id, start) == warehouses)
             success = await process_user_advertising_data_async(token.user, token.wb_api_token,
                 token.articul_numbers, token.id, token.token_name, has_jem=True,
                 token_permissions=token.token_permissions, date_from=start, date_to=end)

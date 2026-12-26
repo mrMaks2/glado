@@ -73,6 +73,31 @@ class JourneyEventTests(TestCase):
             self.assertEqual(client.post(url,{**body,'value':value},format='json').status_code,200)
         self.assertEqual(WebVitalSample.objects.get().value,1456.5)
 
+    def test_optional_cache_outage_does_not_turn_public_telemetry_into_500(self):
+        client = APIClient()
+        client.credentials(
+            HTTP_X_GLADO_ANALYTICS_CONSENT='granted',
+            HTTP_X_GLADO_VISITOR_ID='d231f6f7-8eb9-4c72-9b9e-7248fb77fe90',
+        )
+        with patch.object(cache, 'add', return_value=None), patch.object(
+            cache, 'incr', return_value=None
+        ):
+            event = client.post(
+                '/api/frontend/journey/events/', {'event': 'landing_view'}, format='json'
+            )
+            vital = client.post(
+                '/api/frontend/journey/vitals/',
+                {
+                    'sample_id': 'v6-cache-outage',
+                    'metric': 'LCP',
+                    'value': 1234.5,
+                    'device': 'mobile',
+                },
+                format='json',
+            )
+        self.assertEqual(event.status_code, 200)
+        self.assertEqual(vital.status_code, 200)
+
     def test_daily_client_events_are_deduplicated_scoped_and_cannot_forge_payment(self):
         user=get_user_model().objects.create_user(username='journey-user')
         workspace=get_or_create_personal_workspace(user)

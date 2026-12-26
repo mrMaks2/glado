@@ -162,6 +162,38 @@ groups:
           summary: Synchronization errors remain unresolved
           description: Review sync states and WB availability. Retry through the application after resolving the cause.
           runbook: monitoring/RUNBOOK.txt#SynchronizationErrors
+      - alert: HistoryImportOverdue
+        expr: glado_imports_overdue{job="glado-api"} > 0
+        for: 1m
+        labels: {severity: warning, category: application}
+        annotations:
+          summary: A history import missed its scheduled time by 15 minutes
+          description: Check the stats worker, broker backlog and import cursor before resuming.
+          runbook: monitoring/RUNBOOK.txt#HistoryImportOverdue
+      - alert: ExternalBudgetExhausted
+        expr: glado_external_budget_exhausted{job="glado-api"} > 0
+        for: 1m
+        labels: {severity: warning, category: application}
+        annotations:
+          summary: The monthly external budget is fully allocated
+          description: Review committed and reserved costs before allowing additional work.
+          runbook: monitoring/RUNBOOK.txt#ExternalBudgetExhausted
+      - alert: PossibleRepeatCharge
+        expr: glado_possible_repeat_charges{job="glado-api"} > 0
+        for: 1m
+        labels: {severity: critical, category: application}
+        annotations:
+          summary: Two separate payments may be for the same purchase
+          description: Reconcile bank records and granted periods before any refund or retry.
+          runbook: monitoring/RUNBOOK.txt#PossibleRepeatCharge
+      - alert: AutomationOutcomeUnresolved
+        expr: glado_automation_outcomes_unresolved{job="glado-api"} > 0
+        for: 1m
+        labels: {severity: critical, category: application}
+        annotations:
+          summary: An external operation has remained unconfirmed for 30 minutes
+          description: Verify the current state at the provider before any retry.
+          runbook: monitoring/RUNBOOK.txt#AutomationOutcomeUnresolved
       - alert: NotificationDeliveryErrors
         expr: glado_notification_delivery_errors{job="glado-api"} > 0
         for: 30m

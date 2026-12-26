@@ -1,6 +1,7 @@
 """Persisted sequential execution. A response to a write is not its confirmation."""
 
 import hashlib
+from common.wb_transport import wb_operation, require_effect
 import json
 from copy import deepcopy
 from datetime import datetime, timedelta
@@ -400,6 +401,7 @@ def _audit(plan, actor, action):
     )
 
 
+@wb_operation("joint_plan")
 def advance_plan(
     plan_id, actor, *, revision, confirmed=False, reconcile_only=False, cancel=False
 ):
@@ -469,6 +471,8 @@ def advance_plan(
             # Reserve the plan state while the network read is outside the transaction.
             plan.status = "reconciling"
         else:
+            require_effect("joint_plan")
+            require_effect("price" if step["kind"] == "repricer" else "bid")
             assert_fresh(plan)
             plan.status = "executing"
             step["status"] = "sending"

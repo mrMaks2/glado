@@ -18,6 +18,8 @@ from .services import (
     exclude_variant,
     install_variant,
     pause_test,
+    processing_lock,
+    stop_test,
     restore_original_gallery,
     resume_test,
     serialize_test,
@@ -90,12 +92,26 @@ def ab_test_detail_api(request, test_id):
 @api_view(["POST"])
 @permission_classes([HasAbTestsAccess])
 def ab_test_action_api(request, test_id):
+    with processing_lock(test_id) as acquired:
+        if not acquired:
+            return error_response(ABTestError("Выполняется шаг теста. Повторите действие через несколько секунд.", status_code=409))
+        return apply_test_action(request, test_id)
+
+
+def apply_test_action(request, test_id):
     test = user_test(request, test_id)
     ensure_token_role(request.user, test.token, "ab_tests")
     data = parse_payload(request)
     action = str(data.get("action") or "").strip()
     try:
-        if action == "pause":
+        if test.archived_at or test.status in (ABTest.STATUS_COMPLETED, ABTest.STATUS_CANCELLED, ABTest.STATUS_FAILED):
+            if action not in ("install_variant", "restore_original"):
+                raise ABTestError("Тест уже завершён. Его результаты доступны только для просмотра.", status_code=409)
+            if ABTest.objects.filter(token=test.token, nm_id=test.nm_id, status__in=ABTest.ACTIVE_STATUSES).exclude(pk=test.pk).exists():
+                raise ABTestError("Для этого товара уже идёт другой тест. Сначала остановите его.", status_code=409)
+        if action == "stop":
+            stop_test(test)
+        elif action == "pause":
             pause_test(test)
         elif action == "resume":
             resume_test(test)

@@ -1,0 +1,31 @@
+# Optional overlay for the local WB demo. Only explicit seller-ID checks
+# enter wb-manual. The standard worker stays on the internal sandbox.
+services:
+  web:
+    environment:
+      GLADO_MANUAL_WB_STOREFRONT: "1"
+  manual-storefront:
+    extends:
+      file: docker-compose.wb-sim.yml
+      service: worker
+    command: [celery, -A, glado_project, worker, --loglevel=info, --concurrency=1, -Q, wb-manual]
+    networks: !override [sandbox, storefront]
+    environment:
+      GLADO_MANUAL_WB_STOREFRONT: "1"
+      HOME: /tmp
+    user: "10001:10001"
+    init: true
+    cap_drop: [ALL]
+    security_opt:
+      - "no-new-privileges:true"
+      - "seccomp=./wb_simulator/browser/browser-seccomp.json"
+    healthcheck:
+      test: [CMD-SHELL, 'celery -A glado_project inspect ping -d celery@$$HOSTNAME --timeout=3 | grep -q pong']
+      interval: 30s
+      timeout: 15s
+      start_period: 12s
+      retries: 5
+    shm_size: 256m
+    volumes: !reset []
+networks:
+  storefront: {}

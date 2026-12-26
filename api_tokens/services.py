@@ -162,3 +162,30 @@ def schedule_token_missing_sync(token_id, *, now=None):
         date_to=gap.date_to,
     )
     return token, task, gap
+
+
+def schedule_token_restore_sync(token_id, deleted_at, *, now=None):
+    """Backfill only the full WB days missed while the token was disabled."""
+
+    now = now or timezone.now()
+    gap = calculate_sync_gap(deleted_at, now=now)
+    if not gap.missing_days or not gap.date_from or not gap.date_to:
+        token = UserWBToken.objects.get(pk=token_id, is_active=True, deleted_at__isnull=True)
+        return token, None, gap
+
+    with transaction.atomic():
+        token = UserWBToken.objects.select_for_update().get(
+            pk=token_id,
+            is_active=True,
+            deleted_at__isnull=True,
+        )
+        _prepare_token_sync(token, refresh_catalog=False)
+
+    task = _enqueue_token_sync(
+        token,
+        gap.missing_days,
+        error_prefix="Не удалось поставить восстановление пропущенных данных в очередь",
+        date_from=gap.date_from,
+        date_to=gap.date_to,
+    )
+    return token, task, gap

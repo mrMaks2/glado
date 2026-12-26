@@ -9,10 +9,10 @@ import redis
 from django.conf import settings
 import time
 from django.core.exceptions import ValidationError
-import hashlib
 from django.contrib.auth.decorators import login_required
 from statistics_app.models import User
 from api_tokens.forms import UserWbAPITokenEditForm
+from api_tokens.security import token_fingerprint
 from common.decorators import subscription_required
 from common.wb_api import (
     WBAPIError,
@@ -76,31 +76,12 @@ def api_token_wb_register(request):
             )
             
             # Проверяем по хэшу, есть ли уже такой активный токен
-            token_hash = hashlib.sha256(api_token_wb.encode()).hexdigest()
+            token_hash = token_fingerprint(api_token_wb)
             if existing_active_token.filter(token_hash=token_hash).exists():
                 return render(request, 'api_tokens/api_token_register.html', {
                     'form': form,
                     'error': 'Токен с таким значением уже существует среди ваших активных токенов.'
                 })
-
-            # Проверяем, есть ли удаленный токен с таким же значением для восстановления
-            deleted_token = UserWBToken.objects.filter(
-                user=user,
-                token_hash=token_hash,
-                deleted_at__isnull=False
-            ).first()
-
-            if deleted_token:
-                # Проверяем, не истекла ли неделя
-                if deleted_token.is_expired():
-                    # Удаляем полностью старый токен
-                    deleted_token.delete(soft_delete=False)
-                    token_to_update = None
-                else:
-                    # Восстанавливаем токен
-                    token_to_update = deleted_token
-            else:
-                token_to_update = None
 
             # Проверяем уникальность имени токена среди активных токенов
             if UserWBToken.objects.filter(
@@ -177,32 +158,18 @@ def api_token_wb_register(request):
                         results.append(resp.get('nmID', 0))
 
                 # Создаем или обновляем токен
-                if token_to_update:
-                    token_to_update.token_name = token_name
-                    token_to_update.wb_api_token = api_token_wb
-                    token_to_update.articul_numbers = results
-                    token_to_update.has_jem = has_jem
-                    token_to_update.seller_id = seller_id
-                    token_to_update.token_permissions = token_info["categories"]
-                    token_to_update.token_read_only = token_info["read_only"]
-                    token_to_update.token_type = token_info["token_type"]
-                    token_to_update.is_active = True
-                    token_to_update.deleted_at = None
-                    token_to_update.save()
-                    new_token = token_to_update
-                else:
-                    new_token = UserWBToken.objects.create(
-                        user=user,
-                        wb_api_token=api_token_wb,
-                        token_name=token_name,
-                        articul_numbers=results,
-                        has_jem=has_jem,
-                        seller_id=seller_id,
-                        token_permissions=token_info["categories"],
-                        token_read_only=token_info["read_only"],
-                        token_type=token_info["token_type"],
-                    )
-                    logger.info(f"Создан новый токен {token_name}")
+                new_token = UserWBToken.objects.create(
+                    user=user,
+                    wb_api_token=api_token_wb,
+                    token_name=token_name,
+                    articul_numbers=results,
+                    has_jem=has_jem,
+                    seller_id=seller_id,
+                    token_permissions=token_info["categories"],
+                    token_read_only=token_info["read_only"],
+                    token_type=token_info["token_type"],
+                )
+                logger.info(f"Создан новый токен {token_name}")
 
                 sync_token_catalog(new_token, results)
 
@@ -263,7 +230,7 @@ def token_success_view(request):
 @login_required
 @subscription_required
 def delete_token(request, token_id):
-    """Мягкое удаление токена"""
+    """Мягкое отключение токена с хранением записи в течение недели."""
     # Получаем пользователя через proxy-модель
     try:
         user = User.objects.get(id=request.user.id)
@@ -279,8 +246,8 @@ def delete_token(request, token_id):
     
     if request.method == 'POST':
         token_name = token.token_name
-        token.delete(soft_delete=True)  # Мягкое удаление
-        messages.success(request, f'Токен "{token_name}" успешно удален. Вы можете восстановить его в течение недели, добавив токен с тем же значением.')
+        token.delete()
+        messages.success(request, f'Токен "{token_name}" отключен. Токен и его данные будут храниться 7 дней, затем удалятся автоматически. В этот срок кабинет можно восстановить.')
         return redirect('api_tokens:api_token_register')
     
     return render(request, 'api_tokens/confirm_delete.html', {'token': token})
@@ -330,7 +297,7 @@ def update_token(request, token_id):
 
                 # Обновляем только значение токена
                 token.wb_api_token = api_token_wb
-                token.token_hash = hashlib.sha256(api_token_wb.encode()).hexdigest()
+                token.token_hash = token_fingerprint(api_token_wb)
                 token.has_jem = has_jem
                 token.seller_id = resolve_wb_seller_id_from_token_value(api_token_wb)
                 token.token_permissions = token_info["categories"]

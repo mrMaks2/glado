@@ -93,7 +93,7 @@ def verify_application(port):
         from accounts.models import ResourceReservation, Subscription, User
         from api_tokens.models import UserWBToken
         from wb_simulator.tokens import issue_token
-        from common.wb_dom_parser import parse_wb_dom_prices
+        from common.wb_dom_access import parse_wb_dom_prices
         from search_tools.services import find_article_rank
         require(Path(connections["default"].settings_dict["NAME"]) == db, "Fixture DB required")
         try:

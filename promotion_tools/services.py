@@ -165,7 +165,7 @@ def validate_autobidder_rule(rule, *, require_operational=False):
             raise ValueError("Для активного автобиддера задайте дневной бюджет больше 0 ₽")
 
 
-def update_autobidder_rule(rule, data):
+def update_autobidder_rule(rule, data, *, persist=True):
     rule.name = str(data.get("name") or rule.name).strip()[:120]
     rule.is_enabled = _boolean(data.get("is_enabled"), rule.is_enabled)
     rule.strategy = data.get("strategy") or rule.strategy
@@ -203,7 +203,10 @@ def update_autobidder_rule(rule, data):
     rule.min_spend = max(Decimal("0"), _decimal(data.get("min_spend"), "Минимальный расход", default=rule.min_spend))
     validate_autobidder_rule(rule)
     rule.full_clean(validate_unique=False)
-    rule.save()
+    if persist:
+        rule.save()
+    else:
+        rule._preview_only = True
     return rule
 
 
@@ -915,7 +918,8 @@ def check_daily_budget(rule):
     }
     rule.last_budget_spend = spent
     rule.last_budget_checked_at = timezone.now()
-    rule.save(update_fields=["last_budget_spend", "last_budget_checked_at", "updated_at"])
+    if not getattr(rule, "_preview_only", False):
+        rule.save(update_fields=["last_budget_spend", "last_budget_checked_at", "updated_at"])
     return snapshot
 
 
@@ -1127,6 +1131,8 @@ def run_autobidder_rule(rule, *, dry_run=True, prepared=None):
                 status = "error"
                 external_error = str(exc)
 
+    if dry_run and getattr(rule, "_preview_only", False):
+        return {"decisions": decisions, "status": status, "budget": budget, "external_error": "", "log_ids": []}
     log_ids = _create_run_logs(rule, decisions, status, external_error)
     rule.last_run_at = timezone.now()
     update_fields = ["last_run_at", "updated_at"]

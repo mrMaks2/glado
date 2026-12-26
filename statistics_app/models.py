@@ -46,6 +46,8 @@ class Statics(models.Model):
         indexes = [
             models.Index(fields=['user', 'token', 'date', 'article_number_WB']),
             models.Index(fields=['date', 'article_number_WB']),
+            models.Index(fields=['token', 'article_number_WB', '-date'], name='stats_token_sku_latest'),
+            models.Index(fields=['token', 'date'], name='stats_token_period'),
             models.Index(fields=['user', 'date']),
             models.Index(fields=['article_number_WB']),
             models.Index(fields=['date', 'article_number_WB', 'user']),
@@ -73,5 +75,10 @@ class HistorySync(models.Model):
     report_id = models.UUIDField(null=True)
     attempts = models.PositiveIntegerField(default=0)
     due = models.DateTimeField(null=True, db_index=True)
+    # A long backfill may still be running when the daily scheduler fires.
+    pending_daily = models.DateField(null=True)
+    # Position within a multi-day batch. checked/returned count completed batches only.
+    cursor_day = models.DateField(null=True)
+    batch_returned = models.JSONField(default=list)
     updated = models.DateTimeField(auto_now=True)
     started = models.DateTimeField()

@@ -1,6 +1,5 @@
 """Real HTTP regression for empty successful WB reply acknowledgements."""
 
-import hashlib
 import json
 import os
 import tempfile
@@ -13,6 +12,7 @@ from django.test import TestCase
 
 from accounts.models import User
 from api_tokens.models import UserWBToken
+from api_tokens.security import token_fingerprint
 from wb_simulator.server import create_server
 from wb_simulator.tokens import issue_token
 from .models import AutoReplyRule, FeedbackReplyLog
@@ -40,7 +40,7 @@ class EmptySuccessfulReplyTests(TestCase):
         user = User.objects.create_user(username="reply-http", is_staff=True)
         credential = issue_token()
         token = UserWBToken.objects.create(user=user, token_name="Reply HTTP test", wb_api_token=credential,
-            token_hash=hashlib.sha256(credential.encode()).hexdigest(), articul_numbers=["101", "102"])
+            token_hash=token_fingerprint(credential), articul_numbers=["101", "102"])
         rule = AutoReplyRule.objects.create(user=user, token=token, common_pool=["Спасибо!"], ratings=[5], daily_limit=10)
         cache.clear()
         with patch.dict(os.environ, {"WB_SIMULATOR_URL": f"http://127.0.0.1:{self.server.server_port}"}):

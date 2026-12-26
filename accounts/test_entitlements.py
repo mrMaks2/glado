@@ -31,6 +31,18 @@ class EntitlementTests(TestCase):
             end_date=timezone.now() + end_delta,
         )
 
+    def test_premium_boundary_preserves_only_paid_legacy_limits(self):
+        user = self.make_user()
+        sub = self.subscribe(user)
+        boundary = timezone.now() + timedelta(hours=2)
+        sub.legacy_limits_until = boundary
+        sub.save(update_fields=["legacy_limits_until"])
+        for at, cap, replies in [(boundary - timedelta(seconds=1), None, None), (boundary, 2000, 1500)]:
+            context = get_entitlement_context(user, at=at)
+            self.assertEqual(context.limits["products"], cap)
+            self.assertEqual(context.limits["auto_reply_skus"], replies)
+        self.assertFalse(get_entitlement_context(user, at=sub.end_date).active)
+
     def test_expired_subscription_is_denied_even_if_profile_still_paid(self):
         user = self.make_user()
         self.subscribe(user, end_delta=timedelta(seconds=-1))
@@ -98,7 +110,7 @@ class EntitlementTests(TestCase):
             plans["advanced"]["limits"],
             {
                 "wb_cabinets": 5,
-                "products": 1500,
+                "products": 2000,
                 "history_days": 730,
                 "auto_reply_skus": 1500,
                 "repricer_skus": 500,

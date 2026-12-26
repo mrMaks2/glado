@@ -4,7 +4,7 @@ from django.core.cache import cache
 import time
 
 import requests
-from common.wb_dom_parser import parser_allowance, WBDOMParserError
+from common.wb_dom_access import parser_allowance, WBDOMParserError
 from common.wb_transport import wb_transport_url
 from django.db import transaction
 from django.utils import timezone

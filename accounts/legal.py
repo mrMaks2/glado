@@ -4,7 +4,7 @@ import json
 from copy import deepcopy
 from pathlib import Path
 
-VERSION = "2026-12-17.1"
+VERSION = "2026-12-20.1"
 ROOT = Path(__file__).with_name("legal_documents")
 DOCUMENTS = {
     "agreement": ("user-agreement.html", "Пользовательское соглашение", "/polzovatelskoe-soglashenie/"),
@@ -87,4 +87,4 @@ def registration_available():
     from common.wb_transport import simulator_url
 
     # Simulator is forbidden by the production configuration audit.
-    return bool(settings.DEBUG or simulator_url() or legal_launch_ready())
+    return bool(settings.REGISTRATION_ENABLED and (settings.DEBUG or simulator_url() or legal_launch_ready()))

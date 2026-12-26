@@ -63,6 +63,8 @@ class ProductionConfigAuditTests(SimpleTestCase):
 
     @override_settings(**secure_settings)
     def test_secure_configuration_passes(self):
+        from unittest.mock import patch
+        self.enterContext(patch.dict("os.environ", WB_SIMULATOR_URL=""))
         output = StringIO()
         call_command("audit_production_config", require_sentry=True, stdout=output)
         self.assertIn("passed", output.getvalue())

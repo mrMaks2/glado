@@ -1,6 +1,7 @@
 import copy
 import logging
 import hashlib
+from common.wb_transport import require_effect
 import json
 import mimetypes
 import uuid
@@ -552,6 +553,7 @@ def fetch_product_card(user, token, article, *, fresh=False):
 
 
 def update_product_card(token, data):
+    require_effect("card_text")
     if not isinstance(data, dict) or not str(data.get("nmID") or "").isdigit():
         raise ProductCardAPIError("Укажите числовой артикул WB")
     if not data.get("expected_version"):
@@ -751,6 +753,7 @@ def _archive_remote_product_video(token, nm_id, video_url):
 
 
 def upload_product_media(token, file, nm_id, photo_number):
+    require_effect("media_upload")
     if not file:
         raise ProductCardAPIError("Файл не найден")
     content_type = str(getattr(file, "content_type", "") or "").split(";", 1)[0].strip().lower()
@@ -848,6 +851,7 @@ def upload_product_media(token, file, nm_id, photo_number):
 
 
 def reorder_product_images(user, token, nm_id, new_order):
+    require_effect("photo_order")
     if not isinstance(new_order, list):
         raise ProductCardAPIError("Некорректный порядок изображений")
 

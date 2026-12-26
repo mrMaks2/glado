@@ -48,8 +48,11 @@ class SimulatorHTTPTests(unittest.TestCase):
 
     def test_every_contract_has_valid_http_response(self):
         # Sequential prerequisites: create upload/report before reading their histories.
+        warehouse_id = None
         for method, host, pattern, _, _ in CONTRACTS:
             path = pattern.replace("{id}", "9001" if pattern.startswith("/seller/") else "test-report")
+            if "warehouse_remains/tasks/" in pattern:
+                path = pattern.replace("{id}", warehouse_id)
             body, params, extra = {}, {}, {}
             if path == "/content/v2/cards/update":
                 body = [{"nmID": 101, "title": "Updated title"}]
@@ -70,15 +73,20 @@ class SimulatorHTTPTests(unittest.TestCase):
                 params = {"id": 10001}
             elif path == "/api/v2/nm-report/downloads":
                 body = {"id": "test-report", "params": {}}
-            elif path == "/api/analytics/v3/sales-funnel/products/history":
-                today = self.server.store.value["today"]
-                body = {"nmIds": [101], "selectedPeriod": {"start": today, "end": today}}
+            elif path == "/api/analytics/v3/sales-funnel/products":
+                today = date.fromisoformat(self.server.store.value["today"])
+                day, past = [(today - timedelta(days=n)).isoformat() for n in (1, 2)]
+                body = {"nmIds": [101], "limit": 1, "offset": 0,
+                        "selectedPeriod": {"start": day, "end": day},
+                        "pastPeriod": {"start": past, "end": past}}
             elif path == "/api/v1/feedbacks/answer":
                 body = {"id": "feedback-101", "text": "Спасибо!"}
             if "files" not in extra and method in {"POST", "PATCH"}:
                 extra["json"] = body
             with self.subTest(method=method, path=path):
                 response = self.request(method, host, path, params=params, **extra)
+                if path == "/api/v1/warehouse_remains":
+                    warehouse_id = response.json()["data"]["taskId"]
                 self.assertIn(response.status_code, (200, 204), response.text)
                 if "application/json" in response.headers.get("Content-Type", "") and response.content:
                     self.assertIsInstance(response.json(), (dict, list))
@@ -90,16 +98,30 @@ class SimulatorHTTPTests(unittest.TestCase):
             self.assertEqual(len(state["journal"]), len(CONTRACTS))
             self.assertNotIn(issue_token(), json.dumps(state["journal"]))
 
-    def test_history_rejects_unavailable_dates_and_oversized_batches_over_http(self):
+    def test_daily_products_batch_boundaries(self):
+        day = date.fromisoformat(self.server.store.value["today"]) - timedelta(days=1)
+        past = (day - timedelta(days=1)).isoformat()
+        for size, status in ((0, 400), (1000, 200), (1001, 400)):
+            body = {"nmIds": list(range(1, size+1)), "limit": size, "offset": 0,
+                    "selectedPeriod": {"start": day.isoformat(), "end": day.isoformat()},
+                    "pastPeriod": {"start": past, "end": past}}
+            result = self.request("POST", "seller-analytics-api.wildberries.ru",
+                                  "/api/analytics/v3/sales-funnel/products", json=body)
+            self.assertEqual(result.status_code, status)
+
+    def test_one_day_repair_and_invalid_funnel_ranges(self):
         today = date.fromisoformat(self.server.store.value["today"])
-        recent = {"start": (today - timedelta(days=6)).isoformat(), "end": today.isoformat()}
-        old = {"start": (today - timedelta(days=30)).isoformat(), "end": today.isoformat()}
-        for ids, period, expected in (([101], recent, 200), ([101], old, 400),
-                                      (list(range(101, 122)), recent, 400)):
-            response = self.request('POST', 'seller-analytics-api.wildberries.ru',
-                '/api/analytics/v3/sales-funnel/products/history',
-                json={"nmIds": ids, "selectedPeriod": period})
+        for start, end, expected in ((7, 7, 200), (30, 30, 200), (365, 365, 200),
+                                     (366, 366, 400), (7, 1, 400), (0, 0, 400)):
+            period = {"start": str(today-timedelta(days=start)), "end": str(today-timedelta(days=end))}
+            response = self.request("POST", "seller-analytics-api.wildberries.ru",
+                "/api/analytics/v3/sales-funnel/products",
+                json={"nmIds": [101], "limit": 1, "offset": 0, "selectedPeriod": period})
             self.assertEqual(response.status_code, expected, response.text)
+            if expected == 200:
+                stats = response.json()["data"]["products"][0]["statistic"]
+                self.assertEqual(stats["selected"]["period"], period)
+                self.assertNotIn("past", stats)
 
     def test_auth_scopes_expiry_and_read_only(self):
         host, path = "discounts-prices-api.wildberries.ru", "/api/v2/upload/task"

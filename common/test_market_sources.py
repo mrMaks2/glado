@@ -6,8 +6,8 @@ from contextlib import nullcontext
 
 from django.core.cache import cache
 from django.test import SimpleTestCase, override_settings
-from common import wb_dom_parser as dom
-from common.wb_dom_diagnostics import diagnose_wb_dom
+from common import wb_dom_access, wb_dom_parser as dom
+from common.wb_dom_diagnostics import diagnose_wb_dom, page_dom_diagnostics
 from price_tools.services import resolve_cabinet_dom_seller_id
 from search_tools.services import _search_page
 from glado_project.celery import app
@@ -41,9 +41,9 @@ class MarketBoundaries(SimpleTestCase):
     def test_no_actor_or_source_no_network(self):
         with patch.object(dom,"make_browser") as make, patch.object(dom,"parse_seller_page",return_value={}) as visit:
             diagnose_wb_dom(seller_id="37")
-            dom.parse_wb_dom_prices_batch(["37"])
+            wb_dom_access.parse_wb_dom_prices_batch(["37"])
             with self.assertRaises(dom.WBDOMParserError):
-                dom.parse_wb_dom_prices(seller_id="37")
+                wb_dom_access.parse_wb_dom_prices(seller_id="37")
             make.assert_not_called()
             visit.assert_not_called()
         session = Mock()
@@ -99,16 +99,27 @@ class BasicContracts(SimpleTestCase):
         from common.wb_api import reserve_wb_api_slot
         self.assertGreater(reserve_wb_api_slot("https://statistics-api.wildberries.ru/api/v1/supplier/orders","synthetic",lock_timeout=.1),0)
 
-    async def test_stock_reports_do_not_fall_back_to_retired_method(self):
-        from leftovers.tasks import _load_warehouse_remains_data, _load_supplier_stocks_data
-        with patch("leftovers.tasks.make_async_request", return_value=None) as request:
-            for load in [_load_warehouse_remains_data, _load_supplier_stocks_data]:
-                with self.assertRaisesMessage(ValueError, "Базов"):
-                    await load({}, 0, "2026-01-01")
+    def test_stock_reports_do_not_fall_back_to_retired_method(self):
+        from leftovers.warehouse import load_report
+        with patch("leftovers.warehouse.wb_request") as request:
+            with self.assertRaisesMessage(ValueError, "Базов"):
+                load_report("", 0, [101])
             request.assert_not_called()
+        from common.wb_transport import wb_transport_url
+        with patch.dict(os.environ, WB_SIMULATOR_URL="", GLADO_PRODUCTION="1", GLADO_WB_READ="true"), \
+                patch("common.wb_api.validate_glado_wb_token"):
+            for url in [
+                "https://statistics-api.wildberries.ru/api/v1/supplier/stocks",
+                "https://seller-analytics-api.wildberries.ru/api/analytics/v1/stocks-report/wb-warehouses",
+            ]:
+                with self.assertRaises(ValueError):
+                    wb_transport_url(url, "synthetic")
 
     def test_block_page_with_wrapped_text(self):
-        self.assertEqual(dom.classify_dom_snapshot({"bodyText":"Подтвердите, что\\nвы не робот. captcha"}),"blocked")
+        for separator in ("\n", "\\n"):
+            page = Mock()
+            page.run_js.return_value = {"bodyText": "Подтвердите, что" + separator + "вы не робот. captcha"}
+            self.assertEqual(page_dom_diagnostics(page)["page_state"], "wb_block_page")
 
     @patch.dict(os.environ, GLADO_PRODUCTION="1", GLADO_WB_READ="true", GLADO_WB_WRITE="false")
     @patch("common.wb_api.validate_glado_wb_token")

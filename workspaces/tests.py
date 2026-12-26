@@ -404,17 +404,21 @@ class WorkspaceManagementApiTests(TestCase):
             payload["product"]["cabinets"],
             [{"id": cabinet.id, "token_id": token.id, "name": cabinet.name}],
         )
-        self.assertEqual(
-            {item["label"]: item["url"] for item in payload["actions"]},
-            {
-                "Воронка": f"/statistics?article={article_id}&cabinet={token.id}",
-                "SEO": f"/search-seo?article={article_id}&cabinet={token.id}",
-                "A/B-тест": f"/ab-tests?article={article_id}&cabinet={token.id}",
-                "Карточка": f"/product-cards?article={article_id}&cabinet={token.id}",
-                "Репрайсер": f"/repricer?article={article_id}&cabinet={token.id}",
-                "Автобиддер": f"/autobidder?article={article_id}&cabinet={token.id}",
-            },
-        )
+        from urllib.parse import parse_qs, urlsplit
+        actions = {item["label"]: urlsplit(item["url"]) for item in payload["actions"]}
+        self.assertEqual({name: parsed.path for name, parsed in actions.items()}, {
+            "Воронка": "/statistics", "SEO": "/search-seo", "A/B-тест": "/ab-tests",
+            "Карточка": "/product-cards", "Репрайсер": "/repricer", "Автобиддер": "/autobidder",
+            "Экономика": "/unit-economics", "Заметки": "/rabochka", "Остатки": "/leftovers",
+        })
+        from datetime import timedelta
+        for action in actions.values():
+            self.assertEqual(parse_qs(action.query), {
+                "article": [str(article_id)], "cabinet": [str(token.pk)],
+                "workspace": [str(cabinet.workspace_id)], "period": ["7"],
+                "date_from": [str(timezone.localdate() - timedelta(days=7))],
+                "date_to": [str(timezone.localdate() - timedelta(days=1))],
+            })
 
     def test_owner_can_create_update_and_delete_task(self):
         response = self.client.post(

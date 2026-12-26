@@ -12,6 +12,7 @@ from django.views import View
 
 from api_tokens.models import UserWBToken
 from catalog.models import MarketplaceCabinet, SyncState
+from monitoring.release_health import release_health
 from workspaces.models import AutomationPolicy, AutomationRun, NotificationDelivery
 
 
@@ -96,6 +97,8 @@ def _business_metrics():
         "# HELP glado_celery_queue_length Number of messages waiting in a Celery queue; -1 means unavailable.",
         "# TYPE glado_celery_queue_length gauge",
     ]
+    for metric, value in release_health(now, settings.EXTERNAL_MONTHLY_BUDGET_KOPECKS).items():
+        lines.extend([f"# TYPE {metric} gauge", f"{metric} {value}"])
     lines.extend(
         f'glado_celery_queue_length{{queue="{queue}"}} {length}'
         for queue, length in _queue_lengths().items()

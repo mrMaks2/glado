@@ -22,6 +22,7 @@ import time
 from django.core.cache import cache
 from django.utils import timezone
 from common.wb_api import (
+    WB_FUNNEL_PRODUCTS_URL,
     acquire_wb_api_slot_async,
     get_wb_cached_response,
     inspect_wb_token_permissions,
@@ -44,7 +45,6 @@ url_create_report = 'https://seller-analytics-api.wildberries.ru/api/v2/nm-repor
 url_orders = 'https://statistics-api.wildberries.ru/api/v1/supplier/orders' # GET
 url_sales = 'https://statistics-api.wildberries.ru/api/v1/supplier/sales' # GET
 url_product_cart_list = 'https://content-api.wildberries.ru/content/v2/get/cards/list' # POST
-url_products_history = 'https://seller-analytics-api.wildberries.ru/api/analytics/v3/sales-funnel/products/history'  # POST
 url_advert_expenses = 'https://advert-api.wildberries.ru/adv/v1/upd' # GET
 
 
@@ -138,7 +138,7 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
     from common.wb_transport import wb_transport_url
     transport_url = wb_transport_url(url, token_value)
     request_headers = wb_authorization_headers(token_value, headers)
-    is_history = url == url_products_history or url.startswith(url_create_report)
+    is_history = url == WB_FUNNEL_PRODUCTS_URL or url.startswith(url_create_report)
     cache_ttl = 0 if is_history else wb_cache_ttl(method, url)
     if is_history:
         max_retries = 1
@@ -176,7 +176,10 @@ async def make_async_request(session, url, headers, data=None, method='GET', exp
                 if cached is not None:
                     return cached
             if method.upper() == 'POST':
-                async with session.post(transport_url, headers=request_headers, json=data, timeout=aiohttp.ClientTimeout(total=30), allow_redirects=transport_url == url) as response:
+                async with session.post(
+                    transport_url, headers=request_headers, json=data, timeout=aiohttp.ClientTimeout(total=30),
+                    allow_redirects=transport_url == url and not is_history,
+                ) as response:
                     response_status = response.status
                     response_headers = dict(response.headers)
                     if expect_json:
@@ -2189,57 +2192,13 @@ def convert_campaigns_to_dict(campaigns_list):
                 campaign_dict[campaign['advertId']] = campaign
     return campaign_dict
 
-def _split_batches(seq, size):
-    for i in range(0, len(seq), size):
-        yield seq[i:i+size]
-
-async def fetch_history_async(session, headers, nm_ids, start_date, end_date, aggregation="day"):
-    data = {"selectedPeriod": {"start": start_date, "end": end_date}, "nmIds": nm_ids,
-            "skipDeletedNm": True, "aggregationLevel": aggregation}
-    result = await make_async_request(session, url_products_history, headers, data=data, method="POST")
-    _raise_for_wb_sync_failures()
-    if not isinstance(result, list):
-        raise WBSyncConfigurationError("WB изменил формат истории")
-    return result
-
-
-def _history_to_report_like(product_block):
+def _funnel_row(nm, day, item):
     from .daily_statistics import numeric
-    rows = []
-    for item in product_block.get("history") or []:
-        try:
-            day = datetime.date.fromisoformat(item["date"]).isoformat()
-            nm = int(product_block["product"]["nmId"])
-        except (ValueError, KeyError, TypeError):
-            continue
-        rows.append({"dt": day, "nmID": nm,
-                     "openCardCount": numeric(item.get("openCount")),
-                     "addToCartCount": numeric(item.get("cartCount")),
-                     "ordersCount": numeric(item.get("orderCount")),
-                     "ordersSumRub": numeric(item.get("orderSum"), money=True)})
-    return rows
-
-
-async def get_sales_funnel_alternative_async(user_articles, date_start, date_end, headers, session):
-    """Production passes a single durable batch. Never turn a blocked batch into success."""
-    today = timezone.localdate()
-    start = max(datetime.date.fromisoformat(date_start), today - datetime.timedelta(days=6))
-    end = min(datetime.date.fromisoformat(date_end), today)
-    if start > end:
-        return []
-    ids = list(dict.fromkeys(int(n) for n in user_articles))
-    rows = []
-    for batch in _split_batches(ids, 20):
-        result = await fetch_history_async(session, headers, batch, start.isoformat(), end.isoformat())
-        for block in result:
-            if (not isinstance(block, dict) or not isinstance(block.get("product"), dict)
-                    or block["product"].get("nmId") not in batch or not isinstance(block.get("history"), list)):
-                raise WBSyncConfigurationError("Состав истории WB не совпал с запросом")
-            items = _history_to_report_like(block)
-            if len(items) != len(block["history"]):
-                raise WBSyncConfigurationError("Некорректная дата в истории WB")
-            rows.extend(items)
-    return rows
+    return {"dt": day, "nmID": nm,
+            "openCardCount": numeric(item.get("openCount")),
+            "addToCartCount": numeric(item.get("cartCount")),
+            "ordersCount": numeric(item.get("orderCount")),
+            "ordersSumRub": numeric(item.get("orderSum"), money=True)}
 
 
 @shared_task

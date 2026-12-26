@@ -64,7 +64,8 @@ RUN mkdir -p /app/staticfiles /app/media \
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["gunicorn", "glado_project.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "120"]
 
-ENV CHROME_PATH=/usr/bin/chromium
+COPY --chmod=755 scripts/container_chromium.sh /usr/local/bin/glado-chromium
+ENV CHROME_PATH=/usr/local/bin/glado-chromium
 ENV WB_PRICE_SOURCE=dom
 
 FROM app-base AS runtime
