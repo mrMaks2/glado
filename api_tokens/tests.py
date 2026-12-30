@@ -453,7 +453,7 @@ class PerTokenProductLimitTests(TestCase):
         sub.save(update_fields=["plan"])
         token.refresh_from_db()
         self.assertEqual(normalized_article_ids(token), list(map(str, range(1,1502))))
-        self.assertEqual(plan_limit(user, "auto_reply_skus"), 1500)
+        self.assertEqual(plan_limit(user, "auto_reply_skus"), 2000)
         sub.legacy_limits_until = timezone.now() + timedelta(hours=1)
         sub.save(update_fields=["legacy_limits_until"])
         token.refresh_from_db()
