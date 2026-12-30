@@ -71,7 +71,37 @@ def backup():
             shutil.copyfile(source,destination/source.name)
 
 
-def import_recordings(run,recordings,script_path):
+def fixed_parts(current_script,reference_script):
+    """Keep the supplied WAV boundaries while allowing scene text edits.
+
+    The supplied narration was cut at chapter transitions, not at the current
+    text-length boundaries.  Keeping those transitions explicit prevents a
+    short edited phrase from moving a whole scene into the neighbouring WAV.
+    """
+
+    def paragraphs(script):
+        return [shot["text"].strip() for chapter in script["chapters"] for shot in chapter["shots"]]
+
+    old_paragraphs=paragraphs(reference_script)
+    new_paragraphs=paragraphs(current_script)
+    if len(old_paragraphs)!=len(new_paragraphs):
+        raise ValueError("Reference and current scripts must contain the same scenes")
+    chapter_starts={}
+    position=0
+    for chapter in current_script["chapters"]:
+        chapter_starts[chapter["id"]]=position
+        position+=len(chapter["shots"])
+    split_before=("09-finance-import","18-reviews","26-support")
+    cuts=[chapter_starts[chapter_id] for chapter_id in split_before]
+    cuts.append(len(new_paragraphs))
+    starts=[0]+cuts[:-1]
+    return [
+        "\n\n".join(new_paragraphs[start:end])+ ("\n" if end==len(new_paragraphs) else "\n\n")
+        for start,end in zip(starts,cuts)
+    ]
+
+
+def import_recordings(run,recordings,script_path,reference_script_path=None):
     backup()
     script=json.loads(script_path.read_text(encoding="utf-8"))
     folder=OUTPUT/"source-audio"
@@ -94,6 +124,9 @@ def import_recordings(run,recordings,script_path):
     original_text="\n\n".join(s["text"].strip() for c in script["chapters"] for s in c["shots"])+"\n"
     from video_guide.voiceover_text import split_for_tts
     parts=split_for_tts(original_text)
+    if reference_script_path:
+        reference_script=json.loads(Path(reference_script_path).read_text(encoding="utf-8"))
+        parts=fixed_parts(script,reference_script)
     if len(parts)!=len(recordings):
         raise ValueError("The four recordings must correspond to the exported 10000-character text parts")
     aligned=[]; offset=0; character=0; coverage=[]; audio_bytes=[]; params=None
@@ -258,10 +291,11 @@ def main():
     parser.add_argument("--sources",nargs=4,type=Path,required=True)
     parser.add_argument("--transcribe-only",action="store_true")
     parser.add_argument("--script",type=Path,default=ROOT/"video_guide/script.ru.json",help="Input script matching the recording; activates imported narration in video_guide/script.ru.json")
+    parser.add_argument("--reference-script",type=Path,help="Previous script used to split the supplied 10k narration parts")
     args=parser.parse_args()
     run,recordings=transcribe_sources(args.sources)
     if not args.transcribe_only:
-        import_recordings(run,recordings,args.script)
+        import_recordings(run,recordings,args.script,args.reference_script)
 
 
 if __name__=="__main__":

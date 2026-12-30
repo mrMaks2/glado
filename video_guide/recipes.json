@@ -3,7 +3,7 @@
     "overview":{"actions":[{"op":"pause","ms":600}]},
     "login":{"actions":[{"op":"login"}]},
     "navigation":{"actions":[{"op":"wheel","dy":410},{"op":"wheel","dy":-410}]},
-    "registration":{"prepare":[{"op":"anonymous"},{"op":"goto","url":"/register"}],"actions":[{"op":"fill","label":"Email","value":"guide-new@example.test"},{"op":"fill","label":"Пароль","value":"Guide-Demo-123!"},{"op":"check","css":".agreement-row input[type=checkbox]"},{"op":"click","role":"button","name":"Зарегистрироваться"}]},
+    "registration":{"prepare":[{"op":"anonymous"},{"op":"goto","url":"/register"}],"actions":[{"op":"fill","label":"Email","value":"guide-new@example.test"},{"op":"fill","label":"Пароль","value":"Guide-Demo-123!"},{"op":"check","css":".agreement-row input[type=checkbox]","nth":0},{"op":"check","css":".agreement-row input[type=checkbox]","nth":1},{"op":"click","role":"button","name":"Зарегистрироваться"}]},
     "recovery":{"prepare":[{"op":"goto","url":"/forgot-password"}],"actions":[{"op":"fill","label":"Email","value":"wb-sim@example.test"},{"op":"click","role":"button","name":"Получить ссылку"}]}
   }},
   "02-cabinets":{"views":{
@@ -22,12 +22,12 @@
     "links":{"actions":[{"op":"scroll","role":"heading","name":"История товара"}]}
   }},
   "05-funnel":{"views":{
-    "filters":{"actions":[{"op":"select","label":"Глобальный период","value":"30 дней"}]},
+    "filters":{"actions":[{"op":"click","role":"button","name":"30 дн."}]},
     "result":{"actions":[{"op":"click","role":"button","name":"Показать статистику"},{"op":"pause","ms":1100},{"op":"wheel","dy":390}]},
     "columns":{"actions":[{"op":"click","role":"button","name":"Настроить видимые столбцы"},{"op":"pause","ms":800},{"op":"click","role":"button","name":"Настроить видимые столбцы"},{"op":"wheel","dy":450}]}
   }},
   "06-daily":{"views":{
-    "filters":{"actions":[{"op":"fill","label":"Артикулы товаров","value":"101"},{"op":"click","role":"option","name":"101","exact":false},{"op":"date","label":"Дата начала","offset":-14},{"op":"date","label":"Дата окончания","offset":-1}]},
+    "filters":{"actions":[{"op":"fill","label":"Артикулы","value":"101"},{"op":"click","role":"option","name":"101","exact":false},{"op":"date","label":"Дата начала","offset":-14},{"op":"date","label":"Дата окончания","offset":-1}]},
     "result":{"actions":[{"op":"click","role":"button","name":"Показать статистику"},{"op":"pause","ms":900},{"op":"wheel","dy":440}]},
     "comments":{"actions":[{"op":"wheel","dy":560}]}
   }},
@@ -78,7 +78,7 @@
   }},
   "16-search":{"views":{
     "queries":{"actions":[{"op":"fill","label":"Артикул товара","value":"101"},{"op":"click","role":"button","name":"Показать запросы"},{"op":"pause","ms":900},{"op":"scroll","role":"heading","name":"Запросы"}]},
-    "tracking":{"actions":[{"op":"scroll","role":"heading","name":"SEO-трекинг"}]},
+    "tracking":{"actions":[{"op":"scroll","role":"heading","name":"Позиция в поиске WB"}]},
     "positions":{"actions":[{"op":"scroll","role":"heading","name":"Позиции"}]}
   }},
   "17-ab-tests":{"views":{
